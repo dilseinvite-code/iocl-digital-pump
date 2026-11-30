@@ -36,7 +36,9 @@ describe('Dealer and CSP subordinate outlet managers',()=>{
       const child=roles.find((r:any)=>r.code===role),p=roles.find((r:any)=>r.code===parent);
       expect(child.parentRoleCode).toBe(parent);
       expect(roles.indexOf(child)).toBe(roles.indexOf(p)+1);
-      const grants=child.permissions.map((v:any)=>v.code);
+      const payrollGrants=child.permissions.map((v:any)=>v.code).filter((v:string)=>v.startsWith('payroll.')).sort();
+      expect(payrollGrants).toEqual(role==='CSP_MANAGER'?['payroll.prepare','payroll.read']:[]);
+      const grants=child.permissions.map((v:any)=>v.code).filter((v:string)=>!v.startsWith('payroll.'));
       expect(grants).toContain('outlets.read');expect(grants).toContain('meter_readings.write');
       expect(grants.every((v:any)=>p.permissions.some((a:any)=>a.code===v)&&(OUTLET_MANAGER_PERMISSION_CODES as readonly string[]).includes(v))).toBe(true);
       expect(grants).not.toContain('users.create');expect(grants).not.toContain('hierarchy.write');expect(grants).not.toContain('bank_deposits.verify');
