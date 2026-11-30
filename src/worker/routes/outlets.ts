@@ -1,4 +1,4 @@
-import { hasOutletManagerRole } from '../../shared/constants';
+import { hasOutletManagerRole, hasDivisionalPersonnelRole } from '../../shared/constants';
 import { UserRepository } from '../repositories/userRepository';
 import { Hono } from 'hono';
 import { getDb } from '../../db';
@@ -445,7 +445,11 @@ outlets.post('/:id/assignments', requirePermission(PERMISSIONS.OUTLETS_UPDATE) a
 
   // Manager access is explicitly provisioned/revoked using Scopes, avoiding
   // a second hidden grant from the generic personnel assignment endpoint.
-  if (hasOutletManagerRole(await new UserRepository(db).getUserRoles(payload.userId))) {
+  const targetRoles = await new UserRepository(db).getUserRoles(payload.userId);
+  if (hasDivisionalPersonnelRole(targetRoles)) {
+    return c.json({ success: false, data: null, error: { code: 'DIVISION_SCOPE_REQUIRED', message: 'Assign divisional personnel access through Access Scopes (divisional office only).' } }, 400);
+  }
+  if (hasOutletManagerRole(targetRoles)) {
     return c.json({ success: false, data: null, error: { code: 'MANAGER_OUTLET_SCOPE_REQUIRED', message: 'Assign manager access through Access Scopes (retail outlet only).' } }, 400);
   }
 
@@ -497,3 +501,4 @@ outlets.post('/:id/assignments', requirePermission(PERMISSIONS.OUTLETS_UPDATE) a
 });
 
 export default outlets;
+

@@ -135,10 +135,10 @@ async function main(){
         if(req.method()==='GET')return route.fulfill({json:ok(managerUsers)});
         if(req.method()==='POST'){
           const body=req.postDataJSON();
-          assert(['DEALER_MANAGER','CSP_MANAGER'].includes(body.roleCodes[0]));
-          assert.deepEqual(body.initialScope,{scopeLevel:'OUTLET',outletId:'fixture-b'});
+          assert(['DEALER_MANAGER','CSP_MANAGER','DIVISIONAL_HEAD','DIVISIONAL_MANAGER'].includes(body.roleCodes[0]));
+          assert.deepEqual(body.initialScope,body.roleCodes[0].startsWith('DIVISIONAL_')?{scopeLevel:'DIVISION',divisionId:'fixture-division'}:{scopeLevel:'OUTLET',outletId:'fixture-b'});
           managerRequests.push({role:body.roleCodes[0],scope:body.initialScope});
-          const user={id:'fixture-'+body.roleCodes[0],name:body.name,empCode:body.empCode,email:body.email,status:'ACTIVE',roles:body.roleCodes,scopes:[{id:'scope-'+body.roleCodes[0],scopeLevel:'OUTLET',outletId:'fixture-b'}]};
+          const user={id:'fixture-'+body.roleCodes[0],name:body.name,empCode:body.empCode,email:body.email,status:'ACTIVE',roles:body.roleCodes,scopes:[{id:'scope-'+body.roleCodes[0],...body.initialScope}]};
           managerUsers.push(user);
           return route.fulfill({status:201,json:ok(user)});
         }
@@ -990,6 +990,35 @@ async function main(){
       }
       assert.deepEqual(managerRequests.map(x=>x.role),['DEALER_MANAGER','CSP_MANAGER']);
       console.log('PASS outlet manager hierarchy: both branches, required assigned outlet, responsive provisioning and fixture-only creation.');
+      await page.goto(base+'/hierarchy');
+      const divisionPersonnel=page.getByRole('region',{name:'Divisional office personnel hierarchy'});
+      await divisionPersonnel.getByText('Divisional Head',{exact:true}).waitFor();
+      await divisionPersonnel.getByText('Divisional Manager',{exact:true}).waitFor();
+      await divisionPersonnel.getByRole('link',{name:'Manage divisional users'}).click();
+      await page.getByRole('heading',{name:'User Directory'}).waitFor();
+      for(const [role,label] of [['DIVISIONAL_HEAD','Divisional Head'],['DIVISIONAL_MANAGER','Divisional Manager']]){
+        await page.getByRole('button',{name:'Provision New User'}).click();
+        const modal=page.getByRole('dialog',{name:'Create User'});
+        await modal.getByLabel('Assign System Role').selectOption(role);
+        await modal.getByLabel('Assigned divisional office').locator('option[value="fixture-division"]').waitFor({state:'attached'});
+        assert.equal(await modal.getByRole('button',{name:'Provision User',exact:true}).isEnabled(),false);
+        for(const [w,h] of [[320,640],[390,844],[1440,900]]){
+          await page.setViewportSize({width:w,height:h});
+          const b=await modal.boundingBox();assert(b&&b.x>=0&&b.x+b.width<=w+1&&b.y>=0&&b.y+b.height<=h+1,'Divisional provisioning dialog clipped at '+w);
+          if(w===390||w===1440)await capture(role.toLowerCase()+'-provision-'+w);
+        }
+        await modal.getByLabel('Employee code').fill('FIX-'+role);
+        await modal.getByLabel('Full Name').fill('Fixture '+label);
+        await modal.getByLabel('Official Email').fill(role.toLowerCase()+'@example.invalid');
+        await modal.getByLabel('Phone Number').fill('1234567890');
+        await modal.getByLabel('Password',{exact:true}).fill('fixture-only-password');
+        await modal.getByLabel('Assigned divisional office').selectOption('fixture-division');
+        await modal.getByRole('button',{name:'Provision User',exact:true}).click();
+        await page.getByText('Divisional user created with assigned division access.',{exact:true}).waitFor();
+        await page.getByText('Fixture '+label,{exact:true}).waitFor();
+      }
+      assert.deepEqual(managerRequests.map(x=>x.role),['DEALER_MANAGER','CSP_MANAGER','DIVISIONAL_HEAD','DIVISIONAL_MANAGER']);
+      console.log('PASS divisional personnel hierarchy: both child roles and required division assignment.');
       // Production login is a separate public surface; do not attempt to sign in.
       signedOut=true;
       await page.goto(base+'/');
@@ -1009,3 +1038,4 @@ async function main(){
   }finally{await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
+

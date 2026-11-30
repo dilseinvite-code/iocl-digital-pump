@@ -1,4 +1,4 @@
-import { hasOutletManagerRole } from '../../shared/constants';
+import { hasSubordinateRole } from '../../shared/constants';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -1387,7 +1387,7 @@ export const OutletsPage: React.FC = () => {
                   className="w-full px-3 py-2 bg-[#F1F5F9] border border-[#D7E0EA] rounded-lg text-[#17365D] font-mono"
                 >
                   <option value="">-- Choose User --</option>
-                  {users.filter(u=>!hasOutletManagerRole(u.roles||[])).map((u) => (
+                  {users.filter(u=>!hasSubordinateRole(u.roles||[])).map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.name} ({u.empCode}) - {u.email}
                     </option>
@@ -1496,3 +1496,4 @@ export const OutletsPage: React.FC = () => {
     </div>
   );
 };
+

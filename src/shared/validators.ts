@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parseMilliunits } from './precision';
-import { hasOutletManagerRole } from './constants';
+import { hasOutletManagerRole, hasDivisionalPersonnelRole } from './constants';
 import { parseLubeQuantity } from './lubeUtils';
 
 export const LoginSchema = z.object({
@@ -12,6 +12,8 @@ export const RoleCodeSchema = z.enum([
   'ADMIN',
   'STATE_OFFICE',
   'DIVISIONAL_OFFICE',
+  'DIVISIONAL_HEAD',
+  'DIVISIONAL_MANAGER',
   'BUSINESS_MANAGER',
   'FIELD_OFFICER',
   'DEALER',
@@ -44,6 +46,13 @@ export const CreateUserSchema = z.object({
     outletId: z.string().nullable().optional(),
   }).optional(),
 }).superRefine((data, ctx) => {
+  if (hasDivisionalPersonnelRole(data.roleCodes)) {
+    if (data.roleCodes.length !== 1) ctx.addIssue({ code: 'custom', path: ['roleCodes'], message: 'Divisional personnel must have exactly one divisional role.' });
+    if (data.initialScope?.scopeLevel !== 'DIVISION' || !data.initialScope.divisionId) {
+      ctx.addIssue({ code: 'custom', path: ['initialScope'], message: 'Divisional Head and Manager require an explicit divisional office assignment.' });
+    }
+    return;
+  }
   if (!hasOutletManagerRole(data.roleCodes)) return;
   if (data.roleCodes.length !== 1) ctx.addIssue({ code: 'custom', path: ['roleCodes'], message: 'Managers must have exactly one manager role.' });
   if (data.initialScope?.scopeLevel !== 'OUTLET' || !data.initialScope.outletId) {
@@ -1778,3 +1787,4 @@ export const BatchTankStockReadingSchema = z.object({
   message: 'Duplicate tankId + readingType in batch tank readings payload is not allowed',
   path: ['readings'],
 });
+

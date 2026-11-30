@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { apiFetch } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { UserScopeAssignment, User, State, Division, SalesArea, RetailOutlet } from '../../shared/types';
-import { PERMISSIONS, SCOPE_LEVELS, ScopeLevel, hasOutletManagerRole } from '../../shared/constants';
+import { PERMISSIONS, SCOPE_LEVELS, ScopeLevel, requiredSubordinateScope } from '../../shared/constants';
 import { SectionSearchBar } from '../components/common/SectionSearchBar';
 import { filterScopesForSearch } from '../utils/sectionSearchHelpers';
 import { MapPin, Plus, Trash2, AlertCircle, CheckCircle2, Building2 } from 'lucide-react';
@@ -67,12 +67,12 @@ export const ScopesPage: React.FC = () => {
     return filterScopesForSearch(scopes, searchQuery, users, states, divisions, salesAreas, outlets).filter(s=>levelFilter==='ALL'||s.scopeLevel===levelFilter);
   }, [scopes, searchQuery, users, states, divisions, salesAreas, outlets,levelFilter]);
 
-  const selectedUserIsManager=hasOutletManagerRole(users.find(u=>u.id===selectedUserId)?.roles||[]);
+  const selectedRequiredScope=requiredSubordinateScope(users.find(u=>u.id===selectedUserId)?.roles||[]);
   const handleCreateScope = async (e: React.FormEvent) => {
     e.preventDefault();
     if(scopeLock.current||!hasPermission(PERMISSIONS.SCOPES_ASSIGN))return;
     setErrorMsg(null);
-    if(selectedUserIsManager && scopeLevel!=='OUTLET'){setErrorMsg('Managers may only receive retail outlet access.');return;}
+    if(selectedRequiredScope && scopeLevel!==selectedRequiredScope){setErrorMsg(selectedRequiredScope==='DIVISION'?'Divisional Head and Manager may only receive divisional office access.':'Managers may only receive retail outlet access.');return;}
     const validation = buildScopeAssignmentPayload({
       userId: selectedUserId,
       scopeLevel,
@@ -239,7 +239,8 @@ export const ScopesPage: React.FC = () => {
                   value={selectedUserId}
                   onChange={e => {
                     setSelectedUserId(e.target.value);
-                    if(hasOutletManagerRole(users.find(u=>u.id===e.target.value)?.roles||[]))setScopeLevel('OUTLET');
+                    const required=requiredSubordinateScope(users.find(u=>u.id===e.target.value)?.roles||[]);
+                    if(required)setScopeLevel(required);
                     setErrorMsg(null);
                   }}
                   className="w-full px-3 py-2 bg-[#F1F5F9] border border-[#D7E0EA] rounded-lg text-[#17365D] font-mono"
@@ -254,7 +255,7 @@ export const ScopesPage: React.FC = () => {
                 <label className="block text-[#475569] font-semibold mb-1">Scope Level</label>
                 <select
                   value={scopeLevel}
-                  disabled={selectedUserIsManager}
+                  disabled={!!selectedRequiredScope}
                   onChange={e => {
                     setScopeLevel(e.target.value as ScopeLevel);
                     setErrorMsg(null);
@@ -268,7 +269,7 @@ export const ScopesPage: React.FC = () => {
                   <option value="OUTLET">OUTLET (Single Outlet Boundary)</option>
                 </select>
               </div>
-              {selectedUserIsManager && <p className="rounded-lg bg-blue-50 p-2 text-[#17365D]">Manager account: only assigned retail outlets are permitted.</p>}
+              {selectedRequiredScope && <p className="rounded-lg bg-blue-50 p-2 text-[#17365D]">{selectedRequiredScope==='DIVISION'?'Divisional personnel: only assigned divisional offices are permitted.':'Manager account: only assigned retail outlets are permitted.'}</p>}
               {scopeLevel !== 'GLOBAL' && (
                 <div>
                   <label className="block text-[#475569] font-semibold mb-1">State Office</label>
@@ -361,3 +362,4 @@ export const ScopesPage: React.FC = () => {
     </div>
   );
 };
+

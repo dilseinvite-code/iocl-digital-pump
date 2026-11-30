@@ -1,7 +1,7 @@
 import { AppDatabase } from './index';
 import * as schema from './schema';
 import bcrypt from 'bcryptjs';
-import { ROLES, PERMISSIONS, OUTLET_MANAGER_PERMISSION_CODES } from '../shared/constants';
+import { ROLES, PERMISSIONS, OUTLET_MANAGER_PERMISSION_CODES, DIVISIONAL_HEAD_PERMISSION_CODES, DIVISIONAL_MANAGER_PERMISSION_CODES } from '../shared/constants';
 
 const DEFAULT_DEMO_PASSWORD_HASH = bcrypt.hashSync('Password@123', 4);
 
@@ -34,6 +34,8 @@ export async function seedDatabase(db: AppDatabase) {
     { id: 'role-admin', code: ROLES.ADMIN, name: 'System Administrator', description: 'Full access across all organizational units and capabilities' },
     { id: 'role-so', code: ROLES.STATE_OFFICE, name: 'State Office Executive', description: 'State-level oversight, user scope management, and monitoring' },
     { id: 'role-do', code: ROLES.DIVISIONAL_OFFICE, name: 'Divisional Office Manager', description: 'Divisional operations management and outlet supervision' },
+    { id: 'role-divisional-head', code: ROLES.DIVISIONAL_HEAD, name: 'Divisional Head', description: 'Subordinate to Divisional Office; assigned-division supervision' },
+    { id: 'role-divisional-manager', code: ROLES.DIVISIONAL_MANAGER, name: 'Divisional Manager', description: 'Subordinate to Divisional Office; assigned-division review and reporting' },
     { id: 'role-bm', code: ROLES.BUSINESS_MANAGER, name: 'Business Manager', description: 'Regional business analytics and field officer supervision' },
     { id: 'role-fo', code: ROLES.FIELD_OFFICER, name: 'Field Officer', description: 'Field level inspection and retail outlet compliance manager' },
     { id: 'role-dealer', code: ROLES.DEALER, name: 'Retail Outlet Dealer', description: 'Outlet franchisee / owner with access to assigned outlet operations' },
@@ -252,7 +254,13 @@ export async function seedDatabase(db: AppDatabase) {
   const subordinate = (parent: typeof dealerPerms, roleId: string) =>
     parent.filter(p => managerPermissionIds.has(p.permissionId)).map(p => ({ roleId, permissionId: p.permissionId }));
 
+  const divisionSubordinate = (roleId: string, allowlist: readonly string[]) => {
+    const allowed = new Set(allPermissionsInDb.filter(p => allowlist.includes(p.code)).map(p => p.id));
+    return divOfficePerms.filter(p => allowed.has(p.permissionId)).map(p => ({ roleId, permissionId: p.permissionId }));
+  };
   await db.insert(schema.rolePermissions).values([
+    ...divisionSubordinate('role-divisional-head', DIVISIONAL_HEAD_PERMISSION_CODES),
+    ...divisionSubordinate('role-divisional-manager', DIVISIONAL_MANAGER_PERMISSION_CODES),
     ...subordinate(dealerPerms, 'role-dealer-manager'),
     ...subordinate(cspPerms, 'role-csp-manager'),
     ...adminRolePerms,
@@ -927,3 +935,4 @@ export async function seedDatabase(db: AppDatabase) {
     },
   ]).onConflictDoNothing();
 }
+

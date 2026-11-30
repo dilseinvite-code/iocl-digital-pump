@@ -1,4 +1,4 @@
-import { isOutletManager, OUTLET_MANAGER_PARENT } from '../../shared/constants';
+import { isSubordinateRole, SUBORDINATE_ROLE_PARENT } from '../../shared/constants';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -333,7 +333,7 @@ export const RbacPage: React.FC = () => {
                   {roles.map((r) => (
                     <th key={r.id} className="p-4 text-center font-bold text-[#17365D] whitespace-nowrap">
                       {r.code}
-                      {isOutletManager(r.code)&&<span className="block text-[10px] text-[#64748B] font-normal">Under {OUTLET_MANAGER_PARENT[r.code as keyof typeof OUTLET_MANAGER_PARENT]}</span>}
+                      {isSubordinateRole(r.code)&&<span className="block text-[10px] text-[#64748B] font-normal">Under {SUBORDINATE_ROLE_PARENT[r.code as keyof typeof SUBORDINATE_ROLE_PARENT]}</span>}
                     </th>
                   ))}
                   {/* Selected User Access Column Header */}
@@ -457,3 +457,4 @@ export const RbacPage: React.FC = () => {
                   );
                 })}
               </tbody></table></div></div>)}</div>);};
+

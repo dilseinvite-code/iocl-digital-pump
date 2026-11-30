@@ -183,6 +183,22 @@ export const HierarchyPage: React.FC = () => {
       </div>
       <WorkspaceCommandContext module="hierarchy" />
 
+      {/* Personnel roles extend the office, not the geographic tree. */}
+      <section aria-label="Divisional office personnel hierarchy" className="rounded-xl border border-[#D7E0EA] bg-white p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><h2 className="font-bold text-sm text-[#17365D]">Divisional office personnel hierarchy</h2><p className="text-xs text-[#64748B]">Subordinate roles within the Divisional Office level.</p></div>
+          {hasPermission(PERMISSIONS.USERS_READ) && <a href="/users" className="text-xs font-bold text-[#17365D] underline">Manage divisional users</a>}
+        </div>
+        <div className="p-3 rounded-xl border border-[#D7E0EA] bg-[#F1F5F9]">
+          <div className="font-bold text-sm text-[#17365D]">Divisional Office</div>
+          <div className="ml-3 mt-2 pl-3 border-l-2 border-orange-300 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {['Divisional Head','Divisional Manager'].map(role=><div key={role} className="rounded-lg bg-white px-2.5 py-2 border border-[#C8D9ED]">
+              <div className="text-xs font-bold text-[#17365D]">{role}</div><div className="text-[11px] text-[#64748B] mt-1">Assigned divisions only</div>
+            </div>)}
+          </div>
+        </div>
+      </section>
+
       {/* Outlet roles extend the personnel branch, not the geographic tree. */}
       <section aria-label="Outlet personnel hierarchy" className="rounded-xl border border-[#D7E0EA] bg-white p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -366,3 +382,4 @@ export const HierarchyPage: React.FC = () => {
     </div>
   );
 };
+
