@@ -32,6 +32,9 @@ describe('Scoped payroll lifecycle',()=>{
  it('enforces approved rates, independent reviewers, no skipped head approval, scoped tracking, payment evidence, and migration idempotence',async()=>{
   const maker=await create('CSP_MANAGER',{scopeLevel:'OUTLET',outletId:'ro-1001'}),dm=await create('DIVISIONAL_MANAGER',{scopeLevel:'DIVISION',divisionId:'div-kol'}),dh=await create('DIVISIONAL_HEAD',{scopeLevel:'DIVISION',divisionId:'div-kol'});
   const csp=await login('csp.parkstreet@iocl.in'),fo=await login('fo.central@iocl.in'),so=await login('wbso@iocl.in');
+  await db.exec(fs.readFileSync('docs/proposed-migrations/0036_coco_agreements_claims_inspections.sql','utf8'));
+  const guard=fs.readFileSync('docs/proposed-migrations/0045_payroll_legacy_claim_guard.sql','utf8');
+  await db.exec(guard);await db.exec(guard);
   const t=new Date().toISOString();
   await db.prepare("INSERT INTO hr_staff(id,outlet_id,employee_code,full_name,designation_id,aadhaar_last4,emergency_contact_name,emergency_contact_phone,joining_date,employment_status,created_by,created_at,updated_at) VALUES ('test-pay-employee','ro-1001','TESTPAY','Payroll Employee','gdesig-cashier','1234','Test','1234567890','2025-01-01','ACTIVE','user-admin',?,?)").bind(t,t).run();
   await db.prepare("INSERT INTO documents(id,r2_key,name,mime_type,size_bytes,outlet_id,uploaded_by_user_id,created_at) VALUES ('test-pay-proof','test-pay-proof','Test proof','application/pdf',10,'ro-1001','user-admin',?)").bind(t).run();
