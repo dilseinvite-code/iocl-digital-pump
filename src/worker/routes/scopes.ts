@@ -9,7 +9,7 @@ import { requireAuth, AppContext, EnvBindings } from '../middleware/auth';
 import { requirePermission } from '../middleware/permission';
 import { ScopeService } from '../services/scopeService';
 import { UserScopeAssignmentSchema } from '../../shared/validators';
-import { PERMISSIONS, hasOutletManagerRole } from '../../shared/constants';
+import { PERMISSIONS, hasOutletManagerRole, hasDivisionalPersonnelRole, hasSubordinateRole } from '../../shared/constants';
 import { mapDatabaseUniqueError } from '../services/duplicateErrorMapper';
 
 const scopes = new Hono<{ Bindings: EnvBindings }>();
@@ -72,6 +72,13 @@ scopes.post('/', requirePermission(PERMISSIONS.SCOPES_ASSIGN) as any, async (c: 
   const targetRoles = await userRepo.getUserRoles(payload.userId);
   if (hasOutletManagerRole(targetRoles) && payload.scopeLevel !== 'OUTLET') {
     return c.json({ success: false, data: null, error: { code: 'MANAGER_OUTLET_SCOPE_REQUIRED', message: 'Dealer and CSP Managers may only be assigned retail outlet access.' } }, 400);
+  }
+
+  if (hasDivisionalPersonnelRole(targetRoles) && payload.scopeLevel !== 'DIVISION') {
+    return c.json({ success: false, data: null, error: { code: 'DIVISION_SCOPE_REQUIRED', message: 'Divisional Head and Manager may only be assigned divisional office access.' } }, 400);
+  }
+  if (hasDivisionalPersonnelRole(targetRoles) && !ScopeService.validateRoleCeiling(c.var.user, targetRoles).allowed) {
+    return c.json({ success: false, data: null, error: { code: 'FORBIDDEN', message: 'Divisional personnel access must be managed by Divisional Office or higher administration.' } }, 403);
   }
 
   // Self Scope Elevation Check: Users cannot assign scopes to themselves unless already global
@@ -209,7 +216,7 @@ scopes.delete('/:id', requirePermission(PERMISSIONS.SCOPES_ASSIGN) as any, async
   }
 
   const targetRoles = await new UserRepository(db).getUserRoles(targetScope.userId);
-  if (hasOutletManagerRole(targetRoles) && !ScopeService.validateRoleCeiling(c.var.user, targetRoles).allowed) {
+  if (hasSubordinateRole(targetRoles) && !ScopeService.validateRoleCeiling(c.var.user, targetRoles).allowed) {
     return c.json({ success: false, data: null, error: { code: 'FORBIDDEN', message: 'Manager access must be managed by the matching parent branch or higher administration.' } }, 403);
   }
 
@@ -249,3 +256,4 @@ scopes.delete('/:id', requirePermission(PERMISSIONS.SCOPES_ASSIGN) as any, async
 });
 
 export default scopes;
+

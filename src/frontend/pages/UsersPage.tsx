@@ -4,8 +4,8 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { apiFetch } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { User, RoleCode, RetailOutlet } from '../../shared/types';
-import { PERMISSIONS, ROLES, isOutletManager, OUTLET_MANAGER_PARENT } from '../../shared/constants';
+import { User, RoleCode, RetailOutlet, Division } from '../../shared/types';
+import { PERMISSIONS, ROLES, isOutletManager, OUTLET_MANAGER_PARENT, isDivisionalPersonnel, isSubordinateRole } from '../../shared/constants';
 import { SectionSearchBar } from '../components/common/SectionSearchBar';
 import { filterUsersForSearch } from '../utils/sectionSearchHelpers';
 import { Users, UserPlus, Shield, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
@@ -37,6 +37,23 @@ export const UsersPage = () => {
   };
   const [form, setForm] = useState(initialForm);
   const selectedManagerRole = isOutletManager(form.roleCodes[0]) ? form.roleCodes[0] : null;
+  const selectedDivisionalRole = isDivisionalPersonnel(form.roleCodes[0]) ? form.roleCodes[0] : null;
+  const [assignedDivisionId,setAssignedDivisionId]=useState('');
+  const [assignableDivisions,setAssignableDivisions]=useState<Division[]>([]);
+  const [divisionsLoading,setDivisionsLoading]=useState(false);
+  const [divisionsError,setDivisionsError]=useState('');
+  useEffect(()=>{
+    if(!modalOpen || !selectedDivisionalRole) return;
+    let active=true;
+    setDivisionsLoading(true);setDivisionsError('');setAssignableDivisions([]);
+    apiFetch<Division[]>('/api/v1/hierarchy/divisions',{cache:'no-store'}).then(res=>{
+      if(!active)return;
+      setAssignableDivisions(res.success&&Array.isArray(res.data)?res.data.filter(d=>d.status==='ACTIVE'):[]);
+      if(!res.success)setDivisionsError(res.error?.message||'Unable to load accessible divisions.');
+    }).catch(()=>{if(active)setDivisionsError('Unable to load accessible divisions.');})
+      .finally(()=>{if(active)setDivisionsLoading(false);});
+    return ()=>{active=false;};
+  },[modalOpen,selectedDivisionalRole]);
   const [managerOutletId,setManagerOutletId]=useState('');
   const [managerOutlets,setManagerOutlets]=useState<RetailOutlet[]>([]);
   const [managerOutletsLoading,setManagerOutletsLoading]=useState(false);
@@ -80,18 +97,21 @@ export const UsersPage = () => {
     if(selectedManagerRole && (!managerOutletId || !managerOutlets.some(o=>o.id===managerOutletId))){
       setErrorMsg('Select an authorized retail outlet for the manager.');return;
     }
+    if(selectedDivisionalRole && (!assignedDivisionId || !assignableDivisions.some(d=>d.id===assignedDivisionId))){
+      setErrorMsg('Select an authorized divisional office.');return;
+    }
     createLock.current=true;
     setCreatingUser(true);
     setErrorMsg(null);
     try {
       const res = await apiFetch('/api/v1/users', {
         method: 'POST',
-        body: JSON.stringify({...form,...(selectedManagerRole?{initialScope:{scopeLevel:'OUTLET',outletId:managerOutletId}}:{})}),
+        body: JSON.stringify({...form,...(selectedManagerRole?{initialScope:{scopeLevel:'OUTLET',outletId:managerOutletId}}:selectedDivisionalRole?{initialScope:{scopeLevel:'DIVISION',divisionId:assignedDivisionId}}:{})}),
       });
       if (res.success) {
         setModalOpen(false);
         setForm(initialForm);
-        setStatusFeedback({kind:'success',message:selectedManagerRole?'Manager created with assigned outlet access.':'User created. Assign the appropriate access scope if needed.'});
+        setStatusFeedback({kind:'success',message:selectedManagerRole?'Manager created with assigned outlet access.':selectedDivisionalRole?'Divisional user created with assigned division access.':'User created. Assign the appropriate access scope if needed.'});
         await fetchUsers();
       } else {
         setErrorMsg(res.error?.message || 'Failed to create user');
@@ -147,6 +167,7 @@ export const UsersPage = () => {
               setErrorMsg(null);
               setForm(initialForm);
               setManagerOutletId('');
+              setAssignedDivisionId('');
               setModalOpen(true);
             }}
             className="px-4 py-2 bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-[#17365D] text-xs font-bold rounded-lg shadow-lg shadow-orange-500/20 flex items-center gap-2 self-start sm:self-auto"
@@ -214,7 +235,7 @@ export const UsersPage = () => {
                         <div className="flex flex-wrap gap-1">
                           {u.roles?.map((r: string) => (
                             <span key={r} className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-blue-500/10 text-blue-800 border border-blue-500/30">
-                              {isOutletManager(r)?r.replaceAll('_',' '):r}
+                              {isSubordinateRole(r)?r.replaceAll('_',' '):r}
                             </span>
                           ))}
                         </div>
@@ -327,12 +348,16 @@ export const UsersPage = () => {
                 <label htmlFor="create-user-roleCodes" className="block text-[#475569] font-semibold mb-1">Assign System Role</label>
                 <select
                   id="create-user-roleCodes" value={form.roleCodes[0]}
-                  onChange={e => {setForm({ ...form, roleCodes: [e.target.value as RoleCode] });setManagerOutletId('');setErrorMsg(null);}}
+                  onChange={e => {setForm({ ...form, roleCodes: [e.target.value as RoleCode] });setManagerOutletId('');setAssignedDivisionId('');setErrorMsg(null);}}
                   className="w-full px-3 py-2 bg-[#F1F5F9] border border-[#D7E0EA] rounded-lg text-[#17365D] font-mono"
                 >
                   <option value={ROLES.ADMIN}>ADMIN (Global)</option>
                   <option value={ROLES.STATE_OFFICE}>STATE_OFFICE</option>
-                  <option value={ROLES.DIVISIONAL_OFFICE}>DIVISIONAL_OFFICE</option>
+                  <optgroup label="Divisional office hierarchy">
+                    <option value={ROLES.DIVISIONAL_OFFICE}>Divisional Office</option>
+                    <option value={ROLES.DIVISIONAL_HEAD}>Divisional Head</option>
+                    <option value={ROLES.DIVISIONAL_MANAGER}>Divisional Manager</option>
+                  </optgroup>
                   <option value={ROLES.FIELD_OFFICER}>FIELD_OFFICER</option>
                   <optgroup label="Dealer hierarchy">
                     <option value={ROLES.DEALER}>DEALER</option>
@@ -344,6 +369,20 @@ export const UsersPage = () => {
                   </optgroup>
                 </select>
               </div>
+              {selectedDivisionalRole && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2">
+                  <p className="font-bold text-[#17365D]">Divisional Office → {selectedDivisionalRole === ROLES.DIVISIONAL_HEAD ? 'Divisional Head' : 'Divisional Manager'}</p>
+                  <p className="text-[#475569]">Division-level review and reporting. Only explicitly assigned divisions; no automatic approvals or administrative access.</p>
+                  <label htmlFor="create-divisional-assignment" className="block font-semibold text-[#17365D]">Assigned divisional office</label>
+                  <select id="create-divisional-assignment" required value={assignedDivisionId} onChange={e=>setAssignedDivisionId(e.target.value)}
+                    disabled={divisionsLoading||creatingUser} className="w-full px-3 py-2 bg-white border border-[#D7E0EA] rounded-lg text-[#17365D]">
+                    <option value="">{divisionsLoading?'Loading divisions…':'-- Select division --'}</option>
+                    {assignableDivisions.map(d=><option key={d.id} value={d.id}>{d.name} ({d.code})</option>)}
+                  </select>
+                  {divisionsError && <p role="alert" className="text-red-700">{divisionsError}</p>}
+                  {!divisionsError && !divisionsLoading && !assignableDivisions.length && <p>No active divisions available within your scope.</p>}
+                </div>
+              )}
               {selectedManagerRole && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 space-y-2">
                   <p className="font-bold text-[#17365D]">{OUTLET_MANAGER_PARENT[selectedManagerRole]} → {selectedManagerRole.replaceAll('_',' ')}</p>
@@ -369,7 +408,7 @@ export const UsersPage = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={creatingUser||!!selectedManagerRole&&(!managerOutletId||managerOutletsLoading)}
+                  disabled={creatingUser||!!selectedManagerRole&&(!managerOutletId||managerOutletsLoading)||!!selectedDivisionalRole&&(!assignedDivisionId||divisionsLoading)}
                   className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg font-bold shadow-md disabled:opacity-50"
                 >
                   {creatingUser ? 'Provisioning...' : 'Provision User'}
@@ -382,3 +421,4 @@ export const UsersPage = () => {
     </div>
   );
 };
+

@@ -1,4 +1,4 @@
-import { hasOutletManagerRole } from '../../shared/constants';
+import { requiredSubordinateScope, hasDivisionalPersonnelRole } from '../../shared/constants';
 import { Hono } from 'hono';
 import { setCookie, deleteCookie } from 'hono/cookie';
 import bcrypt from 'bcryptjs';
@@ -119,23 +119,28 @@ auth.post('/login', async (c) => {
   const outletRepo = new OutletRepository(db);
   const roles = await userRepo.getUserRoles(authUser.user.id);
   const rawScopes = await scopeRepo.getUserScopes(authUser.user.id);
-  const manager = hasOutletManagerRole(roles);
-  const scopes = manager ? rawScopes.filter(s => s.scopeLevel === 'OUTLET' && s.outletId) : rawScopes;
+  const requiredScope = requiredSubordinateScope(roles);
+  const divisionPersonnel = hasDivisionalPersonnelRole(roles);
+  const scopes = requiredScope ? rawScopes.filter(s => s.scopeLevel === requiredScope && (requiredScope === 'OUTLET' ? s.outletId : s.divisionId)) : rawScopes;
   const allScopes = await scopeRepo.getUserScopes(authUser.user.id, { includeArchived: true });
-  const activeOutletAssignments = manager ? [] : await outletRepo.getUserOutletAssignments(authUser.user.id);
+  const activeOutletAssignments = requiredScope ? [] : await outletRepo.getUserOutletAssignments(authUser.user.id);
   const allOutletAssignments = await outletRepo.getUserOutletAssignments(authUser.user.id, { includeArchived: true });
+
+  if (divisionPersonnel && roles.length !== 1) {
+    return c.json({ success: false, data: null, error: { code: 'INVALID_DIVISIONAL_ROLE', message: 'Divisional personnel require exactly one divisional role. Contact the administrator.' } }, 403);
+  }
 
   if (
     scopes.length === 0 &&
     activeOutletAssignments.length === 0 &&
-    (allScopes.length > 0 || allOutletAssignments.length > 0 || !roles.includes('ADMIN'))
+    (requiredScope || allScopes.length > 0 || allOutletAssignments.length > 0 || !roles.includes('ADMIN'))
   ) {
     return c.json({
       success: false,
       data: null,
       error: {
-        code: 'OUTLET_ARCHIVED',
-        message: 'Your assigned retail outlet is currently archived/inactive. Please contact the administrator.',
+        code: divisionPersonnel ? 'DIVISION_SCOPE_REQUIRED' : 'OUTLET_ARCHIVED',
+          message: divisionPersonnel ? 'Your assigned divisional office access is unavailable. Please contact the administrator.' : 'Your assigned retail outlet is currently archived/inactive. Please contact the administrator.',
       },
     }, 403);
   }
@@ -258,3 +263,4 @@ auth.get('/me', requireAuth as any, async (c: AppContext) => {
 });
 
 export default auth;
+

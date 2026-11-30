@@ -1,6 +1,6 @@
 import { Context, Next } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { COOKIE_NAME, hasOutletManagerRole } from '../../shared/constants';
+import { COOKIE_NAME, requiredSubordinateScope, hasDivisionalPersonnelRole } from '../../shared/constants';
 import { getDb } from '../../db';
 import { SessionRepository } from '../repositories/sessionRepository';
 import { UserRepository } from '../repositories/userRepository';
@@ -102,10 +102,16 @@ export async function requireAuth(c: AppContext, next: Next) {
 
   // Manager roles use revocable explicit outlet scopes only, not standalone
   // personnel assignments or accidental broader geographic scopes.
-  const manager = hasOutletManagerRole(roles);
-  const scopes = manager ? rawScopes.filter(s => s.scopeLevel === 'OUTLET' && s.outletId) : rawScopes;
-  const activeOutletAssignments = manager ? [] : rawOutletAssignments;
+  const requiredScope = requiredSubordinateScope(roles);
+  const divisionPersonnel = hasDivisionalPersonnelRole(roles);
+  const scopes = requiredScope ? rawScopes.filter(s => s.scopeLevel === requiredScope && (requiredScope === 'OUTLET' ? s.outletId : s.divisionId)) : rawScopes;
+  const activeOutletAssignments = requiredScope ? [] : rawOutletAssignments;
   const isLogoutEndpoint = c.req.path.endsWith('/auth/logout');
+  if (!isLogoutEndpoint && divisionPersonnel && roles.length !== 1) {
+    await sessionRepo.revokeSession(tokenHash, nowIso);
+    finishAuth();
+    return c.json({ success: false, data: null, error: { code: 'INVALID_DIVISIONAL_ROLE', message: 'Divisional personnel require exactly one divisional role. Contact the administrator.' } }, 403);
+  }
   if (
     !isLogoutEndpoint &&
     scopes.length === 0 &&
@@ -117,15 +123,15 @@ export async function requireAuth(c: AppContext, next: Next) {
       outletRepo.getUserOutletAssignments(user.id, { includeArchived: true }),
     ]);
 
-    if (manager || allScopes.length > 0 || allOutletAssignments.length > 0) {
+    if (requiredScope || allScopes.length > 0 || allOutletAssignments.length > 0) {
       await sessionRepo.revokeSession(tokenHash, nowIso);
       finishAuth();
       return c.json({
         success: false,
         data: null,
         error: {
-          code: 'OUTLET_ARCHIVED',
-          message: 'Your assigned retail outlet is currently archived/inactive. Please contact the administrator.'
+          code: divisionPersonnel ? 'DIVISION_SCOPE_REQUIRED' : 'OUTLET_ARCHIVED',
+          message: divisionPersonnel ? 'Your assigned divisional office access is unavailable. Please contact the administrator.' : 'Your assigned retail outlet is currently archived/inactive. Please contact the administrator.'
         }
       }, 403);
     }
@@ -196,4 +202,5 @@ export async function requireAuth(c: AppContext, next: Next) {
   finishAuth();
   return IdempotencyService.handleAuthenticatedMutation(c, next);
 }
+
 

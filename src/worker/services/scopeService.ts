@@ -1,4 +1,4 @@
-import { hasOutletManagerRole, isOutletManager, OUTLET_MANAGER_PARENT } from '../../shared/constants';
+import { hasOutletManagerRole, isOutletManager, OUTLET_MANAGER_PARENT, hasSubordinateRole } from '../../shared/constants';
 import { UserContext, RetailOutlet, ScopeLevel, User, UserScopeAssignment, State, Division, SalesArea } from '../../shared/types';
 import { OutletRepository } from '../repositories/outletRepository';
 import { UserRepository } from '../repositories/userRepository';
@@ -315,7 +315,7 @@ export class ScopeService {
 
     // Role ceiling verification: actor cannot modify a user whose role level exceeds or equals actor
     const targetRoles = await userRepo.getUserRoles(targetUserId);
-    if (hasOutletManagerRole(actorCtx.roles)) return false;
+    if (hasSubordinateRole(actorCtx.roles)) return false;
     // Outlet principals, when explicitly granted user administration, can
     // manage their own subordinate branch, never the other branch.
     if (hasOutletManagerRole(targetRoles) && !actorCtx.roles.some(r => ScopeService.getRoleLevel(r) > 1) &&
@@ -566,6 +566,8 @@ export class ScopeService {
       case 'ADMIN': return 5;
       case 'STATE_OFFICE': return 4;
       case 'DIVISIONAL_OFFICE': return 3;
+      case 'DIVISIONAL_HEAD': return 2.8;
+      case 'DIVISIONAL_MANAGER': return 2.6;
       case 'BUSINESS_MANAGER': return 2;
       case 'FIELD_OFFICER': return 2;
       case 'DEALER': return 1;
@@ -582,6 +584,7 @@ export class ScopeService {
     }
 
     if (hasOutletManagerRole(actorCtx.roles)) return { allowed: false, message: 'Managers cannot provision users.' };
+    if (hasSubordinateRole(actorCtx.roles)) return { allowed: false, message: 'Divisional personnel cannot provision users.' };
     const actorRoleLevels = actorCtx.roles.map(r => ScopeService.getRoleLevel(r));
     const actorMaxLevel = Math.max(...actorRoleLevels, 0);
 
@@ -686,3 +689,4 @@ export class ScopeService {
     return { valid: false, message: 'Invalid scope level', derived: { stateId: null, divisionId: null, salesAreaId: null, outletId: null } };
   }
 }
+

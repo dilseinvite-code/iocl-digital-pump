@@ -1,4 +1,4 @@
-import { isOutletManager, OUTLET_MANAGER_PARENT } from '../../shared/constants';
+import { isSubordinateRole, SUBORDINATE_ROLE_PARENT } from '../../shared/constants';
 import { Hono } from 'hono';
 import { getDb } from '../../db';
 import * as schema from '../../db/schema';
@@ -38,11 +38,11 @@ roles.get('/', async (c: AppContext) => {
 
   // Preserve existing role order, placing both manager roles directly beneath
   // their respective parent roles in the directory and RBAC matrix.
-  const orderedRoles = allRoles.filter(r=>!isOutletManager(r.code)).flatMap(r=>[
-    r, ...allRoles.filter(child => isOutletManager(child.code) && OUTLET_MANAGER_PARENT[child.code]===r.code),
+  const orderedRoles = allRoles.filter(r=>!isSubordinateRole(r.code)).flatMap(r=>[
+    r, ...allRoles.filter(child => isSubordinateRole(child.code) && SUBORDINATE_ROLE_PARENT[child.code]===r.code),
   ]);
   const rolesWithPerms = orderedRoles.map(r => ({
-    parentRoleCode: isOutletManager(r.code) ? OUTLET_MANAGER_PARENT[r.code] : null,
+    parentRoleCode: isSubordinateRole(r.code) ? SUBORDINATE_ROLE_PARENT[r.code] : null,
     ...r,
     permissions: rolePermsMap.get(r.id) || [],
   }));
@@ -66,3 +66,4 @@ roles.get('/permissions', async (c: AppContext) => {
 });
 
 export default roles;
+
