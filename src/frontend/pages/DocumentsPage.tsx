@@ -415,6 +415,10 @@ export const DocumentsPage: React.FC = () => {
     setBannerError(null);
     setBannerSuccess(null);
 
+    if (item?.categoryCode === 'WAGES_INCENTIVES_MISC' && hasPermission(PERMISSIONS.PAYROLL_READ)) {
+      window.location.assign('/payroll'); return;
+    }
+
     if (item && !item.id) {
       const editor = item.categoryCode === 'SERVICE_PROVIDER_CONTRACT' || item.categoryCode === 'LAND_LEASE'
         ? 'agreements' : item.categoryCode === 'WAGES_INCENTIVES_MISC' ? 'claims' : null;
@@ -1312,14 +1316,14 @@ export const DocumentsPage: React.FC = () => {
                           </td>
 
                           <td className="py-3.5 px-3.5 text-right whitespace-nowrap">
-                            {canWrite && (
+                            {(item.categoryCode === 'WAGES_INCENTIVES_MISC' ? hasPermission(PERMISSIONS.PAYROLL_READ) : canWrite) && (
                               <button
                                 type="button"
                                 onClick={() => openRecordEditor(item, item.isCustomCategory)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#334155] border border-[#D7E0EA] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5 text-[#B8530D]" />
-                                {item.id ? 'Edit Record' : ['SERVICE_PROVIDER_CONTRACT','LAND_LEASE','WAGES_INCENTIVES_MISC'].includes(item.categoryCode) ? 'Open Master' : 'Add Record'}
+                                {item.categoryCode==='WAGES_INCENTIVES_MISC'?'Open Payroll':item.id ? 'Edit Record' : ['SERVICE_PROVIDER_CONTRACT','LAND_LEASE'].includes(item.categoryCode) ? 'Open Master' : 'Add Record'}
                               </button>
                             )}
                           </td>

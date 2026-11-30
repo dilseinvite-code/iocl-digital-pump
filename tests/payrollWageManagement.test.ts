@@ -35,6 +35,7 @@ describe('Scoped payroll lifecycle',()=>{
   const t=new Date().toISOString();
   await db.prepare("INSERT INTO hr_staff(id,outlet_id,employee_code,full_name,designation_id,aadhaar_last4,emergency_contact_name,emergency_contact_phone,joining_date,employment_status,created_by,created_at,updated_at) VALUES ('test-pay-employee','ro-1001','TESTPAY','Payroll Employee','gdesig-cashier','1234','Test','1234567890','2025-01-01','ACTIVE','user-admin',?,?)").bind(t,t).run();
   await db.prepare("INSERT INTO documents(id,r2_key,name,mime_type,size_bytes,outlet_id,uploaded_by_user_id,created_at) VALUES ('test-pay-proof','test-pay-proof','Test proof','application/pdf',10,'ro-1001','user-admin',?)").bind(t).run();
+  expect((await req('/documents/compliance/masters/claims','POST',{outletId:'ro-1001',claimCategory:'WAGES_INCENTIVES_MISC',title:'New manual wage claim',amountPaise:100000,periodStart:'2025-10-01',periodEnd:'2025-10-31'},admin)).status).toBe(409);
   const payload={month,staffId:'test-pay-employee',payableDates:['2025-10-01','2025-10-02'],miscPaise:10000,incentivePaise:5000,deductionPaise:0,statutoryPaise:1000,miscNote:'Test expense',incentiveNote:'Test bonus',statutoryNote:'Test contribution',remarks:'Verified test only',attested:true};
   expect((await req(base+'/employee','POST',payload,maker)).status).toBe(400);
   const rate=await req(base+'/rates','POST',{skill:'SKILLED',effectiveFrom:'2025-01-01',centralPaise:50000,statePaise:60000,sourceReference:'Synthetic test notification'},admin);

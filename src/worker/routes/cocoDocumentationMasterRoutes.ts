@@ -263,6 +263,7 @@ cocoDocumentationMasterRoutes.post('/compliance/masters/claims', requirePermissi
   const parsed = claimInput.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return validation(c, parsed.error.issues[0]?.message || 'Invalid claim.');
   const i = parsed.data;
+  if (i.claimCategory==='WAGES_INCENTIVES_MISC') return failed(c,'PAYROLL_REQUIRED','Create new wage and incentive claims through Payroll & Wages.',409);
   if (!await scope(c, i.outletId)) return failed(c, 'FORBIDDEN_SCOPE', 'Outlet access denied.', 403);
   if (!await checkDocument(c, i.outletId, i.invoiceDocumentId)) return failed(c, 'DOCUMENT_OUTLET_MISMATCH', 'Invoice document belongs to another outlet.', 403);
   const db = getDb(c.env.DB);
@@ -292,6 +293,7 @@ cocoDocumentationMasterRoutes.put('/compliance/masters/claims/:id', requirePermi
   const old = await db.select().from(cocoExpenseClaims).where(eq(cocoExpenseClaims.id, (c.req.param('id') || ''))).get();
   if (!old || old.outletId !== i.outletId) return failed(c, 'CLAIM_NOT_FOUND', 'Claim not found in selected outlet.', 404);
   if (!await scope(c, old.outletId)) return failed(c, 'FORBIDDEN_SCOPE', 'Outlet access denied.', 403);
+  if (i.claimCategory==='WAGES_INCENTIVES_MISC' && old.claimCategory!=='WAGES_INCENTIVES_MISC') return failed(c,'PAYROLL_REQUIRED','Create new wage and incentive claims through Payroll & Wages.',409);
   if (old.approvalStatus !== 'DRAFT') return failed(c, 'CLAIM_LOCKED', 'Only draft claims may be edited.', 409);
   if (!await checkDocument(c, old.outletId, i.invoiceDocumentId)) return failed(c, 'DOCUMENT_OUTLET_MISMATCH', 'Invoice document belongs to another outlet.', 403);
   const update = {
