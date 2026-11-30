@@ -79,7 +79,7 @@ payrollRoutes.post(base+'/rates/:rateId/decision',handle(async c=>{
  const r=await one(c,'SELECT * FROM payroll_wage_rates WHERE id=? AND state_id=?',c.req.param('rateId'),o.state_id);
  if(!r)fail(404,'Rate not found.');if(r.created_by===c.var.user.user.id)fail(403,'The rate maker cannot approve their own proposal.');
  const result=await run(c,"UPDATE payroll_wage_rates SET status=?,decided_by=?,decided_at=?,decision_note=? WHERE id=? AND status='DRAFT'",p.decision,c.var.user.user.id,now(),p.note,r.id);
- if(result.meta.changes!==1)fail(409,'Rate was already decided.');return {id:r.id,status:p.decision};
+ if(result.meta.changes<1)fail(409,'Rate was already decided.');return {id:r.id,status:p.decision};
 }));
 const staffFor=async(c:AppContext,o:any,month:string)=>{
  const b=validMonth(month),end=b.end<istToday()?b.end:istToday();
@@ -107,12 +107,13 @@ async function employeeCalculation(c:AppContext,o:any,p:z.infer<typeof wageInput
  const net=wage+p.miscPaise+p.incentivePaise-p.deductionPaise;if(net<0)fail(400,'Deductions exceed payable earnings.');
  return {name:staff.full_name,skill,wage,net,basis:JSON.stringify({payableDates:dates,rateDays:used,attendanceDates:staff.attendanceDates,approvedLeaves:staff.approvedLeaves,rosterDates:staff.rosterDates,attestation:p.remarks,miscNote:p.miscNote,incentiveNote:p.incentiveNote,deductionNote:p.deductionNote,statutoryNote:p.statutoryNote,statutoryCostNotEmployeeDeduction:true})};
 }
+// Affected-row metadata can include audit trigger writes. The unique record ID + version makes a positive change count a successful CAS.
 const draftChange=async(c:AppContext,r:any,expected:number|undefined,params:any[],sql:string,role:string)=>{
  if(r.stage!=='DRAFT'&&r.stage!=='RETURNED')fail(409,'Only a draft or returned record may be edited.');
  if(r.created_by!==c.var.user.user.id)fail(403,'Only the original preparer may edit this statement.');
  if(expected!==r.version)fail(409,'Record changed. Reload before editing.');
  const t=now();const result=await run(c,sql+',stage=\'DRAFT\',version=version+1,last_actor_id=?,last_actor_role=?,stage_since=?,updated_at=?,last_action=\'REVISED\',last_note=\'Revised draft; full approval required\' WHERE id=? AND version=?',...params,c.var.user.user.id,role,t,t,r.id,expected);
- if(result.meta.changes!==1)fail(409,'Record changed. Reload.');return {id:r.id};
+ if(result.meta.changes<1)fail(409,'Record changed. Reload.');return {id:r.id};
 };
 payrollRoutes.post(base+'/employee',handle(async c=>{
  const o=await out(c),role=prepareActor(c);const p=wageInput.parse(await c.req.json()),calc=await employeeCalculation(c,o,p);
@@ -178,7 +179,7 @@ payrollRoutes.post(base+'/records/:recordId/decision',handle(async c=>{
   next=p.action==='APPROVE'?step.next:p.action==='RETURN'?'RETURNED':'REJECTED';
  }
  const t=now();const result=await run(c,'UPDATE payroll_records SET stage=?,stage_since=?,version=version+1,last_actor_id=?,last_actor_role=?,last_action=?,last_note=?,updated_at=? WHERE id=? AND version=?',next,t,actor,role,p.action,p.note,t,r.id,p.expectedVersion);
- if(result.meta.changes!==1)fail(409,'Record changed. Reload first.');return {id:r.id,stage:next};
+ if(result.meta.changes<1)fail(409,'Record changed. Reload first.');return {id:r.id,stage:next};
 }));
 payrollRoutes.post(base+'/records/:recordId/payments',handle(async c=>{
  const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||'');

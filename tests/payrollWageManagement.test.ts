@@ -33,7 +33,7 @@ describe('Scoped payroll lifecycle',()=>{
   const maker=await create('CSP_MANAGER',{scopeLevel:'OUTLET',outletId:'ro-1001'}),dm=await create('DIVISIONAL_MANAGER',{scopeLevel:'DIVISION',divisionId:'div-kol'}),dh=await create('DIVISIONAL_HEAD',{scopeLevel:'DIVISION',divisionId:'div-kol'});
   const csp=await login('csp.parkstreet@iocl.in'),fo=await login('fo.central@iocl.in'),so=await login('wbso@iocl.in');
   await db.exec(fs.readFileSync('docs/proposed-migrations/0036_coco_agreements_claims_inspections.sql','utf8'));
-  const guard=fs.readFileSync('docs/proposed-migrations/0045_payroll_legacy_claim_guard.sql','utf8');
+  const guard=fs.readFileSync('docs/payroll-migration-0045/0045_payroll_legacy_claim_guard.sql','utf8');
   await db.exec(guard);await db.exec(guard);
   const t=new Date().toISOString();
   await db.prepare("INSERT INTO hr_staff(id,outlet_id,employee_code,full_name,designation_id,aadhaar_last4,emergency_contact_name,emergency_contact_phone,joining_date,employment_status,created_by,created_at,updated_at) VALUES ('test-pay-employee','ro-1001','TESTPAY','Payroll Employee','gdesig-cashier','1234','Test','1234567890','2025-01-01','ACTIVE','user-admin',?,?)").bind(t,t).run();
@@ -51,7 +51,7 @@ describe('Scoped payroll lifecycle',()=>{
   expect((await details()).record.net_paise).toBe(135000);
   expect((await req('/payroll/outlets/ro-1003/records?month='+month,'GET',undefined,maker)).status).toBe(403);
   const decision=async(action:string,cookie:string,expectedVersion:number)=>req(path+'/decision','POST',{action,expectedVersion,note:'Checked test record'},cookie);
-  expect((await decision('SUBMIT',maker,1)).status).toBe(200);
+  const submitted=await decision('SUBMIT',maker,1);expect(submitted.data.error?.message||submitted.status).toBe(200);
   expect((await decision('APPROVE',dh,2)).status).toBe(403);
   expect((await decision('APPROVE',admin,2)).status).toBe(403);
   expect((await decision('APPROVE',maker,2)).status).toBe(403);
