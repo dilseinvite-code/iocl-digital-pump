@@ -60,7 +60,7 @@ payrollRoutes.get('/payroll/queue',handle(async c=>{
 }));
 payrollRoutes.get(base+'/records',handle(async c=>listRecords(c,await out(c),c.req.query('month')||'')));
 payrollRoutes.get(base+'/records/:recordId',handle(async c=>{
- const o=await out(c),r=await readRecord(c,o,c.req.param('recordId'));
+ const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||'');
  return {record:summaryRow(await one(c,selectSummary+' WHERE r.id=?',r.id)),events:await all(c,'SELECT * FROM payroll_events WHERE record_id=? ORDER BY version',r.id),
  payments:await all(c,'SELECT p.*,u.name actor_name FROM payroll_payments p JOIN users u ON u.id=p.recorded_by WHERE p.record_id=? ORDER BY recorded_at',r.id)};
 }));
@@ -98,7 +98,7 @@ async function employeeCalculation(c:AppContext,o:any,p:z.infer<typeof wageInput
  if(p.securityDgr&&!/security|guard/i.test(staff.designation))fail(400,'DGR rate is restricted to security designations.');
  const dates=[...new Set(p.payableDates)].sort();if(dates.length!==p.payableDates.length)fail(400,'Duplicate payable day.');
  for(const d of dates)if(d<b.start||d>b.end||d>istToday()||d<staff.joining_date||(staff.exit_date&&d>staff.exit_date))fail(400,'Payable date outside employment or payroll period.');
- if(staff.attendanceDates.some(d=>!dates.includes(d)))fail(400,'All completed attendance dates must be included. Correct HR attendance before excluding a worked day.');
+ if(staff.attendanceDates.some((d:string)=>!dates.includes(d)))fail(400,'All completed attendance dates must be included. Correct HR attendance before excluding a worked day.');
  const rates=await all(c,"SELECT * FROM payroll_wage_rates WHERE state_id=? AND skill_category=? AND status='APPROVED' AND effective_from<=? ORDER BY effective_from DESC",o.state_id,skill,b.end);
  if(!rates.length)fail(400,'No approved wage rate for this skill category and month.');
  const used=dates.map(d=>{const rate=rates.find(r=>r.effective_from<=d);if(!rate)fail(400,'No approved rate effective on '+d);return {date:d,rateId:rate.id,centralPaise:rate.central_daily_paise,statePaise:rate.state_daily_paise,dailyPaise:Math.max(rate.central_daily_paise,rate.state_daily_paise)};});
@@ -160,7 +160,7 @@ payrollRoutes.post(base+'/provider',handle(async c=>{
  return {id:key};
 }));
 payrollRoutes.post(base+'/records/:recordId/decision',handle(async c=>{
- const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')),p=z.object({action:z.enum(['SUBMIT','APPROVE','RETURN','REJECT']),expectedVersion:version,note:notesSchema}).parse(await c.req.json());
+ const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||''),p=z.object({action:z.enum(['SUBMIT','APPROVE','RETURN','REJECT']),expectedVersion:version,note:notesSchema}).parse(await c.req.json());
  if(r.version!==p.expectedVersion)fail(409,'Record changed. Reload first.');
  const actor=c.var.user.user.id;let next:PayrollStage,role:string;
  if(p.action==='SUBMIT'){
@@ -169,7 +169,7 @@ payrollRoutes.post(base+'/records/:recordId/decision',handle(async c=>{
   next='CSP';
  } else {
   const step=PAYROLL_APPROVALS.find(s=>s.stage===r.stage);
-  if(!step)fail(409,'Statement is not awaiting an approval.');
+  if(!step)return fail(409,'Statement is not awaiting an approval.');
   action(c,step.permission,step.role);role=step.role;
   if(actor===r.created_by||actor===r.last_actor_id)fail(403,'Maker-checker separation required.');
   // A person cannot perform multiple approval steps in the same revision.
@@ -181,7 +181,7 @@ payrollRoutes.post(base+'/records/:recordId/decision',handle(async c=>{
  if(result.meta.changes!==1)fail(409,'Record changed. Reload first.');return {id:r.id,stage:next};
 }));
 payrollRoutes.post(base+'/records/:recordId/payments',handle(async c=>{
- const o=await out(c),r=await readRecord(c,o,c.req.param('recordId'));
+ const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||'');
  action(c,'payroll.payment.record',r.kind==='EMPLOYEE'?'CSP':'STATE_OFFICE');
  if(r.kind==='PROVIDER'&&r.stage!=='APPROVED')fail(409,'Provider reimbursement requires final approval.');
  // Employees' actual wage payments are recorded independently of IOCL certification.

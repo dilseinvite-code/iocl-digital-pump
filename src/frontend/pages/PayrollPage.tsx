@@ -52,7 +52,7 @@ export function PayrollPage(){
  const providerField=(key:keyof typeof provider,value:any)=>setProvider(p=>({...p,[key]:value}));
  const skill=emp.securityDgr?'SECURITY_DGR':selected?.skill_category;
  const effective=days.map(date=>{const rate=rates.find(r=>r.skill_category===skill&&r.effective_from<=date&&r.status==='APPROVED');return rate?Math.max(rate.central_daily_paise,rate.state_daily_paise):null;});
- const wage=effective.some(r=>r===null)?null:effective.reduce((n,r)=>n+(r||0),0);
+ const wage=effective.some(r=>r===null)?null:effective.reduce<number>((n,r)=>n+(r||0),0);
  const maxDate=monthBounds(month).end;const calendar=Array.from({length:Number(maxDate.slice(-2))},(_,i)=>month+'-'+String(i+1).padStart(2,'0'));
  const kindRows=rows.filter(r=>r.kind===(view==='provider'?'PROVIDER':'EMPLOYEE'));
  const filteredQueue=queue.filter(r=>r.stage!=='REJECTED');
