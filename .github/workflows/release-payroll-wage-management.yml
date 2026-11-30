@@ -1,0 +1,79 @@
+name: Release payroll wage management to production Worker
+
+# Apply only additive payroll tables and scoped permissions, then deploy reviewed Worker code.
+# No payroll rates, wage statements or payment data are manufactured.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-payroll-wage-management.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iocl-worker-production-releases
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Install payroll schema and deploy Worker
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Validate typecheck and payroll/hierarchy regression tests
+        run: |
+          bun run typecheck
+          bun test --timeout 30000 tests/payrollWageManagement.test.ts tests/divisionalPersonnelRoles.test.ts tests/outletManagerRoles.test.ts tests/security.test.ts tests/hierarchyEditing.test.ts
+      - name: Verify existing production Worker and D1 binding
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const config=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          const binding=config.d1_databases?.[0];
+          const account=process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token||account!=='93888554ef9d9e0b8c18b322683a9652'||config.name!=='iocl-digital-pump-manager'||config.vars?.ENVIRONMENT!=='production'||config.d1_databases?.length!==1||binding?.binding!=='DB'||binding?.database_name!=='iocl-pump-manager-d1'||binding?.database_id!=='305f76c6-c940-443f-86a9-33c309a55578') throw Error('Production identity or credentials mismatch.');
+          const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+binding.database_id;
+          const headers={Authorization:'Bearer '+token,Accept:'application/json'};
+          const res=await fetch(url,{headers,signal:AbortSignal.timeout(35000)});
+          if(!res.ok)throw Error('Production D1 identity lookup failed.');
+          const data=await res.json();
+          if(!data.success||data.result?.uuid!==binding.database_id||data.result?.name!==binding.database_name||data.result?.version!=='production')throw Error('Production D1 identity mismatch.');
+          const recovery=await fetch(url+'/time_travel/bookmark',{headers,signal:AbortSignal.timeout(35000)});
+          if(!recovery.ok)throw Error('Production D1 recovery bookmark unavailable.');
+          const bookmark=await recovery.json();
+          if(!bookmark.success||typeof bookmark.result?.bookmark!=='string')throw Error('Production D1 recovery bookmark invalid.');
+          console.log('Production database identity and recovery bookmark verified.');
+          JS
+          result=$(npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('states','divisions','sales_areas','retail_outlets','user_scope_assignments','audit_logs','org_officer_postings');" --json --yes)
+          printf '%s\n' "$result" | jq -e '.[0].results | length == 7' >/dev/null
+          echo 'Existing hierarchy tables verified. No migrations or data changes.'
+      - name: Install and verify additive payroll schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          query() { npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$1" --json --yes; }
+          query "SELECT COUNT(*) AS n FROM roles WHERE code IN ('CSP_MANAGER','CSP','FIELD_OFFICER','DIVISIONAL_MANAGER','DIVISIONAL_HEAD','STATE_OFFICE')" | jq -e '.[0].results[0].n == 6' >/dev/null
+          query "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('hr_staff','hr_attendance_records','hr_leave_requests','outlet_service_provider_assignments','fuel_receipts','cng_shift_logs','coco_expense_claims','documents')" | jq -e '.[0].results[0].n == 8' >/dev/null
+          npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --file migrations/additive/0045_payroll_wage_management.sql --json --yes >/dev/null
+          query "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('payroll_records','payroll_wage_rates','payroll_events','payroll_payments')" | jq -e '.[0].results[0].n == 4' >/dev/null
+          query "SELECT COUNT(*) AS n FROM permissions WHERE code LIKE 'payroll.%'" | jq -e '.[0].results[0].n == 10' >/dev/null
+          query "SELECT COUNT(*) AS n FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE (r.code='CSP_MANAGER' AND p.code='payroll.prepare') OR (r.code='CSP' AND p.code='payroll.csp.verify') OR (r.code='FIELD_OFFICER' AND p.code='payroll.field.review') OR (r.code='DIVISIONAL_MANAGER' AND p.code='payroll.division.review') OR (r.code='DIVISIONAL_HEAD' AND p.code='payroll.head.approve') OR (r.code='STATE_OFFICE' AND p.code='payroll.state.approve')" | jq -e '.[0].results[0].n == 6' >/dev/null
+          echo 'Payroll schema and approval-role grants verified.'
+      - name: Deploy reviewed Worker source
+        run: npx wrangler deploy --config wrangler.jsonc
+      - name: Report release
+        if: success()
+        run: echo 'Payroll schema installed and Worker deployed. No wages, rates or actual payment records created by release.' >> "$GITHUB_STEP_SUMMARY"

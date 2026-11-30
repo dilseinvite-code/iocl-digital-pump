@@ -22,6 +22,7 @@ import { EquipmentOperationsPage } from './frontend/pages/EquipmentOperationsPag
 import { UtilitiesOperationsPage } from './frontend/pages/UtilitiesOperationsPage';
 import { MunicipalTaxesPage } from './frontend/pages/MunicipalTaxesPage';
 import { NfrOperationsPage } from './frontend/pages/NfrOperationsPage';
+import { PayrollPage } from './frontend/pages/PayrollPage';
 import { WorkforceOperationsPage } from './frontend/pages/WorkforceOperationsPage';
 import { OrganizationMastersPage } from './frontend/pages/OrganizationMastersPage';
 import { ReportsPage } from './frontend/pages/ReportsPage';
@@ -38,6 +39,7 @@ const ROUTE_TAB_MAP: Record<string, string> = {
   // Old bookmarks remain functional and open the unified Daily Operations page.
   '/shifts': 'daily-ops',
   '/workforce': 'hr-workforce',
+  '/payroll': 'payroll',
   '/stock': 'stock-ops',
   '/cng': 'cng-ops',
   '/lube': 'lube-ops',
@@ -117,6 +119,7 @@ function MainAppContent() {
       products: PERMISSIONS.PRODUCTS_READ,
       'pump-infra': PERMISSIONS.TANKS_READ,
       'hr-workforce': PERMISSIONS.HR_READ,
+      payroll: PERMISSIONS.PAYROLL_READ,
       'stock-ops': PERMISSIONS.TANK_STOCK_READ,
       'cng-ops': PERMISSIONS.CNG_OPERATIONS_READ,
       'lube-ops': PERMISSIONS.LUBE_OPERATIONS_READ,
@@ -171,6 +174,7 @@ function MainAppContent() {
         {activeTab === 'products' && <ProductsPage />}
         {activeTab === 'pump-infra' && <PumpInfrastructurePage />}
         {activeTab === 'hr-workforce' && <WorkforceOperationsPage />}
+        {activeTab === 'payroll' && <PayrollPage />}
         {activeTab === 'stock-ops' && <OutletScopedPage><StockOperationsPage /></OutletScopedPage>}
         {activeTab === 'cng-ops' && <OutletScopedPage><CngOperationsPage /></OutletScopedPage>}
         {activeTab === 'lube-ops' && <OutletScopedPage><LubeOperationsPage /></OutletScopedPage>}

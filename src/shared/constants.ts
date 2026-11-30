@@ -162,6 +162,16 @@ export const PERMISSIONS = {
 
   // Phase 5A-1: Workforce Master, Manpower Allocation & Shift Roster
   HR_READ: 'hr.read',
+  PAYROLL_READ: 'payroll.read',
+  PAYROLL_PREPARE: 'payroll.prepare',
+  PAYROLL_PAYMENT_RECORD: 'payroll.payment.record',
+  PAYROLL_RATES_MANAGE: 'payroll.rates.manage',
+  PAYROLL_RATES_APPROVE: 'payroll.rates.approve',
+  PAYROLL_CSP_VERIFY: 'payroll.csp.verify',
+  PAYROLL_FIELD_REVIEW: 'payroll.field.review',
+  PAYROLL_DIVISION_REVIEW: 'payroll.division.review',
+  PAYROLL_HEAD_APPROVE: 'payroll.head.approve',
+  PAYROLL_STATE_APPROVE: 'payroll.state.approve',
   HR_STAFF_WRITE: 'hr.staff.write',
   HR_MANPOWER_WRITE: 'hr.manpower.write',
   HR_ROSTER_WRITE: 'hr.roster.write',

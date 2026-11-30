@@ -524,8 +524,9 @@ export const CocoDocumentationMastersPanel: React.FC<{
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 <Field label="Claim Category">
-                  <select className={inputStyle} name="claimCategory" defaultValue={claimEdit?.claimCategory || initialClaimCategory || categories[0][0]}>
-                    {categories.map(([id, name])=><option key={id} value={id}>{name}</option>)}
+                  <p className="mb-2 text-xs text-slate-600">Create new monthly wage and incentive statements in <a className="font-semibold text-blue-800 underline" href="/payroll">Payroll &amp; Wages</a>. Existing wage claims remain available for historical settlement.</p>
+                  <select className={inputStyle} name="claimCategory" defaultValue={claimEdit?.claimCategory || (initialClaimCategory==='WAGES_INCENTIVES_MISC'?undefined:initialClaimCategory) || categories[0][0]}>
+                    {categories.filter(([id])=>id!=='WAGES_INCENTIVES_MISC'||claimEdit?.claimCategory===id).map(([id, name])=><option key={id} value={id}>{name}</option>)}
                   </select>
                 </Field>
                 <Field label="Claim Title"><input required name="title" className={inputStyle} maxLength={180} defaultValue={claimEdit?.title || ''}/></Field>

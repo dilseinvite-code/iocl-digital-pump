@@ -1,0 +1,73 @@
+import {afterEach,beforeEach,describe,expect,it} from 'vitest';
+import fs from 'node:fs';
+import app from '../src/worker/app';
+import {createLocalD1Database} from '../src/db/localD1';
+import {getDb} from '../src/db';
+import {seedDatabase} from '../src/db/seed';
+import {providerIncentivePaise,payrollPaymentStatus,monthBounds} from '../src/shared/payroll';
+
+describe('COCO payroll calculation',()=>{
+ it('matches brochure thresholds (whole eligible incremental volume through 450, incremental slabs thereafter)',()=>{
+  const cases=[[0,0],[100,0],[101,75],[175,5625],[176,7600],[250,15000],[251,18875],[350,31250],[351,37650],[450,52500],[451,52575],[600,63750],[601,63800]];
+  for(const [volume,rupees] of cases)expect(providerIncentivePaise(volume*1e6)).toBe(rupees*100);
+  expect(providerIncentivePaise(160e6,20e6)).toBe(800000);
+  expect(providerIncentivePaise(100000100)).toBe(1);
+  expect(()=>providerIncentivePaise(-1)).toThrow();
+  expect(()=>providerIncentivePaise(1.5)).toThrow();
+  expect(payrollPaymentStatus(10,100)).toBe('PARTIALLY_PAID');
+  expect(monthBounds('2024-02').end).toBe('2024-02-29');
+ });
+});
+describe('Scoped payroll lifecycle',()=>{
+ let db:ReturnType<typeof createLocalD1Database>,file:string,env:any,admin:string;
+ const req=async(path:string,method='GET',body?:any,cookie=admin)=>{
+  const response=await app.fetch(new Request('http://localhost/api/v1'+path,{method,headers:{Origin:'http://localhost:3000','Content-Type':'application/json',Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
+  return {status:response.status,data:(await response.json() as any),cookie:response.headers.get('set-cookie')?.split(';')[0]||''};
+ };
+ const login=async(email:string)=>{const r=await req('/auth/login','POST',{email,password:'Password@123'},'');expect(r.status).toBe(200);return r.cookie;};
+ const create=async(role:string,scope:any)=>{const email=role.toLowerCase()+'@example.invalid';const r=await req('/users','POST',{empCode:'PR-'+role,name:'Payroll '+role,email,phone:'1234567890',password:'Password@123',roleCodes:[role],initialScope:scope});expect(r.status).toBe(201);return login(email);};
+ const base='/payroll/outlets/ro-1001', month='2025-10';
+ beforeEach(async()=>{file='./.sqlite/test_payroll_'+crypto.randomUUID()+'.db';db=createLocalD1Database(file);await seedDatabase(getDb(db as any));env={DB:db,DOCUMENTS_BUCKET:{}};admin=await login('admin@iocl.in');});
+ afterEach(()=>{db?.close();for(const suffix of ['','-wal','-shm'])try{fs.unlinkSync(file+suffix)}catch{}});
+ it('enforces approved rates, independent reviewers, no skipped head approval, scoped tracking, payment evidence, and migration idempotence',async()=>{
+  const maker=await create('CSP_MANAGER',{scopeLevel:'OUTLET',outletId:'ro-1001'}),dm=await create('DIVISIONAL_MANAGER',{scopeLevel:'DIVISION',divisionId:'div-kol'}),dh=await create('DIVISIONAL_HEAD',{scopeLevel:'DIVISION',divisionId:'div-kol'});
+  const csp=await login('csp.parkstreet@iocl.in'),fo=await login('fo.central@iocl.in'),so=await login('wbso@iocl.in');
+  const t=new Date().toISOString();
+  await db.prepare("INSERT INTO hr_staff(id,outlet_id,employee_code,full_name,designation_id,aadhaar_last4,emergency_contact_name,emergency_contact_phone,joining_date,employment_status,created_by,created_at,updated_at) VALUES ('test-pay-employee','ro-1001','TESTPAY','Payroll Employee','gdesig-cashier','1234','Test','1234567890','2025-01-01','ACTIVE','user-admin',?,?)").bind(t,t).run();
+  await db.prepare("INSERT INTO documents(id,r2_key,name,mime_type,size_bytes,outlet_id,uploaded_by_user_id,created_at) VALUES ('test-pay-proof','test-pay-proof','Test proof','application/pdf',10,'ro-1001','user-admin',?)").bind(t).run();
+  const payload={month,staffId:'test-pay-employee',payableDates:['2025-10-01','2025-10-02'],miscPaise:10000,incentivePaise:5000,deductionPaise:0,statutoryPaise:1000,miscNote:'Test expense',incentiveNote:'Test bonus',statutoryNote:'Test contribution',remarks:'Verified test only',attested:true};
+  expect((await req(base+'/employee','POST',payload,maker)).status).toBe(400);
+  const rate=await req(base+'/rates','POST',{skill:'SKILLED',effectiveFrom:'2025-01-01',centralPaise:50000,statePaise:60000,sourceReference:'Synthetic test notification'},admin);
+  expect(rate.status).toBe(200);
+  expect((await req(base+'/rates/'+rate.data.data.id+'/decision','POST',{decision:'APPROVED',note:'Reviewed test rate'},admin)).status).toBe(403);
+  expect((await req(base+'/rates/'+rate.data.data.id+'/decision','POST',{decision:'APPROVED',note:'Reviewed test rate'},so)).status).toBe(200);
+  const draft=await req(base+'/employee','POST',payload,maker);expect(draft.status).toBe(200);
+  const id=draft.data.data.id, path=base+'/records/'+id;
+  const details=async(cookie=maker)=>(await req(path,'GET',undefined,cookie)).data.data;
+  expect((await details()).record.net_paise).toBe(135000);
+  expect((await req('/payroll/outlets/ro-1003/records?month='+month,'GET',undefined,maker)).status).toBe(403);
+  const decision=async(action:string,cookie:string,expectedVersion:number)=>req(path+'/decision','POST',{action,expectedVersion,note:'Checked test record'},cookie);
+  expect((await decision('SUBMIT',maker,1)).status).toBe(200);
+  expect((await decision('APPROVE',dh,2)).status).toBe(403);
+  expect((await decision('APPROVE',admin,2)).status).toBe(403);
+  expect((await decision('APPROVE',maker,2)).status).toBe(403);
+  expect((await req(path+'/payments','POST',{amountPaise:50000,paymentDate:'2025-10-31',reference:'TEST-REF',evidenceDocumentId:'test-pay-proof'},csp)).status).toBe(200);
+  expect((await details()).record.paymentStatus).toBe('PARTIALLY_PAID');
+  expect((await details()).record.stage).toBe('CSP');
+  expect((await decision('APPROVE',csp,2)).status).toBe(200);
+  expect((await decision('APPROVE',fo,3)).status).toBe(200);
+  expect((await decision('APPROVE',dm,4)).status).toBe(200);
+  expect((await decision('APPROVE',so,5)).status).toBe(403);
+  expect((await decision('APPROVE',dh,5)).status).toBe(200);
+  expect((await decision('APPROVE',so,6)).status).toBe(200);
+  expect((await details()).record.stage).toBe('APPROVED');
+  expect((await details()).events.map((e:any)=>e.stage)).toEqual(['DRAFT','CSP','FIELD','DIVISIONAL_MANAGER','DIVISIONAL_HEAD','STATE_OFFICE','APPROVED']);
+  expect((await req(path+'/payments','POST',{amountPaise:85001,paymentDate:'2025-10-31',reference:'TEST-OVER',evidenceDocumentId:'test-pay-proof'},csp)).status).toBe(409);
+  expect((await req(path+'/payments','POST',{amountPaise:85000,paymentDate:'2025-10-31',reference:'TEST-REST',evidenceDocumentId:'test-pay-proof'},csp)).status).toBe(200);
+  expect((await details()).record.paymentStatus).toBe('PAID');
+  const queue=await req('/payroll/queue?month='+month,'GET',undefined,dh);
+  expect(queue.status).toBe(200);expect(queue.data.data.find((r:any)=>r.id===id).outletName).toBeTruthy();
+  const sql=fs.readFileSync('migrations/additive/0045_payroll_wage_management.sql','utf8');
+  await db.exec(sql);await db.exec(sql);expect((await details()).payments.length).toBe(2);
+ });
+});

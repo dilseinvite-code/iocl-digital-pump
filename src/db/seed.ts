@@ -258,7 +258,15 @@ export async function seedDatabase(db: AppDatabase) {
     const allowed = new Set(allPermissionsInDb.filter(p => allowlist.includes(p.code)).map(p => p.id));
     return divOfficePerms.filter(p => allowed.has(p.permissionId)).map(p => ({ roleId, permissionId: p.permissionId }));
   };
+  const payrollGrantCodes: Record<string,string[]> = {
+    'role-so':['read','rates.manage','rates.approve','state.approve','payment.record'],
+    'role-do':['read'],'role-bm':['read'],'role-fo':['read','field.review'],
+    'role-divisional-head':['read','head.approve'],'role-divisional-manager':['read','division.review'],
+    'role-csp':['read','prepare','csp.verify','payment.record'],'role-csp-manager':['read','prepare'],
+  };
+  const payrollGrants=Object.entries(payrollGrantCodes).flatMap(([roleId,codes])=>allPermissionsInDb.filter(p=>codes.some(code=>p.code==='payroll.'+code)).map(p=>({roleId,permissionId:p.id})));
   await db.insert(schema.rolePermissions).values([
+    ...payrollGrants,
     ...divisionSubordinate('role-divisional-head', DIVISIONAL_HEAD_PERMISSION_CODES),
     ...divisionSubordinate('role-divisional-manager', DIVISIONAL_MANAGER_PERMISSION_CODES),
     ...subordinate(dealerPerms, 'role-dealer-manager'),

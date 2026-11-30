@@ -37,7 +37,9 @@ describe('Divisional office subordinate personnel',()=>{
       const child=roles.find((r:any)=>r.code===code);
       expect(child.parentRoleCode).toBe('DIVISIONAL_OFFICE');
       expect(roles.indexOf(child)).toBe(roles.indexOf(parent)+i);
-      const grants=child.permissions.map((p:any)=>p.code);
+      const payrollGrants=child.permissions.map((p:any)=>p.code).filter((p:string)=>p.startsWith('payroll.')).sort();
+      expect(payrollGrants).toEqual(code==='DIVISIONAL_HEAD'?['payroll.head.approve','payroll.read']:['payroll.division.review','payroll.read']);
+      const grants=child.permissions.map((p:any)=>p.code).filter((p:string)=>!p.startsWith('payroll.'));
       expect(grants).toContain('outlets.read');expect(grants).toContain('reports.read');
       expect(grants.every((g:string)=>parent.permissions.some((p:any)=>p.code===g)&&(allowed as readonly string[]).includes(g))).toBe(true);
       expect(grants).not.toContain('users.create');expect(grants).not.toContain('hierarchy.write');

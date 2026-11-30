@@ -69,7 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'overview', label: 'Home', ids: ['dashboard'] },
     { id: 'operations', label: 'Daily Work', ids: ['daily-ops', 'stock-ops', 'cng-ops', 'lube-ops'] },
     { id: 'finance', label: 'Finance & Reports', ids: ['financials', 'dsr-reports', 'reports'] },
-    { id: 'compliance', label: 'Compliance & Outlet Support', ids: ['documents', 'equipment-ops', 'utilities-ops', 'hr-workforce', 'municipal-taxes', 'nfr-ops'] },
+    { id: 'compliance', label: 'Compliance & Outlet Support', ids: ['documents', 'equipment-ops', 'utilities-ops', 'hr-workforce', 'payroll', 'municipal-taxes', 'nfr-ops'] },
     { id: 'setup', label: 'Outlet Setup', ids: ['outlets', 'products', 'pump-infra'] },
     { id: 'admin', label: 'Administration', ids: ['users', 'scopes', 'hierarchy', 'org-masters', 'rbac', 'audit'] },
   ];
@@ -112,6 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Gauge,
       perm: PERMISSIONS.TANKS_READ,
     },
+    { id: 'payroll', label: 'Payroll & Wages', icon: Banknote, perm: PERMISSIONS.PAYROLL_READ },
     {
       id: 'hr-workforce',
       label: 'Workforce & Roster',
@@ -376,3 +377,4 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </>
   );
 };
+
