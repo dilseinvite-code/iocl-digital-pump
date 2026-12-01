@@ -113,20 +113,18 @@ describe('Read-only Android reports',()=>{
       const wb=XLSX.read(advancedExcel(snapshot),{type:'array'});
       expect(wb.SheetNames.some(n=>n.includes('Employee'))).toBe(true);
       expect((await PDFDocument.load(await advancedPdf(snapshot))).getPageCount()).toBeGreaterThan(0);
-      const model=buildAdvancedModel(snapshot);expect(model.tables.some(t=>t.rows.some(row=>row.includes('Divisional Head')))).toBe(true);
+      const model=buildAdvancedModel(snapshot) as {tables:{rows:(string|number|null)[][]}[]};expect(model.tables.some(t=>t.rows.some(row=>row.includes('Divisional Head')))).toBe(true);
     }
     expect(await database.prepare("SELECT * FROM payroll_records WHERE id='mobile-wage'").first()).toEqual(before);
     // Report export permission alone is not a wage grant.
-    const created=await request('/users','POST',web,{empCode:'MOBILE-DEALER',name:'Mobile Dealer Manager',email:'mobile-dealer@example.invalid',phone:'1234567890',password:'Password@123',roleCodes:['DEALER_MANAGER'],initialScope:{scopeLevel:'OUTLET',outletId:'ro-1002'}});
-    if(created.status===201){
-      const dealer=await login('mobile-dealer@example.invalid');
-      const data=(await request('/mobile/outlets','GET',dealer)).body.data;
-      expect(data.capabilities.payroll).toBe(false);
-      expect((await request('/mobile/outlets/ro-1002/payroll?month=2025-10','GET',dealer)).status).toBe(403);
-    }else{
-      // Seeded CSP with read-only grant still cannot export payroll without generate.
-      const csp=await login('csp.parkstreet@iocl.in');expect((await request('/mobile/outlets/ro-1001/payroll?month=2025-10','GET',csp)).status).toBe(403);
-    }
+    const created=await request('/users','POST',web,{empCode:'MOBILE-NOPAY',name:'Mobile Limited Manager',email:'mobile-limited@example.invalid',phone:'1234567890',password:'Password@123',roleCodes:['DIVISIONAL_MANAGER'],initialScope:{scopeLevel:'DIVISION',divisionId:'div-kol'}});
+    expect(created.status).toBe(201);
+    await database.prepare("DELETE FROM role_permissions WHERE role_id=(SELECT id FROM roles WHERE code='DIVISIONAL_MANAGER') AND permission_id=(SELECT id FROM permissions WHERE code='payroll.read')").run();
+    const limited=await login('mobile-limited@example.invalid');
+    const data=(await request('/mobile/outlets','GET',limited)).body.data;
+    expect(data.capabilities.dsr).toBe(true);
+    expect(data.capabilities.payroll).toBe(false);
+    expect((await request('/mobile/outlets/ro-1001/payroll?month=2025-10','GET',limited)).status).toBe(403);
   });
   it('retrieves stock and finance evidence without creating reconciliation or treating pending as zero',async()=>{
     const web=await login('admin@iocl.in',false),mobile=await login('admin@iocl.in');
@@ -174,7 +172,7 @@ describe('Read-only Android reports',()=>{
     // Synthetic mixed units and missing data: kg is excluded and blank quantity isn't zero.
     const sample=(id:string,unit:string,recordedNetMilliunits:number|null)=>({productId:id,productCode:id,unit,recordedNetMilliunits,recordedDays:recordedNetMilliunits===null?0:1,totalDays:2,completeDays:1,partialDays:0,noEntryDays:1});
     const fixture={...reg,report:{entries:[{outlet,report:{latestDataDate:date,closedShifts:1,dgLogs:0,products:[sample('MS','LITRE',125000),sample('CNG','KG',125000),sample('HSD','LITRE',null)]}}]}};
-    const totals=buildAdvancedModel(fixture).tables[1].rows;
+    const totals=(buildAdvancedModel(fixture) as {tables:{rows:(string|number|null)[][]}[]}).tables[1].rows;
     expect(totals.find(row=>row[0]==='MS')?.[2]).toBe(125);expect(totals.find(row=>row[0]==='HSD')?.[2]).toBeNull();expect(totals.some(row=>row[0]==='CNG')).toBe(false);
   });
 });
