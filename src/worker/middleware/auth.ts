@@ -28,7 +28,9 @@ export async function hashToken(token: string): Promise<string> {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export interface EnvBindings {
+import type { WhatsAppBindings } from '../services/whatsappCloudApi';
+
+export interface EnvBindings extends WhatsAppBindings {
   DB: D1Database;
   DOCUMENTS_BUCKET: R2Bucket;
   ALLOWED_ORIGINS?: string;
@@ -218,5 +220,6 @@ export async function requireAuth(c: AppContext, next: Next) {
   finishAuth();
   return IdempotencyService.handleAuthenticatedMutation(c, next);
 }
+
 
 

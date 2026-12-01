@@ -3,6 +3,7 @@ import { MessageCircle, ShieldCheck, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { apiFetch } from '../services/api';
+import { WhatsAppIntegrationPanel } from './WhatsAppIntegrationPanel';
 import { PERMISSIONS } from '../../shared/constants';
 import type { CocoComplianceMergedItem } from '../../shared/cocoComplianceUtils';
 import type { DailyFuelSummary } from '../../shared/types';
@@ -114,11 +115,12 @@ export function WhatsAppAlertsPanel() {
           <div className="rounded-xl bg-white/10 p-3 self-start"><MessageCircle className="h-6 w-6" /></div>
           <div><h2 className="text-xl font-bold">WhatsApp Alerts</h2><p className="mt-1 text-sm text-slate-200">Actionable compliance and operational exception briefs for your authorised hierarchy.</p></div>
         </div>
-        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">Draft only · Not connected</span>
+        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">Draft only · No live alerts</span>
       </div>
       <div className="flex gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-[#17365D]">
-        <ShieldCheck className="h-5 w-5 shrink-0" /><p>No messages are sent or records changed. Drafts contain controlled labels, dates and counts only; custom notes, personal data and financial amounts remain in the portal.</p>
+        <ShieldCheck className="h-5 w-5 shrink-0" /><p>Generating previews does not send messages or change records. Drafts contain controlled labels, dates and counts only; custom notes, personal data and financial amounts remain in the portal.</p>
       </div>
+      {userCtx?.isGlobalAdmin && <WhatsAppIntegrationPanel key={userCtx.user.id} />}
       <div className={card + ' space-y-3'}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Preview scope · {reportDate} IST</div>
@@ -194,3 +196,4 @@ export function WhatsAppAlertsPanel() {
     </section>
   );
 }
+
