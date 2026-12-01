@@ -10,6 +10,8 @@ import {dsrExcel,operationsExcel} from '../android/web/exports';
 import {generateDsrPdf} from '../src/frontend/utils/dsrReportPdf';
 import {MonthlyOperationsPdfService} from '../src/worker/services/monthlyOperationsPdfService';
 import * as XLSX from 'xlsx';
+import {advancedExcel,advancedPdf,buildAdvancedModel} from '../android/web/advancedExports';
+import {PDFDocument} from 'pdf-lib';
 
 describe('Read-only Android reports',()=>{
   let database:ReturnType<typeof createLocalD1Database>,file:string,env:any;
@@ -36,7 +38,7 @@ describe('Read-only Android reports',()=>{
     const list=await request('/mobile/outlets','GET',mobile);
     expect(list.status).toBe(200);expect(list.body.data.outlets.length).toBeGreaterThan(0);
     expect(list.body.data.outlets.every((o:any)=>!('assignments' in o))).toBe(true);
-    for(const [method,path] of [['GET','/users'],['GET','/payroll/queue'],['GET','/outlets'],['POST','/outlets/ro-1001/shifts/open'],['PATCH','/outlets/ro-1001'],['DELETE','/users/user-admin'],['POST','/mobile/outlets/ro-1001/dsr'],['GET','/mobile/outlets/ro-1001/dsr/extra']]){
+    for(const [method,path] of [['GET','/users'],['GET','/payroll/queue'],['GET','/outlets'],['POST','/outlets/ro-1001/shifts/open'],['PATCH','/outlets/ro-1001'],['DELETE','/users/user-admin'],['POST','/mobile/outlets/ro-1001/dsr'],['GET','/mobile/outlets/ro-1001/dsr/extra'],['POST','/mobile/outlets/ro-1001/payroll'],['POST','/shifts/unknown/stock-reconciliation/compute'],['PATCH','/mobile/outlets/ro-1001/financial-reconciliation'],['GET','/mobile/outlets/ro-1001/payroll/payment'],['POST','/payroll/outlets/ro-1001/employee']]){
       const r=await request(path,method,mobile);expect(r.status).toBe(403);expect(r.body.error.code).toBe('MOBILE_READ_ONLY');
     }
     expect((await request('/mobile/outlets','GET',mobile.slice(MOBILE_REPORT_TOKEN_PREFIX.length))).status).toBe(401);
@@ -60,7 +62,10 @@ describe('Read-only Android reports',()=>{
     expect(list.body.data.capabilities.dsr).toBe(true);
     expect(list.body.data.outlets.map((o:any)=>o.id).sort()).toEqual(['ro-1001','ro-1002']);
     expect((await request('/mobile/outlets/ro-1001/dsr?businessDate=2025-10-01','GET',mobile)).status).toBe(200);
-    for(const [path,date] of [['dsr','businessDate=2025-10-01'],['monthly-operations','month=2025-10']]){
+    expect(list.body.data.groups.map((g:any)=>g.key)).toEqual(['DIVISION:div-kol']);
+    expect(list.body.data.groups[0].outletIds.sort()).toEqual(['ro-1001','ro-1002']);
+    expect(scopedList.body.data.groups).toEqual([]);
+    for(const [path,date] of [['dsr','businessDate=2025-10-01'],['monthly-operations','month=2025-10'],['payroll','month=2025-10'],['coco-documentation','reportDate=2025-10-01'],['stock-reconciliation','businessDate=2025-10-01'],['financial-reconciliation','businessDate=2025-10-01'],['regional-summary','month=2025-10']]){
       expect((await request('/mobile/outlets/ro-1003/'+path+'?'+date,'GET',mobile)).status).toBe(403);
     }
     expect((await request('/mobile/outlets/ro-1001/dsr?businessDate=2025-02-31','GET',mobile)).status).toBe(400);
@@ -89,5 +94,87 @@ describe('Read-only Android reports',()=>{
     expect(Buffer.from(monthlyPdf).subarray(0,4).toString()).toBe('%PDF');
     const monthlyWorkbook=XLSX.read(operationsExcel(outlet,monthly.body.data,at,'Test'),{type:'array'});
     expect(monthlyWorkbook.SheetNames).toContain('DG register');
+  });
+
+  it('exports purpose-limited saved payroll and approval/payment records without changing them',async()=>{
+    const mobile=await login('admin@iocl.in'), web=await login('admin@iocl.in',false);
+    const catalog=(await request('/mobile/outlets','GET',mobile)).body.data;
+    const outlet=catalog.outlets.find((o:any)=>o.id==='ro-1001');
+    const now='2025-10-02T05:00:00.000Z';
+    await database.prepare("INSERT INTO hr_staff(id,outlet_id,employee_code,full_name,designation_id,aadhaar_last4,emergency_contact_name,emergency_contact_phone,joining_date,employment_status,created_by,created_at,updated_at) VALUES ('mobile-employee','ro-1001','MOBILE','Synthetic Employee','gdesig-cashier','1234','Synthetic','1234567890','2025-01-01','ACTIVE','user-admin',?,?)").bind(now,now).run();
+    await database.prepare("INSERT INTO payroll_records(id,outlet_id,month,kind,subject_id,subject_name,staff_id,skill_category,wage_paise,misc_paise,incentive_paise,deduction_paise,statutory_paise,fixed_paise,net_paise,basis_json,remarks,stage,version,created_by,last_actor_id,last_actor_role,stage_since,created_at,updated_at,last_action,last_note) VALUES ('mobile-wage','ro-1001','2025-10','EMPLOYEE','mobile-employee','Synthetic Employee','mobile-employee','SKILLED',100000,10000,5000,1000,2000,0,114000,'{}','Synthetic only','DIVISIONAL_HEAD',1,'user-admin','user-admin','ADMIN',?,?,?,'SUBMIT','Synthetic only')").bind(now,now,now).run();
+    const before=(await database.prepare("SELECT * FROM payroll_records WHERE id='mobile-wage'").first());
+    const r=await request('/mobile/outlets/ro-1001/payroll?month=2025-10','GET',mobile);
+    expect(r.status).toBe(200);expect(r.body.data.records).toHaveLength(1);
+    const saved=r.body.data.records[0];expect(saved.netPaise).toBe(114000);expect(saved.pendingWith).toBe('Divisional Head');expect(saved.paymentStatus).toBe('UNPAID');expect(saved.outstandingPaise).toBe(114000);
+    expect(saved).not.toHaveProperty('basis');expect(saved).not.toHaveProperty('staff_id');expect(saved).not.toHaveProperty('subject_id');
+    for(const kind of ['PAYROLL','PAYMENT']){
+      const snapshot={kind,outlet,report:r.body.data,period:'2025-10',retrievedAt:now,generatedBy:'Fixture'};
+      const wb=XLSX.read(advancedExcel(snapshot),{type:'array'});
+      expect(wb.SheetNames.some(n=>n.includes('Employee'))).toBe(true);
+      expect((await PDFDocument.load(await advancedPdf(snapshot))).getPageCount()).toBeGreaterThan(0);
+      const model=buildAdvancedModel(snapshot);expect(model.tables.some(t=>t.rows.some(row=>row.includes('Divisional Head')))).toBe(true);
+    }
+    expect(await database.prepare("SELECT * FROM payroll_records WHERE id='mobile-wage'").first()).toEqual(before);
+    // Report export permission alone is not a wage grant.
+    const created=await request('/users','POST',web,{empCode:'MOBILE-DEALER',name:'Mobile Dealer Manager',email:'mobile-dealer@example.invalid',phone:'1234567890',password:'Password@123',roleCodes:['DEALER_MANAGER'],initialScope:{scopeLevel:'OUTLET',outletId:'ro-1002'}});
+    if(created.status===201){
+      const dealer=await login('mobile-dealer@example.invalid');
+      const data=(await request('/mobile/outlets','GET',dealer)).body.data;
+      expect(data.capabilities.payroll).toBe(false);
+      expect((await request('/mobile/outlets/ro-1002/payroll?month=2025-10','GET',dealer)).status).toBe(403);
+    }else{
+      // Seeded CSP with read-only grant still cannot export payroll without generate.
+      const csp=await login('csp.parkstreet@iocl.in');expect((await request('/mobile/outlets/ro-1001/payroll?month=2025-10','GET',csp)).status).toBe(403);
+    }
+  });
+  it('retrieves stock and finance evidence without creating reconciliation or treating pending as zero',async()=>{
+    const web=await login('admin@iocl.in',false),mobile=await login('admin@iocl.in');
+    const date='2026-11-20';
+    const opened=await request('/outlets/ro-1001/shifts/open','POST',web,{shiftTemplateId:'st-ro1-1',businessDate:date});
+    expect(opened.status).toBe(201);const shiftId=opened.body.data.id;
+    const catalog=(await request('/mobile/outlets','GET',mobile)).body.data;
+    const outlet=catalog.outlets.find((o:any)=>o.id==='ro-1001');
+    const base='/mobile/outlets/ro-1001/',at=new Date().toISOString();
+    const stocks=await request(base+'stock-reconciliation?businessDate='+date,'GET',mobile);
+    expect(stocks.status).toBe(200);expect(stocks.body.data.shifts).toHaveLength(1);
+    expect(stocks.body.data.shifts[0].shiftId).toBe(shiftId);
+    expect(stocks.body.data.shifts[0].expectedCount).toBeGreaterThan(0);
+    expect(stocks.body.data.shifts[0].savedCount).toBe(0);
+    expect(stocks.body.data.shifts[0].tanks.every((t:any)=>t.opening===null&&t.variance===null)).toBe(true);
+    const finance=await request(base+'financial-reconciliation?businessDate='+date,'GET',mobile);
+    expect(finance.status).toBe(200);expect(finance.body.data.status).toBe('PENDING');
+    expect(finance.body.data.shifts[0].salesPaise).toBeNull();expect(finance.body.data.shifts[0].collectionPaise).toBeNull();
+    for(const [kind,report] of [['STOCK',stocks.body.data],['FINANCE',finance.body.data]]){
+      const snapshot={kind,outlet,report,period:date,retrievedAt:at,generatedBy:'Fixture'};
+      const wb=XLSX.read(advancedExcel(snapshot),{type:'array'});expect(wb.SheetNames.length).toBeGreaterThan(1);
+      expect((await PDFDocument.load(await advancedPdf(snapshot))).getPageCount()).toBeGreaterThan(0);
+    }
+    expect((await database.prepare('SELECT COUNT(*) AS n FROM shift_stock_reconciliations WHERE operational_shift_id=?').bind(shiftId).first<any>())?.n).toBe(0);
+    expect((await database.prepare('SELECT COUNT(*) AS n FROM shift_financial_reconciliations WHERE operational_shift_id=?').bind(shiftId).first<any>())?.n).toBe(0);
+  });
+  it('exports canonical COCO sections and regional report without inventing quantities',async()=>{
+    const mobile=await login('admin@iocl.in'),catalog=(await request('/mobile/outlets','GET',mobile)).body.data;
+    const outlet=catalog.outlets.find((o:any)=>o.id==='ro-1001'),date='2026-11-17',at=new Date().toISOString();
+    const doc=await request('/mobile/outlets/ro-1001/coco-documentation?reportDate='+date,'GET',mobile);
+    expect(doc.status).toBe(200);expect(doc.body.data.sections).toHaveLength(5);
+    const d={kind:'COCO',outlet,report:doc.body.data,period:date,retrievedAt:at,generatedBy:'Fixture'};
+    expect((await PDFDocument.load(await advancedPdf(d))).getPageCount()).toBeGreaterThan(0);
+    expect(XLSX.read(advancedExcel(d),{type:'array'}).SheetNames.length).toBeGreaterThan(2);
+    const group=catalog.groups.find((g:any)=>g.key==='DIVISION:div-kol');
+    expect(group.outletIds.sort()).toEqual(['ro-1001','ro-1002']);
+    const entries=[];
+    for(const id of group.outletIds){
+      const r=await request('/mobile/outlets/'+id+'/regional-summary?month=2025-10','GET',mobile);expect(r.status).toBe(200);
+      entries.push({outlet:catalog.outlets.find((o:any)=>o.id===id),report:r.body.data});
+    }
+    const reg={kind:'REGION',group,report:{entries},period:'2025-10',retrievedAt:at,generatedBy:'Fixture'};
+    expect((await PDFDocument.load(await advancedPdf(reg))).getPageCount()).toBeGreaterThan(0);
+    expect(XLSX.read(advancedExcel(reg),{type:'array'}).SheetNames.length).toBe(4);
+    // Synthetic mixed units and missing data: kg is excluded and blank quantity isn't zero.
+    const sample=(id:string,unit:string,recordedNetMilliunits:number|null)=>({productId:id,productCode:id,unit,recordedNetMilliunits,recordedDays:recordedNetMilliunits===null?0:1,totalDays:2,completeDays:1,partialDays:0,noEntryDays:1});
+    const fixture={...reg,report:{entries:[{outlet,report:{latestDataDate:date,closedShifts:1,dgLogs:0,products:[sample('MS','LITRE',125000),sample('CNG','KG',125000),sample('HSD','LITRE',null)]}}]}};
+    const totals=buildAdvancedModel(fixture).tables[1].rows;
+    expect(totals.find(row=>row[0]==='MS')?.[2]).toBe(125);expect(totals.find(row=>row[0]==='HSD')?.[2]).toBeNull();expect(totals.some(row=>row[0]==='CNG')).toBe(false);
   });
 });

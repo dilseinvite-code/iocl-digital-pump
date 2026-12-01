@@ -1,11 +1,14 @@
-# IOCL Reports for Android — initial internal pilot
+# IOCL Reports for Android — expanded internal pilot (v0.2)
 
 This companion is for authorized **report retrieval only**. Data entry, corrections, payment collection, stock/financial reconciliation, approvals, and user management remain in the existing website.
 
-## First version
+## Report catalogue
 - Same account, hierarchy, live source data, and report permissions.
 - Outlet selector with search by RO code/name/region.
 - Daily DSR (detailed), monthly DSR (consolidated), monthly operations.
+- Wages and incentives, with separate employee and service-provider rows; approval and payment tracker (pending-with role, days in stage, paid and outstanding). Requires payroll.read and existing report export grants; active COCO only.
+- Canonical COCO documentation and section-wise compliance (no private drafts), saved stock reconciliation, and saved financial reconciliation with independent status. No compute/finalize actions.
+- Division/state monthly consolidated reports for full authorized hierarchy scopes. Outlet coverage and recorded liquid-product sales from the canonical monthly register; non-liquid/unknown units excluded, missing data retained. Each outlet independently authorized; any failed outlet stops the export.
 - PDF uses the existing report generators; genuine Excel XLSX includes status, blanks for unrecorded readings, product quantities, tanks/nozzles and relevant summary sheets. Export generation uses the just-retrieved snapshot.
 - Dates are business dates in IST. Current-month exports stop at today.
 - Android's user-selected document picker saves the file without broad storage permissions.

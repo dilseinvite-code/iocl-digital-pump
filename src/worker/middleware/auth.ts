@@ -17,7 +17,7 @@ export function isMobileReportRequestAllowed(method: string, path: string): bool
   if (method === 'POST') return path === '/api/v1/auth/logout';
   if (method !== 'GET') return false;
   return path === '/api/v1/auth/me' || path === '/api/v1/mobile/outlets' ||
-    /^\/api\/v1\/mobile\/outlets\/[^/]+\/(dsr|monthly-operations)$/.test(path);
+    /^\/api\/v1\/mobile\/outlets\/[^/]+\/(dsr|monthly-operations|payroll|coco-documentation|stock-reconciliation|financial-reconciliation|regional-summary)$/.test(path);
 }
 
 export async function hashToken(token: string): Promise<string> {

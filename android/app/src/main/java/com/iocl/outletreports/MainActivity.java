@@ -99,6 +99,20 @@ public final class MainActivity extends Activity {
                 if(!month.matches("[0-9]{4}-[0-9]{2}"))throw new IOException("Invalid month.");
                 path="/api/v1/mobile/outlets/"+id(args)+"/monthly-operations?month="+enc(month);break;
             }
+            case "payroll":
+            case "regional-summary": {
+                String month=args.getString("month");
+                if(!month.matches("[0-9]{4}-[0-9]{2}"))throw new IOException("Invalid month.");
+                path="/api/v1/mobile/outlets/"+id(args)+"/"+action+"?month="+enc(month);break;
+            }
+            case "coco-documentation":
+            case "stock-reconciliation":
+            case "financial-reconciliation": {
+                String date=args.getString("date");
+                if(!date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))throw new IOException("Invalid date.");
+                path="/api/v1/mobile/outlets/"+id(args)+"/"+action+
+                    (action.equals("coco-documentation")?"?reportDate=":"?businessDate=")+enc(date);break;
+            }
             case "logout": method="POST";path="/api/v1/auth/logout";break;
             default: throw new IOException("Action unavailable in the report companion.");
         }
@@ -112,7 +126,7 @@ public final class MainActivity extends Activity {
         conn.setConnectTimeout(15000);conn.setReadTimeout(90000);
         conn.setRequestMethod(method);conn.setUseCaches(false);
         conn.setRequestProperty("Accept","application/json");
-        conn.setRequestProperty("User-Agent","IOCL-Reports-Android/0.1");
+        conn.setRequestProperty("User-Agent","IOCL-Reports-Android/0.2");
         if(current!=null&&!action.equals("login"))conn.setRequestProperty("Authorization","Bearer "+current);
         try {
             if (body!=null) {

@@ -16,12 +16,33 @@
 </section>
 <section id="home" hidden>
 <div class="hero compact"><div class="eyebrow">REPORTS WORKSPACE</div><h1 id="greeting">Welcome</h1><p id="roles"></p><button id="logout" class="ghost">Sign out</button></div>
-<div class="card"><div class="step"><span>01</span><h2>Choose your outlet</h2></div><label for="search">Find outlet</label><input id="search" type="search" placeholder="Name, RO code or division"><label for="outlet">Authorized outlets</label><select id="outlet"></select><p class="muted" id="location"></p></div>
-<div class="card"><div class="step"><span>02</span><h2>Choose report</h2></div><div class="report-grid" id="types"><button class="report-choice selected" data-kind="DAY"><span class="mini">DSR</span><strong>Daily DSR</strong><small>Stock, sales &amp; shift details</small></button><button class="report-choice" data-kind="MONTH"><span class="mini">DSR</span><strong>Monthly DSR</strong><small>Consolidated fuel report</small></button><button class="report-choice" data-kind="OPS"><span class="mini">OPS</span><strong>Monthly operations</strong><small>Fuel, DG &amp; operations</small></button></div><div id="day-control"><label for="date">Business date</label><input id="date" type="date"></div><div id="month-control" hidden><label for="month">Reporting month</label><input id="month" type="month"></div><button class="primary" id="retrieve">Retrieve report <span>↓</span></button><p class="fine">Data comes from the same saved records as the website. Unrecorded dates stay unrecorded.</p></div>
+<div class="card"><div class="step"><span>01</span><h2>Choose report</h2></div>
+<p class="category">FUEL &amp; OPERATIONS</p>
+<div class="report-grid" id="types">
+<button class="report-choice selected" data-kind="DAY"><span class="mini">DSR</span><strong>Daily DSR</strong><small>Stock, sales &amp; shift details</small></button>
+<button class="report-choice" data-kind="MONTH"><span class="mini">DSR</span><strong>Monthly DSR</strong><small>Consolidated fuel report</small></button>
+<button class="report-choice" data-kind="OPS"><span class="mini">OPS</span><strong>Monthly operations</strong><small>Fuel, DG &amp; operations</small></button>
+<button class="report-choice" data-kind="STOCK"><span class="mini">STOCK</span><strong>Stock reconciliation</strong><small>Saved tank differences</small></button>
+<button class="report-choice" data-kind="FINANCE"><span class="mini">FINANCE</span><strong>Financial reconciliation</strong><small>Sales, collections &amp; status</small></button>
+</div>
+<p class="category">PAYROLL &amp; COMPLIANCE</p>
+<div class="report-grid">
+<button class="report-choice" data-kind="PAYROLL"><span class="mini">WAGES</span><strong>Wages &amp; incentives</strong><small>Saved wage and provider records</small></button>
+<button class="report-choice" data-kind="PAYMENT"><span class="mini">TRACKER</span><strong>Approval &amp; payment</strong><small>Pending with, paid, outstanding</small></button>
+<button class="report-choice" data-kind="COCO"><span class="mini">COCO</span><strong>Documentation</strong><small>Section-wise compliance</small></button>
+</div>
+<p class="category">MANAGEMENT REPORTS</p>
+<div class="report-grid"><button class="report-choice wide" data-kind="REGION"><span class="mini">HIERARCHY</span><strong>Division / State consolidated</strong><small>Scoped outlet-wise fuel and operations coverage</small></button></div>
+<p class="fine">Unavailable report types are disabled according to your account permissions.</p></div>
+<div class="card"><div class="step"><span>02</span><h2>Choose location and period</h2></div>
+<div id="outlet-control"><label for="search">Find outlet</label><input id="search" type="search" placeholder="Name, RO code or division"><label for="outlet">Authorized outlets</label><select id="outlet"></select><p class="muted" id="location"></p></div>
+<div id="group-control" hidden><label for="group">Authorized division / state</label><select id="group"></select><p id="group-details" class="muted"></p></div>
+<div id="day-control"><label for="date" id="date-label">Business date</label><input id="date" type="date"></div><div id="month-control" hidden><label for="month">Reporting month</label><input id="month" type="month"></div>
+<button class="primary" id="retrieve">Retrieve report <span>↓</span></button><p id="report-guidance" class="fine">Data comes from the same saved records as the website. Unrecorded dates stay unrecorded.</p></div>
 <div id="output" class="card" hidden><div class="step"><span>03</span><h2>Export report</h2></div><div class="result"><div id="result-title"></div><p id="result-context"></p><div id="coverage" class="coverage"></div></div><div id="metrics"></div><button class="download pdf" id="pdf"><span class="file">PDF</span><span><strong>Save PDF</strong><small>Formatted, ready to view or print</small></span><span>↓</span></button><button class="download excel" id="excel"><span class="file">XLSX</span><span><strong>Save Excel</strong><small>Spreadsheet with numeric data</small></span><span>↓</span></button><p class="fine">Choose a location in Android's file picker. Saved files remain on your device and must be handled according to your organization's policy.</p></div>
 </section>
 <div role="status" aria-live="polite" id="status" class="status" hidden></div>
 </main>
-<footer>IOCL DIGITAL OUTLET MANAGER <span>·</span> Mobile reports v0.1</footer>
+<footer>IOCL DIGITAL OUTLET MANAGER <span>·</span> Mobile reports v0.2</footer>
 <script src="app.js"></script>
 </body></html>
