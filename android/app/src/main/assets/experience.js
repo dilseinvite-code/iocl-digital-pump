@@ -14,6 +14,19 @@
   // app.js disables every form control while an operation is in flight.
   const isBusy = () => $('logout').disabled;
 
+  function placeNotice(page) {
+    const status = $('status');
+    if (!inHome()) $('login').insertAdjacentElement('afterend', status);
+    else if (page === 'details') $('retrieve').insertAdjacentElement('afterend', status);
+    else if (page === 'export') document.querySelector('.download-list').insertAdjacentElement('afterend', status);
+    else $('reports-view').append(status);
+  }
+
+  function syncSearch() {
+    const search = $('search'), outlet = $('outlet');
+    $('outlet-search').hidden = !search.value && outlet.options.length === 1 && !!outlet.value;
+  }
+
   function go(page, focus = true) {
     current = page;
     for (const name of pages) $(name + '-view').hidden = name !== page;
@@ -24,9 +37,10 @@
       else step.removeAttribute('aria-current');
       step.classList.toggle('done', pages.indexOf(name) < pages.indexOf(page));
     });
+    placeNotice(page);
     if (focus) {
       const heading = $(page + '-heading');
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      window.scrollTo(0, 0);
       if (heading) heading.focus({ preventScroll: true });
     }
   }
@@ -70,17 +84,24 @@
     wasHome = home;
     wasOutput = output;
     updateCatalogue();
+    syncSearch();
     $('home').setAttribute('aria-busy', String(home && isBusy()));
   }
 
   for (const choice of choices) {
     choice.addEventListener('click', () => {
       if (!inHome() || choice.disabled) return;
+      if ($('search').value) {
+        $('search').value = '';
+        $('search').dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      syncSearch();
       $('selected-report-name').textContent = choice.querySelector('strong').textContent;
       $('selected-report-description').textContent = choice.querySelector('small').textContent;
       go('details');
     });
   }
+  $('search').addEventListener('input', syncSearch);
   $('back-to-reports').addEventListener('click', () => { if (!isBusy()) { clearNotice(); go('reports'); } });
   $('edit-filters').addEventListener('click', () => { if (!isBusy()) { clearNotice(); go('details'); } });
   $('choose-another').addEventListener('click', () => { if (!isBusy()) { clearNotice(); go('reports'); } });
@@ -104,5 +125,6 @@
     if (current === 'details') { clearNotice(); go('reports'); return true; }
     return false;
   };
+  placeNotice(current);
   sync();
 })();
