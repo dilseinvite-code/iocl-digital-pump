@@ -27,7 +27,7 @@ def login(page):
     assert_view(page,'reports')
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
-    page=browser.new_page(viewport={'width':393,'height':852},is_mobile=True,device_scale_factor=1,has_touch=True)
+    page=browser.new_page(viewport={'width':393,'height':852},is_mobile=True,device_scale_factor=1,has_touch=True,reduced_motion='reduce')
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.add_init_script(mock)
     page.route('**/*',lambda route:route.continue_() if route.request.url.startswith('file:') else route.abort())
@@ -89,6 +89,7 @@ with sync_playwright() as p:
     assert page.locator('.accordion:visible').count()==0
     select(page,'DAY')
     assert page.locator('#outlet option').count()==1
+    assert not page.locator('#outlet-search').is_visible()
     assert page.evaluate('reportExperienceBack()')
     assert_view(page,'reports')
     for w in [320,393,768]:
