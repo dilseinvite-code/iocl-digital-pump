@@ -9,6 +9,17 @@ import { OutletRepository } from '../repositories/outletRepository';
 import { UserContext, ScopeLevel } from '../../shared/types';
 import { IdempotencyService } from '../services/idempotencyService';
 
+export const MOBILE_REPORT_TOKEN_PREFIX = 'mobile-report-v1-';
+
+/** The prefix is part of the hashed token, so removing it invalidates the session.
+ * Fail closed: mobile credentials can only enter the explicitly listed report routes. */
+export function isMobileReportRequestAllowed(method: string, path: string): boolean {
+  if (method === 'POST') return path === '/api/v1/auth/logout';
+  if (method !== 'GET') return false;
+  return path === '/api/v1/auth/me' || path === '/api/v1/mobile/outlets' ||
+    /^\/api\/v1\/mobile\/outlets\/[^/]+\/(dsr|monthly-operations)$/.test(path);
+}
+
 export async function hashToken(token: string): Promise<string> {
   const encoder = new TextEncoder();
   const data = encoder.encode(token);
@@ -61,6 +72,11 @@ export async function requireAuth(c: AppContext, next: Next) {
       data: null,
       error: { code: 'UNAUTHORIZED', message: 'Authentication required. Please sign in.' }
     }, 401);
+  }
+
+  if (sessionToken.startsWith(MOBILE_REPORT_TOKEN_PREFIX) && !isMobileReportRequestAllowed(c.req.method, c.req.path)) {
+    finishAuth();
+    return c.json({ success: false, data: null, error: { code: 'MOBILE_READ_ONLY', message: 'Mobile sessions are restricted to report retrieval.' } }, 403);
   }
 
   const db = getDb(c.env.DB);

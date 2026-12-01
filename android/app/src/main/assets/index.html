@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=2">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>IOCL Reports</title><link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top"><span class="brand-mark">R</span><div><div class="brand">IOCL Reports</div><div class="sub">DIGITAL OUTLET MANAGER</div></div><span class="readonly">READ ONLY</span></header>
+<main>
+<section id="login">
+<div class="hero"><div class="eyebrow">REPORT COMPANION</div><h1>Your outlet data.<br>At your fingertips.</h1><p>Retrieve authorized operational reports and save them as PDF or Excel.</p><div class="chips"><span>PDF</span><span>XLSX</span><span>Live records</span></div></div>
+<div class="card"><h2>Sign in</h2><p class="muted">Use your existing website account.</p>
+<form id="login-form"><label for="email">Email address</label><input id="email" type="email" autocomplete="username" placeholder="name@example.com" required><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required placeholder="Enter your password"><button type="submit" class="primary" id="signin">Sign in securely <span>→</span></button></form><p class="fine">This app never edits outlet records. Use the website for entries, reconciliations and approvals.</p></div>
+</section>
+<section id="home" hidden>
+<div class="hero compact"><div class="eyebrow">REPORTS WORKSPACE</div><h1 id="greeting">Welcome</h1><p id="roles"></p><button id="logout" class="ghost">Sign out</button></div>
+<div class="card"><div class="step"><span>01</span><h2>Choose your outlet</h2></div><label for="search">Find outlet</label><input id="search" type="search" placeholder="Name, RO code or division"><label for="outlet">Authorized outlets</label><select id="outlet"></select><p class="muted" id="location"></p></div>
+<div class="card"><div class="step"><span>02</span><h2>Choose report</h2></div><div class="report-grid" id="types"><button class="report-choice selected" data-kind="DAY"><span class="mini">DSR</span><strong>Daily DSR</strong><small>Stock, sales &amp; shift details</small></button><button class="report-choice" data-kind="MONTH"><span class="mini">DSR</span><strong>Monthly DSR</strong><small>Consolidated fuel report</small></button><button class="report-choice" data-kind="OPS"><span class="mini">OPS</span><strong>Monthly operations</strong><small>Fuel, DG &amp; operations</small></button></div><div id="day-control"><label for="date">Business date</label><input id="date" type="date"></div><div id="month-control" hidden><label for="month">Reporting month</label><input id="month" type="month"></div><button class="primary" id="retrieve">Retrieve report <span>↓</span></button><p class="fine">Data comes from the same saved records as the website. Unrecorded dates stay unrecorded.</p></div>
+<div id="output" class="card" hidden><div class="step"><span>03</span><h2>Export report</h2></div><div class="result"><div id="result-title"></div><p id="result-context"></p><div id="coverage" class="coverage"></div></div><div id="metrics"></div><button class="download pdf" id="pdf"><span class="file">PDF</span><span><strong>Save PDF</strong><small>Formatted, ready to view or print</small></span><span>↓</span></button><button class="download excel" id="excel"><span class="file">XLSX</span><span><strong>Save Excel</strong><small>Spreadsheet with numeric data</small></span><span>↓</span></button><p class="fine">Choose a location in Android's file picker. Saved files remain on your device and must be handled according to your organization's policy.</p></div>
+</section>
+<div role="status" aria-live="polite" id="status" class="status" hidden></div>
+</main>
+<footer>IOCL DIGITAL OUTLET MANAGER <span>·</span> Mobile reports v0.1</footer>
+<script src="app.js"></script>
+</body></html>

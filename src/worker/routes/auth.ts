@@ -8,7 +8,7 @@ import { UserRepository } from '../repositories/userRepository';
 import { ScopeRepository } from '../repositories/scopeRepository';
 import { OutletRepository } from '../repositories/outletRepository';
 import { AuditRepository } from '../repositories/auditRepository';
-import { requireAuth, hashToken, AppContext, EnvBindings } from '../middleware/auth';
+import { requireAuth, hashToken, AppContext, EnvBindings, MOBILE_REPORT_TOKEN_PREFIX } from '../middleware/auth';
 import { LoginSchema } from '../../shared/validators';
 import { COOKIE_NAME, SESSION_DURATION_HOURS } from '../../shared/constants';
 
@@ -149,7 +149,8 @@ auth.post('/login', async (c) => {
   localDevLoginLimiter.delete(rateLimitKey);
 
   // Create Session
-  const rawToken = crypto.randomUUID() + '-' + crypto.randomUUID();
+  const isMobileReport = body.client === 'mobile-report-v1';
+  const rawToken = (isMobileReport ? MOBILE_REPORT_TOKEN_PREFIX : '') + crypto.randomUUID() + '-' + crypto.randomUUID();
   const tokenHash = await hashToken(rawToken);
 
   const now = new Date();
@@ -176,7 +177,7 @@ auth.post('/login', async (c) => {
     action: 'USER_LOGIN',
     entityType: 'USER',
     entityId: authUser.user.id,
-    newValue: { email: authUser.user.email },
+    newValue: { email: authUser.user.email, ...(isMobileReport ? { client: 'mobile-report-v1' } : {}) },
     ipAddress,
     userAgent,
     createdAt: nowIso,
@@ -188,7 +189,7 @@ auth.post('/login', async (c) => {
   const isProduction = c.env?.ENVIRONMENT === 'production';
   const useSecure = isHttps || isProduction;
 
-  setCookie(c, COOKIE_NAME, rawToken, {
+  if (!isMobileReport) setCookie(c, COOKIE_NAME, rawToken, {
     httpOnly: true,
     secure: useSecure,
     sameSite: useSecure ? 'None' : 'Lax',
@@ -197,6 +198,7 @@ auth.post('/login', async (c) => {
   });
 
   const permissions = await userRepo.getUserPermissions(authUser.user.id);
+  if (isMobileReport) c.header('Cache-Control', 'no-store');
 
   return c.json({
     success: true,

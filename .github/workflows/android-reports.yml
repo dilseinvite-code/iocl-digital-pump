@@ -1,0 +1,48 @@
+name: Android Reports APK
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'src/frontend/utils/dsr*.ts'
+      - 'src/worker/services/monthlyOperationsPdfService.ts'
+      - '.github/workflows/android-reports.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'src/frontend/utils/dsr*.ts'
+      - 'src/worker/services/monthlyOperationsPdfService.ts'
+      - '.github/workflows/android-reports.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.3'
+      - run: bun install --frozen-lockfile
+      - name: Bundle offline report UI
+        run: bunx esbuild android/web/app.js --bundle --platform=browser --format=iife --target=chrome90 --minify --outfile=android/app/src/main/assets/app.js
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build internal testing APK
+        run: gradle -p android --no-daemon :app:assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: IOCL-Reports-Android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
