@@ -86,7 +86,7 @@ $('login-form').addEventListener('submit',async event=>{
     account=data.user;outlets=data.outlets||[];capabilities=data.capabilities||{};
     $('login').hidden=true;$('home').hidden=false;$('greeting').textContent='Welcome, '+account.name;
     $('roles').textContent=(account.roles||[]).map(r=>r.replace(/_/g,' ')).join(' · ')+' · Read-only access';
-    kind=capabilities.dsr?'DAY':'OPS';fillOutlets();status(outlets.length?'':'No active outlets are assigned to this account.');
+    kind=capabilities.dsr?'DAY':'OPS';fillOutlets();status(!outlets.length?'No active outlets are assigned to this account.':!capabilities.dsr&&!capabilities.monthlyOperations?'This account does not have report export permission. Contact your administrator.':'');
   }catch(e){$('password').value='';await native('logout').catch(()=>{});resetToLogin();handleError(e);}
   finally{setBusy(false);}
 });

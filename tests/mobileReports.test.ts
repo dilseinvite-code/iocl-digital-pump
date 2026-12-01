@@ -45,10 +45,21 @@ describe('Read-only Android reports',()=>{
     expect((await request('/outlets','GET',web)).status).toBe(200);
   });
   it('preserves assigned-outlet boundaries and valid report periods',async()=>{
-    const mobile=await login('csp.parkstreet@iocl.in');
+    const csp=await login('csp.parkstreet@iocl.in');
+    const scopedList=await request('/mobile/outlets','GET',csp);
+    expect(scopedList.status).toBe(200);
+    expect(scopedList.body.data.outlets.map((o:any)=>o.id)).toEqual(['ro-1001']);
+    expect(scopedList.body.data.capabilities.dsr).toBe(false);
+    expect((await request('/mobile/outlets/ro-1001/dsr?businessDate=2025-10-01','GET',csp)).status).toBe(403);
+    const web=await login('admin@iocl.in',false);
+    const created=await request('/users','POST',web,{empCode:'MOBILE-TEST-DM',name:'Mobile Test Manager',email:'mobile-manager@example.invalid',phone:'1234567890',password:'Password@123',roleCodes:['DIVISIONAL_MANAGER'],initialScope:{scopeLevel:'DIVISION',divisionId:'div-kol'}});
+    expect(created.status).toBe(201);
+    const mobile=await login('mobile-manager@example.invalid');
     const list=await request('/mobile/outlets','GET',mobile);
     expect(list.status).toBe(200);
-    expect(list.body.data.outlets.map((o:any)=>o.id)).toEqual(['ro-1001']);
+    expect(list.body.data.capabilities.dsr).toBe(true);
+    expect(list.body.data.outlets.map((o:any)=>o.id).sort()).toEqual(['ro-1001','ro-1002']);
+    expect((await request('/mobile/outlets/ro-1001/dsr?businessDate=2025-10-01','GET',mobile)).status).toBe(200);
     for(const [path,date] of [['dsr','businessDate=2025-10-01'],['monthly-operations','month=2025-10']]){
       expect((await request('/mobile/outlets/ro-1003/'+path+'?'+date,'GET',mobile)).status).toBe(403);
     }
