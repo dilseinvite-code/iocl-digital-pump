@@ -1,6 +1,9 @@
-# IOCL Reports for Android — expanded internal pilot (v0.2)
+# IOCL Reports for Android — guided reporting experience (v0.3)
 
 This companion is for authorized **report retrieval only**. Data entry, corrections, payment collection, stock/financial reconciliation, approvals, and user management remain in the existing website.
+
+## Guided workflow
+Choose a report from the catalogue (only authorized reports appear), select the outlet or hierarchy group and date/month, then download PDF or Excel. Additional report categories and report summary are expandable. Android Back and on-screen back buttons return to the previous step without changing saved records.
 
 ## Report catalogue
 - Same account, hierarchy, live source data, and report permissions.
