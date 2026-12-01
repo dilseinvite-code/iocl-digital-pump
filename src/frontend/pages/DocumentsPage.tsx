@@ -1,5 +1,6 @@
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
+import { WhatsAppAlertsPanel } from '../components/WhatsAppAlertsPanel';
 import { CocoDocumentationMastersPanel } from '../components/CocoDocumentationMastersPanel';
 import {DealerExcelLeaseSourcesPanel} from '../components/DealerExcelLeaseSourcesPanel';
 import type {DealerDraftRow} from '../../shared/dealerMasterDraft';
@@ -47,6 +48,7 @@ import {
   X,
   Link2,
   ClipboardCheck,
+  MessageCircle,
 } from 'lucide-react';
 
 interface VaultDocumentRecord {
@@ -79,7 +81,7 @@ interface SectionWisePreview {
   }>;
 }
 
-type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS';
+type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS' | 'WHATSAPP_ALERTS';
 type ExpiryHorizon = 30 | 60 | 90;
 
 const STATUS_BADGE_STYLES: Record<
@@ -998,6 +1000,7 @@ export const DocumentsPage: React.FC = () => {
           { id: 'REGISTER', label: 'Compliance Register', Icon: ClipboardCheck },
           { id: 'MASTERS', label: 'Masters & Evidence', Icon: ShieldCheck },
           { id: 'DUE_DATES', label: 'Due Dates & Actions', Icon: Clock },
+          { id: 'WHATSAPP_ALERTS', label: 'WhatsApp Alerts', Icon: MessageCircle },
           { id: 'SECTION_WISE', label: 'Reports & PDF', Icon: FileText },
         ] as const).map(({ id, label, Icon }) => {
           const selected = activeTab === id || (id === 'SECTION_WISE' && activeTab === 'ONE_PAGER');
@@ -1664,6 +1667,7 @@ export const DocumentsPage: React.FC = () => {
       {/* ===================================================================== */}
       {/* TAB 3 — DUE DATES & PENDING ACTIONS                                   */}
       {/* ===================================================================== */}
+      {activeTab === 'WHATSAPP_ALERTS' && canRead && <WhatsAppAlertsPanel />}
       {activeTab === 'DUE_DATES' && registerReady && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
