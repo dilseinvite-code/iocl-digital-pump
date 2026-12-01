@@ -59,6 +59,20 @@ payrollRoutes.get('/payroll/queue',handle(async c=>{
  return rows;
 }));
 payrollRoutes.get(base+'/records',handle(async c=>listRecords(c,await out(c),c.req.query('month')||'')));
+
+/** Purpose-limited mobile export: same payroll.read, active COCO outlet and scope checks.
+ * Omit internal basis JSON, source IDs, evidence references and personal attendance details. */
+export const mobilePayrollReport = handle(async c=>{
+ const o=await out(c),month=c.req.query('month')||'';
+ const rows=await listRecords(c,o,month);
+ return {outletId:o.id,month,records:rows.map(r=>({
+  kind:r.kind,subjectName:r.subject_name,skillCategory:r.skill_category,wagePaise:r.wage_paise,
+  miscPaise:r.misc_paise,incentivePaise:r.incentive_paise,deductionPaise:r.deduction_paise,
+  statutoryPaise:r.statutory_paise,fixedPaise:r.fixed_paise,netPaise:r.net_paise,paidPaise:r.paid_paise,
+  outstandingPaise:r.outstandingPaise,paymentStatus:r.paymentStatus,stage:r.stage,pendingWith:r.pendingWith,
+  stageSince:r.stage_since,pendingDays:r.pendingDays,version:r.version
+ }))};
+});
 payrollRoutes.get(base+'/records/:recordId',handle(async c=>{
  const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||'');
  return {record:summaryRow(await one(c,selectSummary+' WHERE r.id=?',r.id)),events:await all(c,'SELECT * FROM payroll_events WHERE record_id=? ORDER BY version',r.id),

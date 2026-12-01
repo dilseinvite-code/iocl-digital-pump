@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { EnvBindings } from './middleware/auth';
+import { EnvBindings, MOBILE_REPORT_TOKEN_PREFIX, isMobileReportRequestAllowed } from './middleware/auth';
+import { mobileReportRoutes } from './routes/mobileReports';
 import { mapDatabaseUniqueError } from './services/duplicateErrorMapper';
 
 import authRoutes from './routes/auth';
@@ -143,7 +144,17 @@ app.get('/api/health', (c) => {
   });
 });
 
+// Restrict mobile bearer tokens before any route, including future endpoints.
+app.use('/api/v1/*', async (c, next) => {
+  const token = c.req.header('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (token?.startsWith(MOBILE_REPORT_TOKEN_PREFIX) && !isMobileReportRequestAllowed(c.req.method, c.req.path)) {
+    return c.json({ success: false, data: null, error: { code: 'MOBILE_READ_ONLY', message: 'Mobile sessions are restricted to report retrieval.' } }, 403);
+  }
+  await next();
+});
+
 // Mount /api/v1 routes
+app.route('/api/v1/mobile', mobileReportRoutes);
 app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1/users', userRoutes);
 app.route('/api/v1/roles', roleRoutes);
