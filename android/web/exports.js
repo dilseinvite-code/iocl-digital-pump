@@ -3,7 +3,7 @@ import { dsrDailyProductValues, dsrDailyUnitTotals, nozzleHasSavedMeters, dsrNoz
 import { consolidateDsr } from '../../src/frontend/utils/dsrConsolidated';
 import { getDsrWorkflowStatus } from '../../src/shared/dsrWorkflowStatus';
 import { dsrShiftName, formatDsrIst } from '../../src/frontend/utils/dsrReportMetadata';
-import { isDsrMetricRecorded } from '../../src/frontend/utils/dailyReadingPresentation';
+import { monthlyMetric, recordedMonthlyCoverage } from '../../src/frontend/utils/monthlyOperationsCoverage';
 
 const qty = x => typeof x === 'number' && Number.isSafeInteger(x) ? x / 1000 : null;
 const parsed = x => typeof x==='string' && /^[+-]?\d+(\.\d+)?$/.test(x.replace(/,/g,'')) ? Number(x.replace(/,/g,'')) : null;
@@ -62,7 +62,7 @@ export function dsrExcel(outlet,days,shiftNames,retrieved,generatedBy){
 }
 export function operationsExcel(outlet,report,retrieved,generatedBy){
   const wb=workbook();
-  metadata(wb,outlet,'Monthly Operations',report.month,retrieved,generatedBy,[['Cutoff date',report.cutoffDate||'No data'],['Latest data date',report.latestDataDate||'No data'],['Totals','Canonical monthly operations totals; partial days must be reviewed using status and missing fields.']]);
+  metadata(wb,outlet,'Monthly Operations',report.month,retrieved,generatedBy,[['Cutoff date',report.cutoffDate||'No data'],['Latest data date',report.latestDataDate||'No data'],['Totals','Totals and cumulative sales include only recorded daily aggregate quantities; missing metrics stay blank. Latest variance is blank if the latest active day lacks evidence.']]);
   sheet(wb,'Overview',[
     ['Metric','Value'],['Closed shifts',report.fuelSummary.totalShiftsCount],['Fuel sales amount (INR)',report.fuelSummary.totalSalesPaise/100],['DG logs',report.dgSummary.totalLogs],
     ['DG running hours',report.dgSummary.totalRunHours],['DG diesel consumed (L)',report.dgSummary.totalDieselConsumedLitres],['Breakdown tickets',report.breakdownSummary.totalTickets],['Open tickets',report.breakdownSummary.openTickets],['Resolved tickets',report.breakdownSummary.resolvedTickets],['Active staff (count)',report.hrSummary.totalStaff],['Attendance present (days)',report.hrSummary.presentDaysCount]
@@ -72,18 +72,18 @@ export function operationsExcel(outlet,report,retrieved,generatedBy){
   const tanks=[['Date','Product','Tank','Reading type','Product dip mm','Water dip mm','Net volume L']];
   const nozzles=[['Date','Product','Dispenser','Nozzle','Shift ID','Opening','Closing','Gross L','Testing L','Net L']];
   for(const p of report.productSections){
+    const coverage=recordedMonthlyCoverage(p);
     for(const r of p.rows){
-      const v=(metric,value)=>isDsrMetricRecorded(r,metric)?finite(value):null;
-      rows.push([r.businessDate,p.productCode,r.status,r.rspPaise?.map(x=>(x/100).toFixed(2)).join(' / ')||'',v('opening',r.tankOpeningStockL),v('receipts',r.receiptsL),v('available',r.availableStockL),v('gross',r.meterSalesL),v('testing',r.testingL),v('net',r.netSalesL),r.status==='NO_ENTRY'?null:finite(r.cumulativeSalesL),v('theoretical',r.theoreticalClosingL),v('physical',r.physicalClosingL),v('variance',r.varianceL),(r.missingFields||[]).join('; ')]);
+      const v=metric=>monthlyMetric(r,metric);
+      rows.push([r.businessDate,p.productCode,r.status,r.rspPaise?.map(x=>(x/100).toFixed(2)).join(' / ')||'',v('opening'),v('receipts'),v('available'),v('gross'),v('testing'),v('net'),coverage.running.get(r)??null,v('theoretical'),v('physical'),v('variance'),(r.missingFields||[]).join('; ')]);
       for(const t of r.tankReadings||[])tanks.push([r.businessDate,p.productCode,t.tankNumber,t.readingType,qty(t.productDipMmMilliunits),qty(t.waterDipMmMilliunits),qty(t.netProductVolumeMilliunits)]);
       for(const n of r.nozzleReadings||[]){
         const present=n.openingTotalizerMilliunits!==null&&n.closingTotalizerMilliunits!==null;
         nozzles.push([r.businessDate,p.productCode,n.dispenserNumber,n.nozzleNumber,n.operationalShiftId,qty(n.openingTotalizerMilliunits),qty(n.closingTotalizerMilliunits),present?qty(n.grossSalesQuantityMilliunits):null,present?qty(n.testingQuantityMilliunits):null,present?qty(n.netSalesQuantityMilliunits):null]);
       }
     }
-    const t=p.totals;const count=s=>p.rows.filter(r=>r.status===s).length;
-    const recorded=p.rows.some(r=>r.status!=='NO_ENTRY');
-    tot.push([p.productCode,...[t.totalMeterSalesL,t.totalTestingL,t.totalNetSalesL,t.totalReceiptsL,t.totalVarianceL].map(x=>recorded?finite(x):null),count('COMPLETE'),count('PARTIAL'),count('NO_ENTRY')]);
+    const t=coverage.totals;const count=s=>p.rows.filter(r=>r.status===s).length;
+    tot.push([p.productCode,t.gross,t.testing,t.net,t.receipts,t.variance,count('COMPLETE'),count('PARTIAL'),count('NO_ENTRY')]);
   }
   sheet(wb,'Fuel register',rows,[4,5,6,7,8,9,10,11,12,13]);sheet(wb,'Product totals',tot,[1,2,3,4,5]);sheet(wb,'Tank readings',tanks,[4,5,6]);sheet(wb,'Nozzle readings',nozzles,[5,6,7,8,9]);
   const dg=[['Date','Equipment','Status','Meter from','Meter to','Running minutes','HSD consumed (L)','Rate (INR/L)','Amount (INR)','Intervals','Remarks']];
