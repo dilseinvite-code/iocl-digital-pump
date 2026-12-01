@@ -37,3 +37,5 @@ jobs:
       - name: Verify production identity and deploy Worker without migrations
         run: bun scripts/release/activate-readonly-excel-pdf.mjs
 # 2026-12-01: authorized code-only Android reporting API release (PR #150). No migration or workflow logic change.
+
+# 2026-12-01: release monthly operations report coverage fix (presentation only, no migrations).
