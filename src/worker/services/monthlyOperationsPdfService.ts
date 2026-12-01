@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, RGB } from "pdf-lib";
 import { MonthlyOperationsReport, ProductMonthlyReport, DailyProductRow, DailyDgRow } from "../../shared/types";
+import { monthlyMetric, recordedMonthlyCoverage } from "../../frontend/utils/monthlyOperationsCoverage";
 
 // Page dimensions for A4
 const A4_PORTRAIT: [number, number] = [595.28, 841.89];
@@ -234,8 +235,9 @@ export class MonthlyOperationsPdfService {
         color: COLOR_MUTED,
       });
 
+      currentPage.drawText("- = not recorded. Totals/cumulative sum recorded daily aggregates only; variance is for latest active day.", { x: margin, y: height - 55, size: 7.3, font, color: COLOR_MUTED });
       // Table Header Row
-      let headerY = height - 60;
+      let headerY = height - 72;
       currentPage.drawRectangle({
         x: margin,
         y: headerY - 14,
@@ -256,12 +258,14 @@ export class MonthlyOperationsPdfService {
         colX += col.width;
       }
 
-      return height - 76;
+      return height - 88;
     };
 
     y = drawHeader(page);
 
     // Render Daily Product Rows
+    const coverage = recordedMonthlyCoverage(product);
+    const quantity = (value: number | null | undefined) => value == null ? "-" : value.toFixed(3);
     for (const row of product.rows) {
       // Calculate row height (increase if there are missing fields notes)
       const hasMissingNotes = row.status === "PARTIAL" && row.missingFields && row.missingFields.length > 0;
@@ -294,14 +298,14 @@ export class MonthlyOperationsPdfService {
         row.businessDate,
         row.status === "NO_ENTRY" ? "NO ENTRY" : row.status,
         isNoEntry ? "-" : rspText,
-        isNoEntry ? "-" : row.tankOpeningStockL.toFixed(3),
-        isNoEntry ? "-" : row.receiptsL.toFixed(3),
-        isNoEntry ? "-" : row.availableStockL.toFixed(3),
-        isNoEntry ? "-" : row.testingL.toFixed(3),
-        isNoEntry ? "-" : row.netSalesL.toFixed(3),
-        isNoEntry ? "-" : row.cumulativeSalesL.toFixed(3),
-        isNoEntry ? "-" : row.physicalClosingL.toFixed(3),
-        isNoEntry ? "-" : row.varianceL.toFixed(3),
+        quantity(monthlyMetric(row, "opening")),
+        quantity(monthlyMetric(row, "receipts")),
+        quantity(monthlyMetric(row, "available")),
+        quantity(monthlyMetric(row, "testing")),
+        quantity(monthlyMetric(row, "net")),
+        quantity(coverage.running.get(row)),
+        quantity(monthlyMetric(row, "physical")),
+        quantity(monthlyMetric(row, "variance")),
       ];
 
       let cellX = margin;
@@ -361,7 +365,7 @@ export class MonthlyOperationsPdfService {
       borderWidth: 0.8,
     });
 
-    page.drawText("PRODUCT TOTALS", {
+    page.drawText("RECORDED TOTALS", {
       x: margin + 6,
       y: y - 11,
       size: 7.5,
@@ -370,10 +374,10 @@ export class MonthlyOperationsPdfService {
     });
 
     const totalsValues = [
-      { colIdx: 4, val: product.totals.totalReceiptsL.toFixed(3) },
-      { colIdx: 6, val: product.totals.totalTestingL.toFixed(3) },
-      { colIdx: 7, val: product.totals.totalNetSalesL.toFixed(3) },
-      { colIdx: 10, val: product.totals.totalVarianceL.toFixed(3) },
+      { colIdx: 4, val: quantity(coverage.totals.receipts) },
+      { colIdx: 6, val: quantity(coverage.totals.testing) },
+      { colIdx: 7, val: quantity(coverage.totals.net) },
+      { colIdx: 10, val: quantity(coverage.totals.variance) },
     ];
 
     for (const t of totalsValues) {
