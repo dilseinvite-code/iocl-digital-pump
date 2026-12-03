@@ -71,6 +71,7 @@ import {
   ClientDryRunReport,
 } from '../components/pump/pumpInfrastructureUi';
 import { PERMISSIONS } from '../../shared/constants';
+import { ForecourtView, ForecourtBuilder } from '../components/pump/ForecourtView';
 import { SimpleGlobalCalibrationManager } from '../components/pump/SimpleGlobalCalibrationManager';
 import { reviewReusableGlobalChart } from '../components/pump/reusableGlobalChart';
 import { ExistingFiftyKlCalibration } from '../components/pump/ExistingFiftyKlCalibration';
@@ -98,6 +99,7 @@ type PendingQuickTank = {
 
 export const PumpInfrastructurePage: React.FC = () => {
   const { hasPermission } = useAuth();
+  const canViewForecourt = hasPermission(PERMISSIONS.TANKS_READ) && hasPermission(PERMISSIONS.DISPENSERS_READ) && hasPermission(PERMISSIONS.NOZZLES_READ);
   const canWriteProducts = hasPermission(PERMISSIONS.OUTLET_PRODUCTS_WRITE);
   const canWriteTanks = hasPermission(PERMISSIONS.TANKS_WRITE);
   const canWriteDispensers = hasPermission(PERMISSIONS.DISPENSERS_WRITE);
@@ -113,12 +115,13 @@ export const PumpInfrastructurePage: React.FC = () => {
   const setSelectedOutletId = setActiveOutletId;
 
   // Active Sub-tab
-  const [activeTab, setActiveTab] = useState<'products' | 'tanks' | 'globalCalibration' | 'dispensers' | 'nozzles' | 'shifts' | 'fuelMapping'>('products');
+  const [activeTab, setActiveTab] = useState<'products' | 'tanks' | 'globalCalibration' | 'dispensers' | 'nozzles' | 'shifts' | 'fuelMapping' | 'visualLayout' | 'visualSetup'>('products');
   useEffect(()=>{
-    const allowed=['products','tanks','globalCalibration','dispensers','nozzles','shifts','fuelMapping'] as const;
+    const allowed=['products','tanks','globalCalibration','dispensers','nozzles','shifts','fuelMapping','visualLayout','visualSetup'] as const;
     const pick=(section:string|null)=>{
       if(!section||!allowed.includes(section as typeof allowed[number]))return;
       if(section==='globalCalibration'&&!canReadTankCalibration)return;
+      if((section==='visualLayout'||section==='visualSetup')&&!canViewForecourt)return;
       setActiveTab(section as typeof activeTab);
     };
     pick(consumeWorkspaceSection('pump-infra',allowed));
@@ -128,7 +131,7 @@ export const PumpInfrastructurePage: React.FC = () => {
     };
     window.addEventListener('iocl:workspace-task',handle);
     return ()=>window.removeEventListener('iocl:workspace-task',handle);
-  },[canReadTankCalibration]);
+  },[canReadTankCalibration,canViewForecourt]);
 
   // Outlet-specific data
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
@@ -143,6 +146,7 @@ export const PumpInfrastructurePage: React.FC = () => {
   const [shiftTemplates, setShiftTemplates] = useState<ShiftTemplate[]>([]);
 
   const [loadingData, setLoadingData] = useState(false);
+  const [forecourtLoadedOutlet, setForecourtLoadedOutlet] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -278,6 +282,7 @@ export const PumpInfrastructurePage: React.FC = () => {
   const outletLoadSequence = useRef(0);
   const loadOutletData = async () => {
     const sequence = ++outletLoadSequence.current;
+    setForecourtLoadedOutlet(null);
     if (!selectedOutletId) {
       setLoadingData(false);
       setOutletProducts([]);
@@ -349,6 +354,8 @@ export const PumpInfrastructurePage: React.FC = () => {
     if (diagRes.success && diagRes.data) setNozzleDiagnostics(diagRes.data);
     if (sRes.success && sRes.data) setShiftTemplates(sRes.data); else failures.push('shift templates');
     if (pendingRes.success && pendingRes.data) setPendingQuickTanks(pendingRes.data); else failures.push('pending tank registrations');
+
+    if (pRes.success && pRes.data && tRes.success && tRes.data && dRes.success && dRes.data && nRes.success && nRes.data) setForecourtLoadedOutlet(selectedOutletId);
 
     if (failures.length > 0) {
       setError(`Failed to load ${failures.join(', ')} for the selected outlet.`);
@@ -1585,10 +1592,19 @@ export const PumpInfrastructurePage: React.FC = () => {
             {id:'nozzles',label:'Nozzles',icon:Flame},
             {id:'fuelMapping',label:'Fuel Mapping',icon:Network}]},
           {id:'shifts',label:'3. Shift Setup',items:[{id:'shifts',label:'Shift Templates',icon:Clock}]},
+          {id:'forecourt',label:'4. Digital Forecourt',items:canViewForecourt?[{id:'visualLayout',label:'Visual Layout',icon:MapPin},{id:'visualSetup',label:'Visual Setup Builder',icon:Network}]:[]},
         ]}/>
       <p className="text-xs text-[#64748B]">Configure applicable items in this order: mapped products, tanks and calibration, dispensers and nozzles, fuel mapping, then shift templates. Existing configuration validations still apply.</p>
 
       {/* TAB CONTENT */}
+      {canViewForecourt && selectedOutletId && (activeTab==='visualLayout'||activeTab==='visualSetup') && (
+        loadingData ? <p role="status" className="p-4">Loading infrastructure…</p> :
+        forecourtLoadedOutlet !== selectedOutletId ?
+          <p role="alert" className="p-4">Essential infrastructure data could not be loaded. Reload before using the visual view.</p> :
+        activeTab==='visualLayout' ?
+          <ForecourtView key={selectedOutletId} outletId={selectedOutletId} tanks={tanks.filter(t=>t.outletId===selectedOutletId)} dispensers={dispensers.filter(d=>d.outletId===selectedOutletId)} nozzles={nozzles.filter(n=>n.outletId===selectedOutletId)} shiftTemplates={shiftTemplates} outletProducts={outletProducts.filter(p=>p.outletId===selectedOutletId)} onReload={loadOutletData}/> :
+          <ForecourtBuilder key={selectedOutletId} outletId={selectedOutletId} tanks={tanks.filter(t=>t.outletId===selectedOutletId)} dispensers={dispensers.filter(d=>d.outletId===selectedOutletId)} nozzles={nozzles.filter(n=>n.outletId===selectedOutletId)} shiftTemplates={shiftTemplates} outletProducts={outletProducts.filter(p=>p.outletId===selectedOutletId)} onReload={async()=>{setSuccessMsg('Forecourt configuration saved. Existing infrastructure preserved.');await loadOutletData();}} onNavigate={setActiveTab}/>
+      )}
 
       {/* 1. MAPPED PRODUCTS */}
       {activeTab === 'products' && (
