@@ -15,7 +15,7 @@
     radial-gradient(ellipse 48% 32% at 7% 8%, rgba(255,113,57,.07), transparent 80%),
     #f4f7ff;
 }
-.enterprise-shell.iocl-vibrant aside > div {
+.enterprise-shell.iocl-vibrant aside > .iocl-sidebar-content {
   background: linear-gradient(175deg, #1646b1 0%, #0c307c 57%, #092767 100%);
   border-color: #1743a5;
 }
