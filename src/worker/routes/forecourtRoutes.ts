@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getDb } from '../../db';
 import { PERMISSIONS, PermissionCode } from '../../shared/constants';
 import { forecourtDateSchema, forecourtLayoutSchema, forecourtContactSchema, forecourtBuildSchema } from '../../shared/forecourt';
+import { canvasSaveSchema, canvasKey, canvasHasOverlap, bulkDutySchema } from '../../shared/forecourtCanvas';
 import { requireAuth, AppContext, EnvBindings } from '../middleware/auth';
 import { OutletRepository } from '../repositories/outletRepository';
 import { ScopeService } from '../services/scopeService';
@@ -70,6 +71,81 @@ forecourtRoutes.put(base+'/layout',send(async c=>{
   if(result[0].results?.length!==1)fail(409,'Layout changed concurrently. Reload.');
   return {order:p.order,columns:p.columns,version:p.version+1,editable:true};
 }));
+// Free-position canvas is independent from the existing grid ordering and fuel mappings.
+forecourtRoutes.get(base+'/canvas',send(async c=>{
+  const outlet=await scope(c);
+  if(!await available(c,'forecourt_canvas_layouts'))return {nodes:[],version:0,editable:false};
+  const r=await one(c,'SELECT nodes_json,version FROM forecourt_canvas_layouts WHERE outlet_id=?',outlet);
+  return {nodes:r?JSON.parse(r.nodes_json):[],version:r?.version??0,editable:has(c,PERMISSIONS.DISPENSERS_WRITE)};
+}));
+forecourtRoutes.put(base+'/canvas',send(async c=>{
+  const outlet=await scope(c);need(c,PERMISSIONS.DISPENSERS_WRITE);await operationalOutlet(c,outlet);await requireTable(c,'forecourt_canvas_layouts');
+  const p=canvasSaveSchema.parse(await c.req.json());
+  const actual=await rows<{kind:'tank'|'du';id:string}>(c,"SELECT 'tank' kind,id FROM tanks WHERE outlet_id=? UNION ALL SELECT 'du' kind,id FROM dispensers WHERE outlet_id=?",outlet,outlet);
+  const keys=new Set(actual.map(canvasKey));
+  if(p.nodes.length!==keys.size||p.nodes.some(n=>!keys.has(canvasKey(n))))fail(409,'Equipment changed. Reload the canvas before saving.');
+  if(canvasHasOverlap(p.nodes))fail(400,'Canvas equipment overlaps. Move the equipment apart before saving.');
+  const at=new Date().toISOString(),json=JSON.stringify(p.nodes);
+  // One JSON value avoids large D1 bind arrays; the same statement fences equipment and version.
+  const result=await c.env.DB.batch([
+    stmt(c,`INSERT INTO forecourt_canvas_layouts(outlet_id,nodes_json,version,updated_by,updated_at)
+      SELECT ?,?,1,?,? WHERE (?=0 OR EXISTS(SELECT 1 FROM forecourt_canvas_layouts WHERE outlet_id=? AND version=?))
+      AND EXISTS(SELECT 1 FROM retail_outlets WHERE id=? AND status='ACTIVE' AND is_archived=0)
+      AND (SELECT COUNT(*) FROM tanks WHERE outlet_id=?)+(SELECT COUNT(*) FROM dispensers WHERE outlet_id=?)=?
+      AND NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE
+        (json_extract(j.value,'$.kind')='tank' AND NOT EXISTS(SELECT 1 FROM tanks WHERE outlet_id=? AND id=json_extract(j.value,'$.id')))
+        OR (json_extract(j.value,'$.kind')='du' AND NOT EXISTS(SELECT 1 FROM dispensers WHERE outlet_id=? AND id=json_extract(j.value,'$.id'))))
+      ON CONFLICT(outlet_id) DO UPDATE SET nodes_json=excluded.nodes_json,version=forecourt_canvas_layouts.version+1,updated_by=excluded.updated_by,updated_at=excluded.updated_at
+      WHERE forecourt_canvas_layouts.version=? RETURNING outlet_id`,
+      outlet,json,actor(c),at,p.version,outlet,p.version,outlet,outlet,outlet,p.nodes.length,json,outlet,outlet,p.version),
+    audit(c,'FORECOURT_CANVAS_SAVE','RETAIL_OUTLET',outlet,{equipmentCount:p.nodes.length},at,true)
+  ]);
+  if(result[0].results?.length!==1)fail(409,'Canvas or equipment changed concurrently. Refresh before saving.');
+  return {nodes:p.nodes,version:p.version+1,editable:true};
+}));
+
+// Atomic same-person multi-nozzle assignment. Does not replace any existing
+// assignments, does not open a shift and does not write operational readings.
+forecourtRoutes.post(base+'/bulk-duty',send(async c=>{
+  const outlet=await scope(c);need(c,PERMISSIONS.HR_ATTENDANCE_READ,PERMISSIONS.HR_NOZZLE_ASSIGNMENT_WRITE);
+  await operationalOutlet(c,outlet);await requireTable(c,'forecourt_bulk_duty_requests');
+  const p=bulkDutySchema.parse(await c.req.json());
+  p.nozzleIds.sort();const json=JSON.stringify(p);
+  const getReplay=()=>one(c,'SELECT payload_json,assignment_ids_json FROM forecourt_bulk_duty_requests WHERE outlet_id=? AND request_id=?',outlet,p.requestId);
+  const replayResult=(r:any)=>{if(r.payload_json!==json)fail(409,'Request key already used for another selection.');return {assignmentIds:JSON.parse(r.assignment_ids_json),replayed:true};};
+  const replay=await getReplay();if(replay)return replayResult(replay);
+  const today=new Date(Date.now()+19800000).toISOString().slice(0,10);
+  const roster=await one(c,`SELECT r.staff_id FROM hr_roster_assignments r JOIN hr_staff s ON s.id=r.staff_id AND s.outlet_id=r.outlet_id AND s.employment_status='ACTIVE'
+    JOIN global_shift_templates g ON g.id=r.shift_template_id AND g.status='ACTIVE'
+    WHERE r.id=? AND r.outlet_id=? AND r.roster_date=? AND r.shift_template_id=? AND r.status='SCHEDULED'`,p.rosterAssignmentId,outlet,p.date,p.shiftTemplateId);
+  if(!roster)fail(409,'Select an active employee scheduled for this outlet, date and shift.');
+  const current=await one(c,'SELECT status FROM operational_shifts WHERE outlet_id=? AND business_date=? AND shift_template_id=?',outlet,p.date,p.shiftTemplateId);
+  if((current&&current.status!=='OPEN')||(p.date<today&&current?.status!=='OPEN'))fail(409,'This shift is not available for duty changes.');
+  const eligible=await rows<{id:string}>(c,`SELECT n.id FROM nozzles n JOIN dispensers d ON d.id=n.dispenser_id AND d.outlet_id=n.outlet_id AND d.status='ACTIVE' AND n.nozzle_number BETWEEN 1 AND d.nozzle_capacity
+    JOIN tanks t ON t.id=n.tank_id AND t.outlet_id=n.outlet_id AND t.product_id=n.product_id AND t.status='ACTIVE'
+    WHERE n.outlet_id=? AND n.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM hr_nozzle_assignments a WHERE a.nozzle_id=n.id AND a.assignment_date=? AND a.shift_template_id=? AND a.status!='CANCELLED')`,outlet,p.date,p.shiftTemplateId);
+  const allowed=new Set(eligible.map(n=>n.id));if(p.nozzleIds.some(id=>!allowed.has(id)))fail(409,'One or more selected nozzles are occupied, inactive or invalid. Refresh and select free mapped nozzles.');
+  const at=new Date().toISOString(),ids=p.nozzleIds.map(()=> 'nozz-'+crypto.randomUUID()),batch:D1PreparedStatement[]=[];
+  for(let i=0;i<p.nozzleIds.length;i++){
+    const n=p.nozzleIds[i],id=ids[i];
+    // Fenced at insert time, not merely preflight. A NULL outlet aborts the entire D1 batch.
+    batch.push(stmt(c,`INSERT INTO hr_nozzle_assignments(id,outlet_id,roster_assignment_id,staff_id,nozzle_id,assignment_date,shift_template_id,status,created_by,created_at,updated_at)
+      VALUES(?,CASE WHEN EXISTS(SELECT 1 FROM retail_outlets WHERE id=? AND status='ACTIVE' AND is_archived=0)
+      AND EXISTS(SELECT 1 FROM hr_roster_assignments r JOIN hr_staff s ON s.id=r.staff_id AND s.outlet_id=r.outlet_id AND s.employment_status='ACTIVE' JOIN global_shift_templates g ON g.id=r.shift_template_id AND g.status='ACTIVE'
+        WHERE r.id=? AND r.outlet_id=? AND r.staff_id=? AND r.roster_date=? AND r.shift_template_id=? AND r.status='SCHEDULED')
+      AND EXISTS(SELECT 1 FROM nozzles n JOIN dispensers d ON d.id=n.dispenser_id AND d.outlet_id=n.outlet_id AND d.status='ACTIVE' AND n.nozzle_number BETWEEN 1 AND d.nozzle_capacity
+        JOIN tanks t ON t.id=n.tank_id AND t.outlet_id=n.outlet_id AND t.product_id=n.product_id AND t.status='ACTIVE' WHERE n.id=? AND n.outlet_id=? AND n.status='ACTIVE')
+      AND NOT EXISTS(SELECT 1 FROM operational_shifts WHERE outlet_id=? AND business_date=? AND shift_template_id=? AND status!='OPEN')
+      AND (? >= ? OR EXISTS(SELECT 1 FROM operational_shifts WHERE outlet_id=? AND business_date=? AND shift_template_id=? AND status='OPEN'))
+      THEN ? ELSE NULL END,?,?,?,?,?,'ASSIGNED',?,?,?)`,
+      id,outlet,p.rosterAssignmentId,outlet,roster.staff_id,p.date,p.shiftTemplateId,n,outlet,outlet,p.date,p.shiftTemplateId,p.date,today,outlet,p.date,p.shiftTemplateId,outlet,p.rosterAssignmentId,roster.staff_id,n,p.date,p.shiftTemplateId,actor(c),at,at));
+    batch.push(audit(c,'HR_NOZZLE_ASSIGNED','HR_NOZZLE_ASSIGNMENT',id,{source:'FORECOURT_BULK',rosterAssignmentId:p.rosterAssignmentId,staffId:roster.staff_id,nozzleId:n,assignmentDate:p.date,shiftTemplateId:p.shiftTemplateId},at));
+  }
+  batch.push(stmt(c,'INSERT INTO forecourt_bulk_duty_requests(outlet_id,request_id,payload_json,assignment_ids_json,created_by,created_at) VALUES(?,?,?,?,?,?)',outlet,p.requestId,json,JSON.stringify(ids),actor(c),at));
+  try{await c.env.DB.batch(batch);}catch(e){const retry=await getReplay();if(retry)return replayResult(retry);throw e;}
+  return {assignmentIds:ids,replayed:false};
+}));
+
 forecourtRoutes.get(base+'/duty',send(async c=>{
   const outlet=await scope(c);need(c,PERMISSIONS.HR_ATTENDANCE_READ);
   const {date,shiftTemplateId}=dateShift(c);

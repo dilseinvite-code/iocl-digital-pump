@@ -4,6 +4,7 @@ import { createLocalD1Database } from '../src/db/localD1';
 import { getDb } from '../src/db';
 import { seedDatabase } from '../src/db/seed';
 import { assignmentCounts, orderedDispensers, forecourtBuildSchema, forecourtContactSchema } from '../src/shared/forecourt';
+import { autoCanvas } from '../src/shared/forecourtCanvas';
 import * as schema from '../src/db/schema';
 
 describe('Digital forecourt: scoped views and additive builder',()=>{
@@ -89,6 +90,63 @@ describe('Digital forecourt: scoped views and additive builder',()=>{
     expect((await req(base+'/layout','PUT',{order:['disp-ro1-1','disp-ro1-2'],columns:1,version:0})).status).toBe(409);
     expect((await req(base+'/layout','PUT',{order:['disp-ro1-1','foreign'],columns:1,version:1})).status).toBe(409);
     expect((await d1.prepare("SELECT tank_id FROM nozzles WHERE id='nozz-ro1-1-1'").first()).tank_id).toBe('tank-ro1-1');
+  });
+  it('saves all canvas coordinates with version and outlet fencing without changing hardware or grid',async()=>{
+    const db=getDb(d1);
+    const tanks=(await d1.prepare("SELECT id,tank_number tankNumber FROM tanks WHERE outlet_id='ro-1001'").all()).results;
+    const dus=(await d1.prepare("SELECT id,dispenser_number dispenserNumber FROM dispensers WHERE outlet_id='ro-1001'").all()).results;
+    const nodes=autoCanvas(tanks,dus);
+    const original=(await d1.prepare("SELECT id,tank_id,product_id FROM nozzles WHERE outlet_id='ro-1001' ORDER BY id").all()).results;
+    const saved=await req(base+'/canvas','PUT',{nodes,version:0});expect(saved.status,saved.body.error?.message).toBe(200);
+    expect(saved.body.data).toEqual({nodes,version:1,editable:true});
+    expect((await req(base+'/canvas')).body.data).toEqual(saved.body.data);
+    expect((await req(base+'/canvas','PUT',{nodes,version:0})).status).toBe(409);
+    expect((await req(base+'/canvas','PUT',{nodes:[...nodes.slice(1)],version:1})).status).toBe(409);
+    expect((await req(base+'/canvas','PUT',{nodes:[{...nodes[0],id:'other'},...nodes.slice(1)],version:1})).status).toBe(409);
+    expect((await req(base+'/canvas','PUT',{nodes:[nodes[0],{...nodes[1],x:nodes[0].x,y:nodes[0].y},...nodes.slice(2)],version:1})).status).toBe(400);
+    expect((await d1.prepare("SELECT id,tank_id,product_id FROM nozzles WHERE outlet_id='ro-1001' ORDER BY id").all()).results).toEqual(original);
+    expect((await req(base+'/layout')).body.data.version).toBe(0);
+    const other=await login('dealer.parkstreet@iocl.in');
+    expect((await req('/api/v1/outlets/ro-1002/forecourt/canvas','GET',undefined,other)).status).toBe(403);
+    // A new DU invalidates an old equipment set, but the old stored configuration remains readable.
+    expect((await req(base+'/build','POST',build())).status).toBe(200);
+    expect((await req(base+'/canvas','PUT',{nodes,version:1})).status).toBe(409);
+    expect((await req(base+'/canvas')).body.data.nodes).toEqual(nodes);
+  });
+  const bulk=(overrides:object={})=>({requestId:crypto.randomUUID(),date,shiftTemplateId:shift,rosterAssignmentId:'roster-worker-a',nozzleIds:['nozz-ro1-1-1','nozz-ro1-1-2'],confirmed:true,...overrides});
+  async function openFixtureShift(){
+    await getDb(d1).insert(schema.operationalShifts).values({id:'bulk-test-shift',outletId:'ro-1001',shiftTemplateId:shift,businessDate:date,startedAt:now,status:'OPEN',openedByUserId:'user-admin',createdAt:now,updatedAt:now});
+  }
+  it('bulk duty is all-or-nothing, replay-safe and counts one employee across two nozzles',async()=>{
+    await staffFixture();await openFixtureShift();
+    const p=bulk();const r=await req(base+'/bulk-duty','POST',p);expect(r.status,r.body.error?.message).toBe(200);
+    expect(r.body.data.assignmentIds).toHaveLength(2);expect(r.body.data.replayed).toBe(false);
+    expect((await req(base+'/bulk-duty','POST',{...p,nozzleIds:[...p.nozzleIds].reverse()})).body.data).toEqual({...r.body.data,replayed:true});
+    const view=await req(base+'/duty'+query);expect(assignmentCounts(view.body.data.assignments)).toEqual({staff:1,nozzles:2});
+    const conflict=await req(base+'/bulk-duty','POST',bulk({rosterAssignmentId:'roster-worker-b',nozzleIds:['nozz-ro1-1-1','nozz-ro1-2-1']}));
+    expect(conflict.status).toBe(409);expect((await req(base+'/duty'+query)).body.data.assignments).toHaveLength(2);
+    expect((await req(base+'/bulk-duty','POST',{...p,nozzleIds:['nozz-ro1-2-1']})).status).toBe(409);
+    expect((await d1.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='HR_NOZZLE_ASSIGNED'").first()).n).toBe(2);
+    expect((await d1.prepare("SELECT COUNT(*) n FROM nozzle_meter_readings").first()).n).toBe(0);
+  });
+  it('bulk duty rejects historical unopened, other date, invalid, occupied, duplicate and unauthorized selections',async()=>{
+    await staffFixture();
+    expect((await req(base+'/bulk-duty','POST',bulk({date:'2000-01-01'}))).status).toBe(409);
+    await openFixtureShift();
+    expect((await req(base+'/bulk-duty','POST',bulk({shiftTemplateId:'st-ro1-2'}))).status).toBe(409);
+    expect((await req(base+'/bulk-duty','POST',bulk({nozzleIds:['nozz-ro1-1-1','not-a-nozzle']}))).status).toBe(409);
+    expect((await req(base+'/bulk-duty','POST',bulk({nozzleIds:['nozz-ro1-1-1','nozz-ro1-1-1']}))).status).toBe(400);
+    const other=await login('dealer.parkstreet@iocl.in');
+    expect((await req('/api/v1/outlets/ro-1002/forecourt/bulk-duty','POST',bulk(),other)).status).toBe(403);
+    expect((await req(base+'/duty'+query)).body.data.assignments).toHaveLength(0);
+  });
+  it('rolls back previously inserted nozzle and audit if a later bulk insertion fails',async()=>{
+    await staffFixture();await openFixtureShift();
+    await d1.prepare("CREATE TRIGGER fail_bulk_fixture BEFORE INSERT ON hr_nozzle_assignments WHEN NEW.nozzle_id='nozz-ro1-1-2' BEGIN SELECT RAISE(ABORT,'constraint failed: fixture race'); END").run();
+    const r=await req(base+'/bulk-duty','POST',bulk());expect(r.status).toBe(409);
+    expect((await req(base+'/duty'+query)).body.data.assignments).toHaveLength(0);
+    expect((await d1.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='HR_NOZZLE_ASSIGNED'").first()).n).toBe(0);
+    expect((await d1.prepare("SELECT COUNT(*) n FROM forecourt_bulk_duty_requests").first()).n).toBe(0);
   });
   it('no shift readings are not represented as zero sales and invalid dates are rejected',async()=>{
     const r=await req(base+'/operations'+query);expect(r.status).toBe(200);
