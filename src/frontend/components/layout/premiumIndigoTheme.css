@@ -22,7 +22,7 @@
     #f6f8fc;
 }
 /* Calm, rich navigation instead of the overpowering saturated blue rail. */
-.enterprise-shell.iocl-vibrant aside > div {
+.enterprise-shell.iocl-vibrant aside > .iocl-sidebar-content {
   background: linear-gradient(167deg,#1b2755 0%,#18234c 45%,#101b3b 100%);
   border-color: #313c6b;
   box-shadow: 8px 0 25px rgba(15,27,62,.11);

@@ -41,6 +41,7 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
           QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/responsive-browser-smoke.cjs
+          QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/forecourt-browser-smoke.cjs
       - name: Upload fixture UI screenshots
         if: always()
         uses: actions/upload-artifact@v4
