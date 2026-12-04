@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import { Fuel, UserRound, Map as MapIcon, Clock, RefreshCw, ArrowLeft, ArrowRight, Phone, ShieldCheck, AlertTriangle, Plus, X, CheckCircle2, GripVertical, Maximize, Minimize, LayoutGrid } from 'lucide-react';
+import { Fuel, UserRound, Map as MapIcon, Clock, RefreshCw, ArrowLeft, ArrowRight, Phone, ShieldCheck, AlertTriangle, Plus, X, CheckCircle2, GripVertical, Maximize, Minimize, LayoutGrid, MapPin, Users, ArrowRightCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, getAuthToken } from '../../services/api';
 import { PERMISSIONS } from '../../../shared/constants';
@@ -7,6 +7,8 @@ import type { Dispenser, Nozzle, Tank, ShiftTemplate, OutletProduct } from '../.
 import { assignmentCounts, orderedDispensers, forecourtContactSchema, forecourtBuildSchema } from '../../../shared/forecourt';
 import type { ForecourtLayout, ForecourtDuty, ForecourtStaffProfile, ForecourtOperations, ForecourtAssignment } from '../../../shared/forecourt';
 import { nozzleDisplayStatus, missingStockLabel, stockFillPercentage } from './forecourtPresentation';
+import { ForecourtCanvas } from './ForecourtCanvas';
+import { bulkDutySchema, infrastructureReview, BULK_DUTY_LIMIT, type BulkDutyResult } from '../../../shared/forecourtCanvas';
 import './forecourt.css';
 
 type BaseProps={outletId:string;tanks:Tank[];dispensers:Dispenser[];nozzles:Nozzle[];shiftTemplates:ShiftTemplate[];outletProducts:OutletProduct[];onReload:()=>Promise<void>;};
@@ -114,6 +116,9 @@ export function ForecourtView({outletId,tanks,dispensers,nozzles,shiftTemplates}
   const drag=useRef<string|null>(null);
   const inspectorRef=useRef<HTMLElement|null>(null);
   const shellRef=useRef<HTMLElement|null>(null);
+  const [viewMode,setViewMode]=useState<'grid'|'canvas'>('grid'),[canvasEditing,setCanvasEditing]=useState(false);
+  const [bulkMode,setBulkMode]=useState(false),[bulkIds,setBulkIds]=useState<string[]>([]),[bulkRosterId,setBulkRosterId]=useState(''),[bulkConfirmed,setBulkConfirmed]=useState(false);
+  const [bulkRequestId,setBulkRequestId]=useState(()=>crypto.randomUUID()),[bulkNotice,setBulkNotice]=useState(''),[bulkError,setBulkError]=useState('');
   const [compact,setCompact]=useState(false),[fullscreen,setFullscreen]=useState(false),[fullscreenError,setFullscreenError]=useState('');
   useEffect(()=>{
     const update=()=>setFullscreen(!!shellRef.current&&document.fullscreenElement===shellRef.current);
@@ -163,7 +168,36 @@ export function ForecourtView({outletId,tanks,dispensers,nozzles,shiftTemplates}
   const selectedStatus=nozzleDisplayStatus(selected,selectedDispenser,connectedTank,selectedAssignments,duty,ops,canDuty);
   const assignable=selectedStatus.mappingValid&&selectedStatus.equipment.tone==='good';
   const stockMissing=missingStockLabel(ops,canOps,opResult.key===key&&!!opResult.error,!selection.date||!selection.shiftId);
-  const assignmentWritable=canAssign&&!!duty&&!assignmentBusy&&(!canOps||!!ops)&&selectedShift?.status==='ACTIVE'&&(!historical||ops?.shiftStatus==='OPEN')&&(!ops?.shiftStatus||ops.shiftStatus==='OPEN');
+  const assignmentWritable=canAssign&&!layoutEditing&&!canvasEditing&&!!duty&&!assignmentBusy&&(!canOps||!!ops)&&selectedShift?.status==='ACTIVE'&&(!historical||ops?.shiftStatus==='OPEN')&&(!ops?.shiftStatus||ops.shiftStatus==='OPEN');
+  const resetBulk=()=>{setBulkIds([]);setBulkRosterId('');setBulkConfirmed(false);setBulkRequestId(crypto.randomUUID());setBulkError('');};
+  const leaveBulk=()=>{setBulkMode(false);resetBulk();};
+  const canPick=(id:string)=>{
+    if(!assignmentWritable||canvasEditing||!duty?.roster.length)return false;
+    const n=nozzles.find(n=>n.id===id),d=dispensers.find(d=>d.id===n?.dispenserId),t=tanks.find(t=>t.id===n?.tankId);
+    const a=staffFor(id),state=nozzleDisplayStatus(n,d,t,a,duty,ops,canDuty);
+    return !!n&&!!d&&n.nozzleNumber>=1&&n.nozzleNumber<=(d.nozzleCapacity||0)&&state.mappingValid&&state.equipment.tone==='good'&&!a.length;
+  };
+  const pickNozzle=(id:string)=>{
+    if(bulkMode){
+      if(!bulkIds.includes(id)&&(!canPick(id)||bulkIds.length>=BULK_DUTY_LIMIT))return;
+      setBulkIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):[...prev,id]);setBulkConfirmed(false);setBulkRequestId(crypto.randomUUID());setBulkError('');setBulkNotice('');return;
+    }
+    setAssignmentError('');setRosterId('');setSelectedId(id);
+    if(window.matchMedia('(max-width:1100px)').matches)requestAnimationFrame(()=>inspectorRef.current?.scrollIntoView({block:'start',behavior:'smooth'}));
+  };
+  const bulkValid=bulkIds.length>0&&bulkIds.every(canPick)&&!!duty?.roster.some(r=>r.id===bulkRosterId);
+  const saveBulk=async()=>{
+    if(!bulkMode||!bulkValid||!bulkConfirmed||assignmentBusy)return;
+    const payload=bulkDutySchema.safeParse({requestId:bulkRequestId,date:selection.date,shiftTemplateId:selection.shiftId,rosterAssignmentId:bulkRosterId,nozzleIds:bulkIds,confirmed:true});
+    if(!payload.success)return;
+    setAssignmentBusy(true);setBulkError('');setBulkNotice('');
+    try{
+      const res=await apiFetch<BulkDutyResult>(endpoint(outletId,'bulk-duty'),{method:'POST',body:JSON.stringify(payload.data)});
+      if(!res.success||!res.data){setBulkError(errorText(res,'Bulk assignment not confirmed. Refresh and verify before retrying.'));return;}
+      setBulkNotice(`${res.data.assignmentIds.length} nozzle assignment(s) saved${res.data.replayed?' (previous request confirmed)':''}. One roster member; no existing duties replaced.`);leaveBulk();setReload(x=>x+1);
+    }catch{setBulkError('Save outcome uncertain. Refresh and verify saved duties; if not saved, retry the same selection without changing the request.');}
+    finally{setAssignmentBusy(false);}
+  };
   const beginLayout=()=>{setCompact(false);setFilter('all');setOrder(orderedDispensers(dispensers,layout.order).map(d=>d.id));setColumns(layout.columns);setLayoutEditing(true);setLayoutError('');};
   const move=(id:string,direction:number)=>setOrder(prev=>{const next=[...prev],i=next.indexOf(id),j=i+direction;if(i>=0&&j>=0&&j<next.length)[next[i],next[j]]=[next[j],next[i]];return next;});
   const saveLayout=async()=>{
@@ -189,18 +223,29 @@ export function ForecourtView({outletId,tanks,dispensers,nozzles,shiftTemplates}
     }catch{setAssignmentError('Cancellation outcome uncertain. Refresh and verify.');setReload(x=>x+1);}finally{setAssignmentBusy(false);}
   };
   return <section ref={shellRef} className={'fc-shell'+(compact?' fc-compact':'')} aria-label="Digital forecourt visual layout">
-    <div className="fc-hero"><div><div className="fc-eyebrow"><MapIcon size={16}/> DIGITAL FORECOURT</div><h2>Interactive pump layout</h2><p>Current infrastructure · select a business date and shift to inspect recorded duty and readings.</p></div><div className="fc-view-actions"><button className="fc-btn" aria-pressed={compact} disabled={layoutEditing||assignmentBusy} onClick={()=>setCompact(v=>!v)}><LayoutGrid size={16}/> {compact?'Standard view':'Compact view'}</button><button className="fc-btn" disabled={layoutEditing&&!fullscreen} onClick={toggleFullscreen}>{fullscreen?<Minimize size={16}/>:<Maximize size={16}/>} {fullscreen?'Exit fullscreen':'Fullscreen'}</button><button className="fc-btn" onClick={()=>setReload(x=>x+1)} disabled={assignmentBusy||layoutBusy}><RefreshCw size={16}/> Refresh</button></div></div>
+    <div className="fc-hero"><div><div className="fc-eyebrow"><MapIcon size={16}/> DIGITAL FORECOURT</div><h2>Interactive pump layout</h2><p>Current infrastructure · select a business date and shift to inspect recorded duty and readings.</p></div><div className="fc-view-actions"><button type="button" className="fc-btn" aria-pressed={viewMode==='canvas'} disabled={layoutEditing||canvasEditing||assignmentBusy} onClick={()=>setViewMode(v=>v==='grid'?'canvas':'grid')}>{viewMode==='grid'?<MapPin size={16}/>:<LayoutGrid size={16}/>} {viewMode==='grid'?'Canvas view':'Grid view'}</button>{viewMode==='grid'&&<button className="fc-btn" aria-pressed={compact} disabled={layoutEditing||assignmentBusy} onClick={()=>setCompact(v=>!v)}><LayoutGrid size={16}/> {compact?'Standard view':'Compact view'}</button>}<button className="fc-btn" disabled={(layoutEditing||canvasEditing)&&!fullscreen} onClick={toggleFullscreen}>{fullscreen?<Minimize size={16}/>:<Maximize size={16}/>} {fullscreen?'Exit fullscreen':'Fullscreen'}</button><button className="fc-btn" onClick={()=>setReload(x=>x+1)} disabled={assignmentBusy||layoutBusy||canvasEditing}><RefreshCw size={16}/> Refresh</button></div></div>
     {fullscreenError&&<p className="fc-muted" role="status">{fullscreenError}</p>}
     <div className="fc-stats">
       {[['Tanks',tanks.length],['Dispensers',dispensers.length],['Configured nozzles',nozzles.length],['Assigned nozzles',duty?counts.nozzles:'—'],['Unique staff',duty?counts.staff:'—']].map(([l,v])=><div key={l}><span>{l}</span><strong>{v}</strong></div>)}
     </div>
     <div className="fc-toolbar">
-      <label>Business date<input type="date" value={selection.date} onChange={e=>{setAssignmentError('');setSelection(s=>({...s,date:e.target.value}));}} disabled={assignmentBusy}/></label>
-      <label>Shift<select value={selection.shiftId} onChange={e=>{setAssignmentError('');setSelection(s=>({...s,shiftId:e.target.value}));}} disabled={assignmentBusy}><option value="">Select shift</option>{shiftTemplates.map(s=><option key={s.id} value={s.id}>{s.name} · {s.startTime}–{s.endTime}{s.status==='INACTIVE'?' (inactive)':''}</option>)}</select></label>
-      <label>Show DUs with fuel<select value={filter} onChange={e=>{setFilter(e.target.value);setSelectedId('');setRosterId('');setAssignmentError('');}} disabled={layoutEditing||assignmentBusy}><option value="all">All products</option>{Array.from(new Map(tanks.map(t=>[t.productId,t.productCode||t.productName||t.name])).entries()).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select></label>
-      {canLayout&&layout.editable&&!layoutEditing&&<button className="fc-btn" disabled={assignmentBusy} onClick={beginLayout}><GripVertical size={16}/> Arrange layout</button>}
+      <label>Business date<input type="date" value={selection.date} onChange={e=>{setAssignmentError('');resetBulk();setBulkNotice('');setSelection(s=>({...s,date:e.target.value}));}} disabled={assignmentBusy||canvasEditing}/></label>
+      <label>Shift<select value={selection.shiftId} onChange={e=>{setAssignmentError('');resetBulk();setBulkNotice('');setSelection(s=>({...s,shiftId:e.target.value}));}} disabled={assignmentBusy||canvasEditing}><option value="">Select shift</option>{shiftTemplates.map(s=><option key={s.id} value={s.id}>{s.name} · {s.startTime}–{s.endTime}{s.status==='INACTIVE'?' (inactive)':''}</option>)}</select></label>
+      <label>Show DUs with fuel<select value={filter} onChange={e=>{setFilter(e.target.value);setSelectedId('');setRosterId('');setAssignmentError('');}} disabled={layoutEditing||assignmentBusy||canvasEditing||bulkMode}><option value="all">All products</option>{Array.from(new Map(tanks.map(t=>[t.productId,t.productCode||t.productName||t.name])).entries()).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select></label>
+      {viewMode==='grid'&&!bulkMode&&canLayout&&layout.editable&&!layoutEditing&&<button className="fc-btn" disabled={assignmentBusy} onClick={beginLayout}><GripVertical size={16}/> Arrange layout</button>}
       {layoutEditing&&<><label>Columns<select value={columns} onChange={e=>setColumns(Number(e.target.value))} disabled={layoutBusy}>{[1,2,3,4].map(v=><option key={v}>{v}</option>)}</select></label><button className="fc-btn fc-primary" disabled={layoutBusy} onClick={saveLayout}>Save arrangement</button><button className="fc-btn" disabled={layoutBusy} onClick={()=>setLayoutEditing(false)}>Cancel</button></>}
     </div>
+    {canAssign&&!layoutEditing&&!canvasEditing&&<div className="fc-bulk">
+      <div className="fc-row fc-between"><div><strong>Multi-nozzle duty assignment</strong><p className="fc-muted">Assign one scheduled employee to several free nozzles for the selected shift. No replacements.</p></div><button className="fc-btn" disabled={assignmentBusy} aria-pressed={bulkMode} onClick={()=>{if(bulkMode)leaveBulk();else{setSelectedId('');setFilter('all');resetBulk();setBulkMode(true);setBulkNotice('');}}}><Users size={15}/> {bulkMode?'Cancel selection':'Select multiple nozzles'}</button></div>
+      {bulkMode&&<div className="fc-bulk-form">
+        {!assignmentWritable?<p className="fc-roster-help">Duty changes are unavailable for this date/shift or the records have not loaded.</p>:!duty?.roster.length?<p className="fc-roster-help">No scheduled staff for this date and shift. Add staff in Workforce &amp; Roster → Shift Roster.</p>:<label>Scheduled employee<select value={bulkRosterId} disabled={assignmentBusy} onChange={e=>{setBulkRosterId(e.target.value);setBulkConfirmed(false);setBulkRequestId(crypto.randomUUID());setBulkError('');}}><option value="">Select roster member</option>{duty.roster.map(r=><option key={r.id} value={r.id}>{r.staffName} · {r.employeeCode}</option>)}</select></label>}
+        <div className="fc-bulk-selection"><strong>{bulkIds.length} / {BULK_DUTY_LIMIT} selected</strong><small>Tap eligible nozzles in either view. Orange outlines indicate your selection.</small><div className="fc-bulk-chips">{bulkIds.map(id=>{const n=nozzles.find(n=>n.id===id);return <button key={id} className="fc-btn" disabled={assignmentBusy} onClick={()=>pickNozzle(id)}>{n?nozzleLabel({...n,dispenserNumber:dispensers.find(d=>d.id===n.dispenserId)?.dispenserNumber}):id} <X size={12}/></button>;})}</div></div>
+        <label className="fc-checkbox"><input type="checkbox" checked={bulkConfirmed} disabled={!bulkValid||assignmentBusy} onChange={e=>setBulkConfirmed(e.target.checked)}/> Confirm this employee and the selected nozzles for {selection.date} · {selectedShift?.name||'selected shift'}.</label>
+        <button className="fc-btn fc-primary" disabled={!bulkValid||!bulkConfirmed||assignmentBusy} onClick={saveBulk}>{assignmentBusy?'Saving…':`Assign ${bulkIds.length} nozzles`}</button>
+        {bulkError&&<p className="fc-error" role="alert">{bulkError}</p>}
+      </div>}
+      {bulkNotice&&<p className="fc-success" role="status">{bulkNotice}</p>}
+    </div>}
     {layoutError&&<p className="fc-error" role="alert">{layoutError}</p>}
     {canDuty&&dutyResult.key===key&&dutyResult.error&&<p className="fc-error">{dutyResult.error} Do not treat unavailable data as unassigned.</p>}
     {canOps&&opResult.key===key&&opResult.error&&<p className="fc-error">{opResult.error}</p>}
@@ -218,15 +263,15 @@ export function ForecourtView({outletId,tanks,dispensers,nozzles,shiftTemplates}
       <div className="fc-map">
         <h3>Dispensing units <span className="fc-muted">· tap any nozzle</span></h3>
         <div className="fc-map-legend"><span>Fuel colour = product</span><span>Equipment = master status</span><span>Shift = recorded availability</span><span>Duty = scheduled person</span></div>
-        <div className="fc-grid" style={{'--fc-columns':layoutEditing?columns:layout.columns} as React.CSSProperties}>
+        {viewMode==='canvas'?<ForecourtCanvas outletId={outletId} tanks={tanks} dispensers={dispensers} nozzles={nozzles} duty={duty} ops={ops} canDuty={canDuty} canOps={canOps} opsFailed={opResult.key===key&&!!opResult.error} noSelection={!selection.date||!selection.shiftId} canEdit={canLayout} selectedId={selectedId} onSelect={pickNozzle} filter={filter} bulkIds={bulkIds} bulkMode={bulkMode} canPick={canPick} busy={assignmentBusy} onEditChange={setCanvasEditing} reload={reload}/>:<div className="fc-grid" style={{'--fc-columns':layoutEditing?columns:layout.columns} as React.CSSProperties}>
           {visibleDus.map((d,i)=>{
             const ns=nozzles.filter(n=>n.dispenserId===d.id), cap=[2,4,6].includes(d.nozzleCapacity||0)?d.nozzleCapacity!:6;
             const slot=(num:number)=>{
               const n=ns.find(n=>n.nozzleNumber===num), a=n?staffFor(n.id):[], worker=a.length===1?a[0]:null;
               const linked=tanks.find(t=>t.id===n?.tankId), sameWorker=!!selectedAssignment&&worker?.staffId===selectedAssignment.staffId;
               const status=nozzleDisplayStatus(n,d,linked,a,duty,ops,canDuty);
-              return <button type="button" key={num} disabled={!n||layoutEditing||assignmentBusy} className={'fc-nozzle '+fuelClass(n?.productCode||linked?.productCode)+(n?.id===selectedId?' fc-selected':'')+(sameWorker?' fc-same-worker':'')} aria-pressed={n?.id===selectedId}
-                title={n?`DU ${d.dispenserNumber} / N${num} · ${n.productCode||linked?.productCode||'Fuel'} · T${linked?.tankNumber??'?'} · ${status.equipment.label} · ${status.availability.label} · ${status.personnel.label}${selectedShift?' · '+selectedShift.startTime+'–'+selectedShift.endTime:''}`:'Nozzle position not configured'} onClick={()=>{setAssignmentError('');setRosterId('');setSelectedId(n?.id||'');if(window.matchMedia('(max-width:1100px)').matches)requestAnimationFrame(()=>inspectorRef.current?.scrollIntoView({block:'start',behavior:'smooth'}));}}>
+              return <button type="button" key={num} disabled={!n||layoutEditing||assignmentBusy||(bulkMode&&!canPick(n.id)&&!bulkIds.includes(n.id))} className={'fc-nozzle '+fuelClass(n?.productCode||linked?.productCode)+(n?.id===selectedId||!!n&&bulkIds.includes(n.id)?' fc-selected':'')+(sameWorker?' fc-same-worker':'')} aria-pressed={n?.id===selectedId||!!n&&bulkIds.includes(n.id)}
+                title={n?`DU ${d.dispenserNumber} / N${num} · ${n.productCode||linked?.productCode||'Fuel'} · T${linked?.tankNumber??'?'} · ${status.equipment.label} · ${status.availability.label} · ${status.personnel.label}${selectedShift?' · '+selectedShift.startTime+'–'+selectedShift.endTime:''}`:'Nozzle position not configured'} onClick={()=>n&&pickNozzle(n.id)}>
                 <div><Fuel size={14}/><strong>N{num}</strong><span>{n?.productCode||linked?.productCode||'—'}</span></div>
                 <small>{n&&linked?'T'+linked.tankNumber:'—'} · <span className={'fc-status fc-status-'+status.equipment.tone}>{status.equipment.label}</span></small>
                 {n&&<><small className={'fc-status fc-status-'+status.availability.tone}>{status.availability.label}</small><small className={'fc-status fc-status-'+status.personnel.tone}><UserRound size={11} aria-hidden="true"/> {status.personnel.label}</small></>}
@@ -238,7 +283,7 @@ export function ForecourtView({outletId,tanks,dispensers,nozzles,shiftTemplates}
               <div className="fc-du-body"><div className="fc-nozzle-side">{Array.from({length:cap/2},(_,j)=>slot(j*2+1))}</div><PumpIcon number={d.dispenserNumber}/><div className="fc-nozzle-side">{Array.from({length:cap/2},(_,j)=>slot(j*2+2))}</div></div>
             </article>;
           })}
-        </div>
+        </div>}
         {!visibleDus.length&&<p className="fc-empty">No dispensers match this view. Use Visual Setup to configure the first DU.</p>}
       </div>
       {selected&&<aside ref={inspectorRef} className="fc-inspector" aria-label="Nozzle information">
@@ -265,10 +310,11 @@ export function ForecourtView({outletId,tanks,dispensers,nozzles,shiftTemplates}
   </section>;
 }
 
-export function ForecourtBuilder({outletId,tanks,dispensers,nozzles,outletProducts,onReload,onNavigate}:{onNavigate:(tab:'products'|'tanks'|'dispensers'|'nozzles')=>void}&BaseProps){
+export function ForecourtBuilder({outletId,tanks,dispensers,nozzles,outletProducts,onReload,onNavigate}:{onNavigate:(tab:'products'|'tanks'|'dispensers'|'nozzles'|'visualLayout')=>void}&BaseProps){
   const {hasPermission}=useAuth();
   const canCreate=hasPermission(PERMISSIONS.DISPENSERS_WRITE);
   const canWrite=hasPermission(PERMISSIONS.NOZZLES_WRITE);
+  const [wizardStarted,setWizardStarted]=useState(false);
   const [mode,setMode]=useState<'new'|'existing'>(canCreate?'new':'existing');
   const [existing,setExisting]=useState(''),[clone,setClone]=useState('');
   const [number,setNumber]=useState(()=>Math.max(0,...dispensers.map(d=>d.dispenserNumber))+1);
@@ -280,6 +326,8 @@ export function ForecourtBuilder({outletId,tanks,dispensers,nozzles,outletProduc
   const capacity=mode==='new'?cap:target?.nozzleCapacity||6;
   const present=mode==='existing'?nozzles.filter(n=>n.dispenserId===existing):[];
   const tankOptions=tanks.filter(t=>t.status==='ACTIVE'&&outletProducts.some(p=>p.productId===t.productId&&p.status==='ACTIVE'&&(!p.product||p.product.status==='ACTIVE')&&(!p.product||p.product.unit==='LITRE')));
+  const inventory=infrastructureReview(tanks,dispensers,nozzles);
+  const missingDus=dispensers.filter(d=>d.status==='ACTIVE'&&Array.from({length:d.nozzleCapacity||0},(_,i)=>i+1).some(n=>!nozzles.some(x=>x.dispenserId===d.id&&x.nozzleNumber===n)));
   const numbers=Array.from({length:capacity},(_,i)=>i+1).filter(n=>!present.some(p=>p.nozzleNumber===n));
   const proposed=numbers.filter(n=>slots[n]).map(n=>({number:n,tankId:slots[n]}));
   const payload={requestId,...(mode==='new'?{dispenser:{dispenserNumber:number,name:name.trim()||'DU '+number,serialNumber:serial.trim()||null,manufacturer:manufacturer.trim()||null,model:model.trim()||null,nozzleCapacity:cap,status:'ACTIVE' as const}}:{existingDispenserId:existing}),slots:proposed,confirmed:true as const};
@@ -304,9 +352,18 @@ export function ForecourtBuilder({outletId,tanks,dispensers,nozzles,outletProduc
   return <section className="fc-shell" aria-label="Visual infrastructure builder">
     <div className="fc-hero"><div><div className="fc-eyebrow"><Fuel size={16}/> SAFE SETUP BUILDER</div><h2>Build your forecourt</h2><p>Create a new dispensing unit with mapped nozzles, or complete empty positions on an existing unit.</p></div><span className="fc-tag">Additive only</span></div>
     <div className="fc-prereq"><div><strong>1. Fuel products</strong><small>{outletProducts.filter(p=>p.status==='ACTIVE').length} active mappings</small><button className="fc-btn" disabled={busy} onClick={()=>onNavigate('products')}>Mapped products</button></div><div><strong>2. Tanks & calibration</strong><small>{tankOptions.length} eligible active tanks</small><button className="fc-btn" disabled={busy} onClick={()=>onNavigate('tanks')}>Manage tanks</button></div><div><strong>3. Visual nozzle configuration</strong><small>Use verified physical connections only</small><span className="fc-tag">Current step</span></div></div>
+    <div className="fc-wizard-progress" aria-label="Setup steps">{['1. Verify products & tanks','2. DU and nozzle positions','3. Tank mapping','4. Review & save'].map((label,i)=><span key={label} className={(!wizardStarted?i===0:review?i===3:i===1||i===2)?'fc-wizard-active':''}>{label}</span>)}</div>
+    {!wizardStarted?<div className="fc-review">
+      <div><h3>Existing infrastructure review</h3><p className="fc-muted">Review before adding equipment. Existing master records will not be modified.</p></div>
+      <div className="fc-stats fc-inventory-stats">{[['Tanks',inventory.tankCount],['DUs',inventory.dispenserCount],['Nozzles',inventory.nozzleCount],['Capacity (KL)',inventory.capacityLitres/1000]].map(([label,value])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+      {inventory.issues.length?<div className="fc-inventory-issues">{inventory.issues.map((issue,i)=><p key={i} className={issue.level==='error'?'fc-error':'fc-roster-help'}>{issue.message}</p>)}</div>:<p className="fc-success">{inventory.dispenserCount?'No mapping or missing-position warnings detected in the loaded masters. Verify actual equipment before adding records.':'No dispensers configured. Start with verified mapped products and tanks, then add your first DU.'}</p>}
+      {tankOptions.length===0&&<p className="fc-roster-help">Map liquid fuel products and add active tanks first using the existing setup and calibration screens.</p>}
+      <div className="fc-row fc-wizard-actions"><button className="fc-btn" onClick={()=>onNavigate('visualLayout')}><MapPin size={15}/> Open visual layout</button>{canWrite&&canCreate&&<button className="fc-btn fc-primary" disabled={!tankOptions.length} onClick={()=>{setMode('new');setSlots({});resetReview();setWizardStarted(true);}}><Plus size={15}/> Add a new DU</button>}{canWrite&&<button className="fc-btn" disabled={!missingDus.length||!tankOptions.length} onClick={()=>{setMode('existing');setExisting(missingDus[0]?.id||'');setSlots({});resetReview();setWizardStarted(true);}}>Fill missing positions ({missingDus.length} DUs)</button>}</div>
+    </div>:<>
+    <div className="fc-row"><button className="fc-btn" disabled={busy} onClick={()=>{setWizardStarted(false);resetReview();}}> <ArrowLeft size={15}/> Back to review</button><span className="fc-muted">Add or complete one DU at a time using verified tank links.</span></div>
     {!canWrite?<p className="fc-error">You have view-only access. Nozzle-write permission is needed to configure infrastructure.</p>:<>
-    <div className="fc-toolbar"><label>Setup mode<select value={mode} disabled={busy} onChange={e=>{setMode(e.target.value as 'new'|'existing');setSlots({});resetReview();}}>{canCreate&&<option value="new">Create new DU</option>}<option value="existing">Fill missing nozzle positions</option></select></label>
-      {mode==='new'?<label>Clone tank mapping (optional)<select value={clone} onChange={e=>cloneFrom(e.target.value)} disabled={busy}><option value="">Select template DU</option>{dispensers.map(d=><option key={d.id} value={d.id}>DU {d.dispenserNumber} · {d.name}</option>)}</select></label>:<label>Existing dispenser<select value={existing} onChange={e=>{setExisting(e.target.value);setSlots({});resetReview();}} disabled={busy}><option value="">Select DU</option>{dispensers.filter(d=>d.status==='ACTIVE').map(d=><option key={d.id} value={d.id}>DU {d.dispenserNumber} · {d.name}</option>)}</select></label>}</div>
+    <div className="fc-toolbar"><label>Setup mode<select value={mode} disabled={busy} onChange={e=>{setMode(e.target.value as 'new'|'existing');setSlots({});resetReview();}}>{canCreate&&<option value="new">Create new DU</option>}<option value="existing" disabled={!missingDus.length}>Fill missing nozzle positions</option></select></label>
+      {mode==='new'?<label>Clone tank mapping (optional)<select value={clone} onChange={e=>cloneFrom(e.target.value)} disabled={busy}><option value="">Select template DU</option>{dispensers.map(d=><option key={d.id} value={d.id}>DU {d.dispenserNumber} · {d.name}</option>)}</select></label>:<label>Existing dispenser<select value={existing} onChange={e=>{setExisting(e.target.value);setSlots({});resetReview();}} disabled={busy}><option value="">Select DU</option>{missingDus.map(d=><option key={d.id} value={d.id}>DU {d.dispenserNumber} · {d.name}</option>)}</select></label>}</div>
     {mode==='new'&&<div className="fc-form-grid">
       <label>DU number<input type="number" min="1" step="1" value={number} onChange={e=>{setNumber(Number(e.target.value));resetReview();}} disabled={busy}/></label>
       <label>DU name<input value={name} placeholder={'DU '+number} onChange={e=>{setName(e.target.value);resetReview();}} disabled={busy}/></label>
@@ -331,6 +388,7 @@ export function ForecourtBuilder({outletId,tanks,dispensers,nozzles,outletProduc
       <button className="fc-btn fc-primary" disabled={!confirmed||!valid||busy} onClick={save}><CheckCircle2 size={16}/>{busy?'Saving…':'Confirm & save'}</button></>}
       {!valid&&mode==='new'&&dispensers.some(d=>d.dispenserNumber===number)&&<p className="fc-error">DU number is already in use.</p>}
     </div>
+    </>}
     </>}
     {success&&<p role="status" className="fc-success">{success}</p>}{error&&<p role="alert" className="fc-error">{error}</p>}
   </section>;

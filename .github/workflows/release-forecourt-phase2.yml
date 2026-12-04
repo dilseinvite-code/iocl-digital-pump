@@ -1,0 +1,117 @@
+name: Release forecourt phase 2 to production Worker
+# Only 0047 additive metadata; preserve all existing operational data.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-forecourt-phase2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-worker-production-releases
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Full regression and build gate
+        run: |
+          bun run typecheck
+          bun test --timeout 15000
+          bun run build
+      - name: Verify production database identity and recovery bookmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const c=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          const b=c.d1_databases?.[0];
+          const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token||account!=='93888554ef9d9e0b8c18b322683a9652'||c.name!=='iocl-digital-pump-manager'||c.vars?.ENVIRONMENT!=='production'||c.d1_databases.length!==1||b?.binding!=='DB'||b.database_name!=='iocl-pump-manager-d1'||b.database_id!=='305f76c6-c940-443f-86a9-33c309a55578') throw Error('Production identity or credentials mismatch.');
+          const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+b.database_id;
+          const headers={Authorization:'Bearer '+token,Accept:'application/json'};
+          const res=await fetch(url,{headers,signal:AbortSignal.timeout(35000)});
+          if(!res.ok)throw Error('Production D1 identity lookup failed.');
+          const data=await res.json();
+          if(!data.success||data.result?.uuid!==b.database_id||data.result?.name!==b.database_name||data.result?.version!=='production')throw Error('Production D1 identity mismatch.');
+          const recovery=await fetch(url+'/time_travel/bookmark',{headers,signal:AbortSignal.timeout(35000)});
+          if(!recovery.ok)throw Error('Production D1 recovery bookmark unavailable.');
+          const bookmark=await recovery.json();
+          if(!bookmark.success||typeof bookmark.result?.bookmark!=='string'||!bookmark.result.bookmark)throw Error('Production D1 recovery bookmark invalid.');
+          console.log('Production database identity and recoverability verified.');
+          JS
+      - name: Read-only production schema compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          query() { npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$1" --json --yes; }
+          query "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('retail_outlets','users','dispensers','nozzles','tanks','products','outlet_products','hr_staff','hr_roster_assignments','hr_nozzle_assignments','hr_attendance_records','global_hr_designations','hr_designations','operational_shifts','operational_shift_nozzles','nozzle_meter_readings','tank_stock_readings','nozzle_unavailability_records','audit_logs')" | jq -e '.[0].results[0].n == 19' >/dev/null
+          query "SELECT outlet_id,dispenser_number,nozzle_capacity,status FROM dispensers LIMIT 0" >/dev/null
+          query "SELECT outlet_id,dispenser_id,nozzle_number,product_id,tank_id,status FROM nozzles LIMIT 0" >/dev/null
+          query "SELECT id,status,is_archived FROM retail_outlets LIMIT 0" >/dev/null
+          query "SELECT id,outlet_id,staff_id,roster_assignment_id,assignment_date,shift_template_id,nozzle_id,status FROM hr_nozzle_assignments LIMIT 0" >/dev/null
+          query "SELECT id,outlet_id,employee_code,designation_id,photo_document_id,emergency_contact_name,emergency_contact_phone,employment_status FROM hr_staff LIMIT 0" >/dev/null
+          query "SELECT operational_shift_id,nozzle_id,opening_totalizer_milliunits,closing_totalizer_milliunits,testing_quantity_milliunits,net_sales_quantity_milliunits FROM nozzle_meter_readings LIMIT 0" >/dev/null
+          query "SELECT operational_shift_id,tank_id,product_id,net_product_volume_milliunits,reading_type,recorded_at FROM tank_stock_readings LIMIT 0" >/dev/null
+          echo 'Existing infrastructure, HR and operations schemas compatible.'
+      - name: Verify existing assignment uniqueness and phase 1 metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          query() { npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$1" --json --yes; }
+          query "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('forecourt_layouts','forecourt_staff_contacts','forecourt_build_requests','global_shift_templates')" | jq -e '.[0].results[0].n == 4' >/dev/null
+          query "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_hr_nozzle_active_assignment'" | jq -e '.[0].results[0].sql | contains("UNIQUE INDEX") and contains("nozzle_id") and contains("assignment_date") and contains("shift_template_id") and contains("CANCELLED")' >/dev/null
+          query "SELECT id,status FROM global_shift_templates LIMIT 0" >/dev/null
+          echo 'Existing uniqueness fence and phase 1 schema verified.'
+      - name: Apply and verify only 0047 additive metadata schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re
+          p=Path('migrations/additive/0047_forecourt_phase2.sql')
+          sql=re.sub(r'--[^\n]*','',p.read_text())
+          statements=[s.strip() for s in sql.split(';') if s.strip()]
+          assert len(statements)==2
+          for s,name in zip(statements,['forecourt_canvas_layouts','forecourt_bulk_duty_requests']):
+              assert re.match(r'^CREATE TABLE IF NOT EXISTS '+name+r'\s*\(',s,re.I), name
+              assert not re.search(r'\b(DROP|ALTER|DELETE|INSERT|UPDATE|REPLACE|ATTACH|DETACH)\b',s,re.I)
+          PYCODE
+          npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --file migrations/additive/0047_forecourt_phase2.sql --json --yes >/dev/null
+          query() { npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$1" --json --yes; }
+          query "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('forecourt_canvas_layouts','forecourt_bulk_duty_requests')" | jq -e '.[0].results[0].n == 2' >/dev/null
+          query "SELECT outlet_id,nodes_json,version,updated_by,updated_at FROM forecourt_canvas_layouts LIMIT 0" >/dev/null
+          query "SELECT outlet_id,request_id,payload_json,assignment_ids_json,created_by,created_at FROM forecourt_bulk_duty_requests LIMIT 0" >/dev/null
+          echo 'Two new metadata tables verified; no existing rows updated.'
+      - name: Deploy reviewed production Worker
+        run: npx wrangler deploy --config wrangler.jsonc
+      - name: Verify production API and protected forecourt endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/forecourt/canvas")" = 401 ]; then
+              echo 'Digital forecourt Worker health and authenticated route verified.'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Production health or protected route verification did not pass.'
+          exit 1
+      - name: Report release
+        if: success()
+        run: echo 'Forecourt phase 2 metadata installed and reviewed production Worker deployed. No actual outlet, personnel or operational records were created.' >> "$GITHUB_STEP_SUMMARY"
