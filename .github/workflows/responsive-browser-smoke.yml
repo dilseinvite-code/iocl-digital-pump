@@ -27,7 +27,7 @@ jobs:
         run: bun run build
       - name: Install pinned browser runner outside the project
         run: |
-          npm install --prefix "$RUNNER_TEMP/iocl-browser-qa" --no-save --no-package-lock playwright@1.56.1
+          npm install --prefix "$RUNNER_TEMP/iocl-browser-qa" --no-save --no-package-lock playwright@1.56.1 jsqr@1.4.0
           "$RUNNER_TEMP/iocl-browser-qa/node_modules/.bin/playwright" install --with-deps chromium
       - name: Exercise frontend using intercepted fixture-only requests
         run: |
@@ -42,6 +42,7 @@ jobs:
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
           QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/responsive-browser-smoke.cjs
           QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/forecourt-browser-smoke.cjs
+          QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/public-fuel-browser-smoke.cjs
       - name: Upload fixture UI screenshots
         if: always()
         uses: actions/upload-artifact@v4

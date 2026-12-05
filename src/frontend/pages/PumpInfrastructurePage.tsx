@@ -72,6 +72,8 @@ import {
 } from '../components/pump/pumpInfrastructureUi';
 import { PERMISSIONS } from '../../shared/constants';
 import { ForecourtView, ForecourtBuilder } from '../components/pump/ForecourtView';
+import { PublicFuelAdmin } from '../components/pump/PublicFuelAdmin';
+import { QrCode } from 'lucide-react';
 import { SimpleGlobalCalibrationManager } from '../components/pump/SimpleGlobalCalibrationManager';
 import { reviewReusableGlobalChart } from '../components/pump/reusableGlobalChart';
 import { ExistingFiftyKlCalibration } from '../components/pump/ExistingFiftyKlCalibration';
@@ -99,6 +101,7 @@ type PendingQuickTank = {
 
 export const PumpInfrastructurePage: React.FC = () => {
   const { hasPermission } = useAuth();
+  const canPublishFuel = hasPermission(PERMISSIONS.OUTLETS_UPDATE) && hasPermission(PERMISSIONS.TANK_STOCK_READ);
   const canViewForecourt = hasPermission(PERMISSIONS.TANKS_READ) && hasPermission(PERMISSIONS.DISPENSERS_READ) && hasPermission(PERMISSIONS.NOZZLES_READ);
   const canWriteProducts = hasPermission(PERMISSIONS.OUTLET_PRODUCTS_WRITE);
   const canWriteTanks = hasPermission(PERMISSIONS.TANKS_WRITE);
@@ -115,11 +118,12 @@ export const PumpInfrastructurePage: React.FC = () => {
   const setSelectedOutletId = setActiveOutletId;
 
   // Active Sub-tab
-  const [activeTab, setActiveTab] = useState<'products' | 'tanks' | 'globalCalibration' | 'dispensers' | 'nozzles' | 'shifts' | 'fuelMapping' | 'visualLayout' | 'visualSetup'>('products');
+  const [activeTab, setActiveTab] = useState<'products' | 'tanks' | 'globalCalibration' | 'dispensers' | 'nozzles' | 'shifts' | 'fuelMapping' | 'visualLayout' | 'visualSetup' | 'publicFuel'>('products');
   useEffect(()=>{
-    const allowed=['products','tanks','globalCalibration','dispensers','nozzles','shifts','fuelMapping','visualLayout','visualSetup'] as const;
+    const allowed=['products','tanks','globalCalibration','dispensers','nozzles','shifts','fuelMapping','visualLayout','visualSetup','publicFuel'] as const;
     const pick=(section:string|null)=>{
       if(!section||!allowed.includes(section as typeof allowed[number]))return;
+      if(section==='publicFuel'&&!canPublishFuel)return;
       if(section==='globalCalibration'&&!canReadTankCalibration)return;
       if((section==='visualLayout'||section==='visualSetup')&&!canViewForecourt)return;
       setActiveTab(section as typeof activeTab);
@@ -131,7 +135,7 @@ export const PumpInfrastructurePage: React.FC = () => {
     };
     window.addEventListener('iocl:workspace-task',handle);
     return ()=>window.removeEventListener('iocl:workspace-task',handle);
-  },[canReadTankCalibration,canViewForecourt]);
+  },[canReadTankCalibration,canViewForecourt,canPublishFuel]);
 
   // Outlet-specific data
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
@@ -1592,11 +1596,12 @@ export const PumpInfrastructurePage: React.FC = () => {
             {id:'nozzles',label:'Nozzles',icon:Flame},
             {id:'fuelMapping',label:'Fuel Mapping',icon:Network}]},
           {id:'shifts',label:'3. Shift Setup',items:[{id:'shifts',label:'Shift Templates',icon:Clock}]},
-          {id:'forecourt',label:'4. Digital Forecourt',items:canViewForecourt?[{id:'visualLayout',label:'Visual Layout',icon:MapPin},{id:'visualSetup',label:'Visual Setup Builder',icon:Network}]:[]},
+          {id:'forecourt',label:'4. Digital Forecourt',items:[...(canViewForecourt?[{id:'visualLayout' as const,label:'Visual Layout',icon:MapPin},{id:'visualSetup' as const,label:'Visual Setup Builder',icon:Network}]:[]),...(canPublishFuel?[{id:'publicFuel' as const,label:'Customer Fuel QR',icon:QrCode}]:[])]},
         ]}/>
       <p className="text-xs text-[#64748B]">Configure applicable items in this order: mapped products, tanks and calibration, dispensers and nozzles, fuel mapping, then shift templates. Existing configuration validations still apply.</p>
 
       {/* TAB CONTENT */}
+      {canPublishFuel && selectedOutletId && activeTab==='publicFuel' && <PublicFuelAdmin key={selectedOutletId} outletId={selectedOutletId}/>}
       {canViewForecourt && selectedOutletId && (activeTab==='visualLayout'||activeTab==='visualSetup') && (
         loadingData ? <p role="status" className="p-4">Loading infrastructure…</p> :
         forecourtLoadedOutlet !== selectedOutletId ?

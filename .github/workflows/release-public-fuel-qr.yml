@@ -1,0 +1,105 @@
+name: Release customer fuel QR to production Worker
+# Only 0048 opt-in metadata; no existing outlet is automatically published.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-public-fuel-qr.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-worker-production-releases
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Full regression and build gate
+        run: |
+          bun run typecheck
+          bun test --timeout 15000
+          bun run build
+      - name: Verify production database identity and recovery bookmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const c=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          const b=c.d1_databases?.[0];
+          const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token||account!=='93888554ef9d9e0b8c18b322683a9652'||c.name!=='iocl-digital-pump-manager'||c.vars?.ENVIRONMENT!=='production'||c.d1_databases.length!==1||b?.binding!=='DB'||b.database_name!=='iocl-pump-manager-d1'||b.database_id!=='305f76c6-c940-443f-86a9-33c309a55578') throw Error('Production identity or credentials mismatch.');
+          const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+b.database_id;
+          const headers={Authorization:'Bearer '+token,Accept:'application/json'};
+          const res=await fetch(url,{headers,signal:AbortSignal.timeout(35000)});
+          if(!res.ok)throw Error('Production D1 identity lookup failed.');
+          const data=await res.json();
+          if(!data.success||data.result?.uuid!==b.database_id||data.result?.name!==b.database_name||data.result?.version!=='production')throw Error('Production D1 identity mismatch.');
+          const recovery=await fetch(url+'/time_travel/bookmark',{headers,signal:AbortSignal.timeout(35000)});
+          if(!recovery.ok)throw Error('Production D1 recovery bookmark unavailable.');
+          const bookmark=await recovery.json();
+          if(!bookmark.success||typeof bookmark.result?.bookmark!=='string'||!bookmark.result.bookmark)throw Error('Production D1 recovery bookmark invalid.');
+          console.log('Production database identity and recoverability verified.');
+          JS
+      - name: Read-only production schema compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          query() { npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$1" --json --yes; }
+          query "SELECT id,ro_code,name,address,city,district,pincode,latitude,longitude,status,is_archived FROM retail_outlets LIMIT 0" >/dev/null
+          query "SELECT id,outlet_id,product_id,capacity_litres,status FROM tanks LIMIT 0" >/dev/null
+          query "SELECT id,code,name,unit,status FROM products LIMIT 0" >/dev/null
+          query "SELECT outlet_id,product_id,status FROM outlet_products LIMIT 0" >/dev/null
+          query "SELECT id,outlet_id,tank_id,product_id,operational_shift_id,net_product_volume_milliunits,recorded_at FROM tank_stock_readings LIMIT 0" >/dev/null
+          query "SELECT id,outlet_id,status FROM operational_shifts LIMIT 0" >/dev/null
+          query "SELECT id,user_id,action,entity_type,entity_id,new_value_json,created_at FROM audit_logs LIMIT 0" >/dev/null
+          query "SELECT outlet_id,nodes_json,version FROM forecourt_canvas_layouts LIMIT 0" >/dev/null
+          echo 'Production infrastructure, operations and previous forecourt schema compatible.'
+      - name: Apply only 0048 opt-in publication metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re
+          sql=re.sub(r'--[^\n]*','',Path('migrations/additive/0048_public_fuel_qr.sql').read_text())
+          statements=[s.strip() for s in sql.split(';') if s.strip()]
+          assert len(statements)==1
+          assert re.match(r'^CREATE TABLE IF NOT EXISTS public_fuel_settings\s*\(',statements[0],re.I)
+          assert not re.search(r'\b(DROP|ALTER|DELETE|INSERT|UPDATE|REPLACE|ATTACH|DETACH)\b',statements[0],re.I)
+          PYCODE
+          npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --file migrations/additive/0048_public_fuel_qr.sql --json --yes >/dev/null
+          npx wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "SELECT outlet_id,public_id,enabled,version,updated_by,updated_at FROM public_fuel_settings LIMIT 0" --json --yes >/dev/null
+          echo 'Opt-in metadata verified. No outlet or existing operational records changed.'
+      - name: Deploy reviewed production Worker
+        run: npx wrangler deploy --config wrangler.jsonc
+      - name: Verify health, anonymous directory and protected publication settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+               curl -fsS --max-time 10 "$api/api/v1/public/fuel/outlets?q=release-probe-nonexistent" | jq -e '.success == true and (.data.outlets | type == "array")' >/dev/null &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/forecourt/public-fuel")" = 401 ] &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/public/fuel/outlets/00000000-0000-4000-8000-000000000001")" = 404 ]; then
+              echo 'Public directory, unknown QR and protected admin endpoint verified.'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Public fuel release verification failed.'
+          exit 1
+      - name: Report release
+        if: success()
+        run: echo 'Customer fuel QR deployed with opt-in only metadata. Individual outlets require authorized publication.' >> "$GITHUB_STEP_SUMMARY"

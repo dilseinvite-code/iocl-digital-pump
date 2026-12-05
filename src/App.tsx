@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './frontend/context/AuthContext';
 import { ActiveOutletProvider, useActiveOutlet } from './frontend/context/ActiveOutletContext';
 import { ShiftWorkbenchProvider } from './frontend/context/ShiftWorkbenchContext';
 import { LoginPage } from './frontend/pages/LoginPage';
+import { PublicFuelPage } from './frontend/pages/PublicFuelPage';
 import { DashboardShell } from './frontend/components/layout/DashboardShell';
 import { DashboardPage } from './frontend/pages/DashboardPage';
 import { OutletsPage } from './frontend/pages/OutletsPage';
@@ -199,6 +200,7 @@ function MainAppContent() {
 }
 
 export default function App() {
+  if (typeof window !== 'undefined' && /^\/fuel(?:\/[^/]+)?\/?$/.test(window.location.pathname)) return <PublicFuelPage />;
   return (
     <AuthProvider>
       <MainAppContent />

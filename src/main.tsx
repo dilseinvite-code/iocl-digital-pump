@@ -1,10 +1,15 @@
-import {StrictMode} from 'react';
+import {StrictMode, Suspense, lazy} from 'react';
 import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
 import './index.css';
+
+// Customer QR links never download or initialize the authenticated workspace bundle.
+const publicFuel = /^\/fuel(?:\/[^/]+)?\/?$/.test(window.location.pathname);
+const Entry = publicFuel
+  ? lazy(() => import('./frontend/pages/PublicFuelPage').then(m => ({default:m.PublicFuelPage})))
+  : lazy(() => import('./App.tsx'));
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Suspense fallback={<p role="status" className="p-5 text-sm text-slate-600">Loading…</p>}><Entry /></Suspense>
   </StrictMode>,
 );
