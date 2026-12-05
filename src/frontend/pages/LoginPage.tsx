@@ -129,6 +129,7 @@ export const LoginPage: React.FC = () => {
               </button>
             </form>
 
+            <a href="/fuel" className="block rounded-lg border border-slate-600 bg-slate-800 px-4 py-3 text-center text-xs font-semibold text-white hover:border-orange-400">Check fuel availability — no login required</a>
             <div className="login-session pt-3 border-t border-slate-800/80 text-[11px] text-slate-500 text-center font-mono">
               Protected by HttpOnly Session Cookies
             </div>

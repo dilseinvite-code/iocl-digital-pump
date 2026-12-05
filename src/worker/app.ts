@@ -35,6 +35,7 @@ import { nfrRoutes } from './routes/nfrRoutes';
 import { payrollRoutes } from './routes/payrollRoutes';
 import { hrRoutes } from './routes/hrRoutes';
 import { forecourtRoutes } from './routes/forecourtRoutes';
+import { publicFuelRoutes } from './routes/publicFuelRoutes';
 import { uniformRoutes } from './routes/uniformRoutes';
 import { orgRoutes } from './routes/orgRoutes';
 import { dgOperationsRoutes } from './routes/dgOperationsRoutes';
@@ -154,6 +155,8 @@ app.use('/api/v1/*', async (c, next) => {
   await next();
 });
 
+// Mount narrowly scoped public GET and protected publication routes before legacy wildcard authentication.
+app.route('/api/v1', publicFuelRoutes);
 // Mount /api/v1 routes
 app.route('/api/v1/mobile', mobileReportRoutes);
 app.route('/api/v1/auth', authRoutes);
