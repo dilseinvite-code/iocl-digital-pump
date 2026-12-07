@@ -25,6 +25,7 @@ export interface HrStaffPanelProps {
   designations: HrDesignation[];
   isLoading: boolean;
   canWriteStaff: boolean;
+  canCreateStaff?: boolean;
   filters: {
     designationId: string;
     skillCategory?: string;
@@ -47,6 +48,7 @@ export const HrStaffPanel: React.FC<HrStaffPanelProps> = ({
   designations,
   isLoading,
   canWriteStaff,
+  canCreateStaff = canWriteStaff,
   filters,
   onFilterChange,
   onClearFilters,
@@ -82,7 +84,7 @@ export const HrStaffPanel: React.FC<HrStaffPanelProps> = ({
             </div>
           </div>
 
-          {canWriteStaff && (
+          {canCreateStaff && (
             <button
               onClick={onAddStaff}
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-bold shadow-lg shadow-orange-500/20 transition flex items-center justify-center gap-1.5 shrink-0"
@@ -213,7 +215,7 @@ export const HrStaffPanel: React.FC<HrStaffPanelProps> = ({
               ? 'Try adjusting your search criteria or date filters.'
               : 'Add employees and pump attendants to begin shift rostering and manpower tracking.'}
           </p>
-          {canWriteStaff && !hasActiveFilters && (
+          {canCreateStaff && !hasActiveFilters && (
             <button
               onClick={onAddStaff}
               className="mt-2 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition"

@@ -68,6 +68,7 @@ export const WorkforceOperationsPage: React.FC = () => {
   // Permission flags
   const canReadHr = hasPermission(PERMISSIONS.HR_READ as PermissionCode);
   const canWriteStaff = hasPermission(PERMISSIONS.HR_STAFF_WRITE as PermissionCode);
+  const canCreateStaff = canWriteStaff || hasPermission(PERMISSIONS.HR_STAFF_CREATE);
   const canWriteManpower = hasPermission(PERMISSIONS.HR_MANPOWER_WRITE as PermissionCode);
   const canWriteRoster = hasPermission(PERMISSIONS.HR_ROSTER_WRITE as PermissionCode);
   const canReadShiftTemplates = hasPermission(PERMISSIONS.SHIFT_TEMPLATES_READ as PermissionCode);
@@ -678,6 +679,7 @@ export const WorkforceOperationsPage: React.FC = () => {
               designations={designationReferenceList}
               isLoading={isLoadingStaff}
               canWriteStaff={canWriteStaff}
+              canCreateStaff={canCreateStaff}
               filters={filters.staff}
               onFilterChange={handleStaffFilterChange}
               onClearFilters={() =>
