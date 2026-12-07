@@ -1,3 +1,4 @@
+import { receiptWritable, receiptEntryAllowed } from '../services/deferredReceiptAccess';
 import { AppDatabase } from '../../db';
 import * as schema from '../../db/schema';
 import { eq, and, or, desc, asc, sql, ne, inArray, lte, isNull } from 'drizzle-orm';
@@ -1649,7 +1650,7 @@ export class PumpRepository {
     };
   }
 
-  async validateShiftCompleteness(shiftId: string): Promise<{
+  async validateShiftCompleteness(shiftId: string, options: { deferReceipts?: boolean } = {}): Promise<{
     valid: boolean;
     error?: string;
     message?: string;
@@ -1687,6 +1688,8 @@ export class PumpRepository {
         }
       }
     }
+
+    if (options.deferReceipts) return { valid: true };
 
     // 2. Check all fuel receipts for this shift are terminal (COMPLETED or CANCELLED)
     const receipts = await this.listFuelReceiptsByShift(shiftId);
@@ -3824,6 +3827,10 @@ export class PumpRepository {
     createdAt: string;
     updatedAt: string;
   }): Promise<{ success: boolean; reading: TankStockReading | null; shiftClosed?: boolean; conflict?: boolean; error?: string }> {
+    const isReceiptDip = data.readingType === 'PRE_RECEIPT' || data.readingType === 'POST_RECEIPT';
+    const statusGuard = isReceiptDip
+      ? await receiptWritable(this.db,sql`operational_shifts.id`,sql`operational_shifts.status`,sql`operational_shifts.outlet_id`)
+      : sql`status='OPEN'`;
     const insertedRows = await this.db.all<{ id: string }>(
       sql`INSERT INTO tank_stock_readings (
             id, operational_shift_id, outlet_id, tank_id, product_id,
@@ -3839,7 +3846,7 @@ export class PumpRepository {
             ${data.calibrationChartId ?? null}, ${data.calibrationRevision ?? null},
             ${data.recordedAt}, ${data.recordedByUserId}, ${data.notes || null}, ${data.createdAt}, ${data.updatedAt}
           WHERE EXISTS (
-            SELECT 1 FROM operational_shifts WHERE id = ${data.operationalShiftId} AND status = 'OPEN'
+            SELECT 1 FROM operational_shifts WHERE id = ${data.operationalShiftId} AND outlet_id = ${data.outletId} AND ${statusGuard}
           )
           RETURNING id`
     );
@@ -4149,7 +4156,7 @@ export class PumpRepository {
       };
     }
 
-    if (shift.status === 'CLOSED' || shift.status === 'LOCKED' || shift.status !== 'OPEN') {
+    if (!await receiptEntryAllowed(this.db,shift)) {
       return {
         success: false,
         receipt: null,
@@ -4214,6 +4221,7 @@ export class PumpRepository {
       };
     }
 
+    const statusGuard = await receiptWritable(this.db,sql`operational_shifts.id`,sql`operational_shifts.status`,sql`operational_shifts.outlet_id`);
     // 4. Conditional header INSERT using D1-compatible integer (0/1) for seal_verified
     const conditionalHeaderInsert = this.db.insert(schema.fuelReceipts).select(
       this.db
@@ -4238,7 +4246,7 @@ export class PumpRepository {
         .where(
           and(
             eq(schema.operationalShifts.id, receiptData.operationalShiftId),
-            eq(schema.operationalShifts.status, 'OPEN')
+            statusGuard
           )
         )
     );
@@ -4290,7 +4298,7 @@ export class PumpRepository {
             and(
               eq(schema.fuelReceipts.id, receiptData.id),
               eq(schema.operationalShifts.id, receiptData.operationalShiftId),
-              eq(schema.operationalShifts.status, 'OPEN')
+              statusGuard
             )
           )
       )
@@ -4418,6 +4426,7 @@ export class PumpRepository {
     }>,
     expectedCurrentStatus?: FuelReceiptStatus | null
   ): Promise<{ success: boolean; receipt: FuelReceipt | null; shiftClosed?: boolean; finalized?: boolean; error?: string }> {
+    const statusGuard = await receiptWritable(this.db,sql`operational_shifts.id`,sql`operational_shifts.status`,sql`operational_shifts.outlet_id`);
     const nowIso = new Date().toISOString();
     const updatedRows = await this.db.all<{ id: string }>(
       sql`UPDATE fuel_receipts
@@ -4430,7 +4439,7 @@ export class PumpRepository {
           WHERE id = ${id} AND operational_shift_id = ${shiftId}
             AND status NOT IN ('COMPLETED', 'CANCELLED')
             ${expectedCurrentStatus ? sql`AND status = ${expectedCurrentStatus}` : sql``}
-            AND EXISTS (SELECT 1 FROM operational_shifts WHERE id = ${shiftId} AND status = 'OPEN')
+            AND EXISTS (SELECT 1 FROM operational_shifts WHERE id = ${shiftId} AND ${statusGuard})
           RETURNING id`
     );
 
@@ -4471,6 +4480,7 @@ export class PumpRepository {
       updatedAt: string;
     }>
   ): Promise<{ success: boolean; line: FuelReceiptTankLine | null; shiftClosed?: boolean; finalized?: boolean; error?: string }> {
+    const statusGuard = await receiptWritable(this.db,sql`os.id`,sql`os.status`,sql`os.outlet_id`);
     const nowIso = new Date().toISOString();
     const updatedRows = await this.db.all<{ id: string }>(
       sql`UPDATE fuel_receipt_tank_lines
@@ -4493,7 +4503,7 @@ export class PumpRepository {
               WHERE fr.id = fuel_receipt_tank_lines.fuel_receipt_id
                 AND os.id = ${shiftId}
                 AND fr.status NOT IN ('COMPLETED', 'CANCELLED')
-                AND os.status = 'OPEN'
+                AND ${statusGuard}
             )
           RETURNING id`
     );

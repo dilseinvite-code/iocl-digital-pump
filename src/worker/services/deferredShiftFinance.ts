@@ -1,3 +1,4 @@
+import { deferredReceiptsAvailable } from './deferredReceiptAccess';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { AppDatabase } from '../../db';
 import { shiftFinancialReconciliations } from '../../db/schema';
@@ -49,7 +50,8 @@ export class DeferredShiftFinanceService {
     private pump: PumpRepository, private financeRepo: FinancialRepository,
     private finance: FinancialService) {}
 
-  async closeOperations(shift: OperationalShift, actor: string, ip?: string, agent?: string) {
+  async closeOperations(shift: OperationalShift, actor: string, ip?: string, agent?: string, deferReceipts = false) {
+    if (deferReceipts && !await deferredReceiptsAvailable(this.db)) return {code:"DEFERRED_RECEIPTS_UNAVAILABLE",message:"Deferred receipt workflow is not enabled."};
     if (!await deferredFinanceAvailable(this.db)) return { code: 'DEFERRED_FINANCE_UNAVAILABLE', message: 'Two-stage closure is not enabled for this database.' };
     if (shift.status !== 'OPEN') return { code: 'SHIFT_NOT_OPEN', message: 'Only an open shift can be operationally closed.' };
     const claimedAt = new Date().toISOString();
@@ -79,7 +81,7 @@ export class DeferredShiftFinanceService {
         // Existing partial close evidence is not a normal deferred-close candidate.
         return { code: 'SHIFT_CLOSE_REVIEW_REQUIRED', message: 'Existing financial reconciliation evidence requires authorized review. No rows were overwritten.' };
       }
-      const check = await this.pump.validateShiftCompleteness(shift.id);
+      const check = await this.pump.validateShiftCompleteness(shift.id, {deferReceipts});
       if (!check.valid) return rejected(check.error || 'INCOMPLETE_TANK_STOCK_DATA', check.message || 'Complete tank readings and receipts.');
       const [tanks, tankReadings, nozzleSnapshots, nozzleReadings, unavailable] = await Promise.all([
         this.pump.listShiftTankSnapshots(shift.id), this.pump.listShiftTankReadings(shift.id),
@@ -105,6 +107,7 @@ export class DeferredShiftFinanceService {
       if (cng.cngApplicable && !cng.cngComplete) return rejected('INCOMPLETE_CNG_DATA', 'Complete CNG MFM readings before operational closure.');
       // Check lube revenue is readable; its source writes also require OPEN.
       await this.finance.calculateShiftLubeRevenue(shift.id);
+      if (!deferReceipts) {
       const saved = await this.pump.listShiftStockReconciliations(shift.id);
       const current = await this.pump.calculateAndSaveShiftStockReconciliation(shift.id, { persist: false });
       const fields = ['openingStockMilliunits', 'receiptQuantityMilliunits', 'salesQuantityMilliunits',
@@ -113,6 +116,7 @@ export class DeferredShiftFinanceService {
         saved.some(s => s.tankId === r.tankId && s.outletId === shift.outletId && s.productId === r.productId &&
           fields.every(f => s[f] === r[f])))) {
         return rejected('STOCK_RECONCILIATION_REQUIRED', 'Compute or refresh stock reconciliation and review tank differences before operational closure.');
+      }
       }
     } catch (err) {
       return rejected('OPERATIONAL_VALIDATION_FAILED', err instanceof Error ? err.message : 'Operational evidence could not be verified.');
@@ -134,14 +138,19 @@ export class DeferredShiftFinanceService {
           SELECT id,outlet_id,closed_at,closed_by_user_id,'PENDING' FROM operational_shifts
           WHERE id=? AND outlet_id=? AND status='CLOSED' AND closed_at=? AND closed_by_user_id=?
           RETURNING operational_shift_id`).bind(shift.id, shift.outletId, at, actor),
+        ...(deferReceipts ? [this.d1.prepare(`INSERT INTO deferred_shift_receipts
+          (operational_shift_id,outlet_id,receipt_status)
+          SELECT operational_shift_id,outlet_id,'PENDING' FROM deferred_shift_finance
+          WHERE operational_shift_id=? AND operational_closed_at=? AND operational_closed_by_user_id=?
+          RETURNING operational_shift_id`).bind(shift.id,at,actor)] : []),
         this.d1.prepare(`INSERT INTO audit_logs
           (id,user_id,action,entity_type,entity_id,old_value_json,new_value_json,ip_address,user_agent,created_at)
           SELECT ?,?,'SHIFT_OPERATIONAL_CLOSE','OPERATIONAL_SHIFT',operational_shift_id,
-          '{"status":"OPEN"}',json_object('status','CLOSED','financeStatus','PENDING','at',operational_closed_at),?,?,?
+          '{"status":"OPEN"}',json_object('status','CLOSED','financeStatus','PENDING','receiptStatus',?,'at',operational_closed_at),?,?,?
           FROM deferred_shift_finance WHERE operational_shift_id=? AND operational_closed_at=? AND operational_closed_by_user_id=?
-          RETURNING id`).bind('aud-'+crypto.randomUUID(), actor, ip ?? null, agent ?? null, at, shift.id, at, actor),
+          RETURNING id`).bind('aud-'+crypto.randomUUID(), actor, deferReceipts?'PENDING':null, ip ?? null, agent ?? null, at, shift.id, at, actor),
       ]);
-      if (batch.length === 3 && batch.every(r => r.success && r.results.length === 1)) return null;
+      if (batch.length === (deferReceipts ? 4 : 3) && batch.every(r => r.success && r.results.length === 1)) return null;
     } catch { /* commit uncertainty must be independently verified */ }
     return { code: 'SHIFT_CLOSE_COMMIT_UNCERTAIN', message: 'Operational closure outcome requires verification. Refresh the shift before retrying.' };
   }

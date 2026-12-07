@@ -360,6 +360,8 @@ export interface ShiftTemplate {
 }
 
 export interface OperationalShift {
+  deferredReceiptStatus?: 'PENDING' | 'COMPLETED' | 'REVIEW_REQUIRED';
+  overallClosureStatus?: 'PENDING' | 'CLOSED' | 'REVIEW_REQUIRED';
   deferredFinancialStatus?: 'PENDING' | 'COMPLETED' | 'REVIEW_REQUIRED';
   id: string;
   outletId: string;
@@ -2852,6 +2854,8 @@ export interface DailyFuelTotals {
 }
 
 export interface DailyShiftSummaryItem {
+  deferredReceiptStatus?: OperationalShift['deferredReceiptStatus'];
+  overallClosureStatus?: OperationalShift['overallClosureStatus'];
   financialReconciliationStatus?: FinancialReconciliationStatus;
   id: string;
   shiftTemplateId: string;
@@ -2874,6 +2878,7 @@ export interface DailyShiftSummaryItem {
 
 export interface DailyFuelSummary {
   deferredShiftClosureAvailable?: boolean;
+  deferredReceiptClosureAvailable?: boolean;
   // Optional for compatibility during a rolling Worker/frontend release.
   operationalDsrStatus?: OperationalDsrStatus;
   financialReconciliationStatus?: FinancialReconciliationStatus;

@@ -1,3 +1,4 @@
+import { deferredReceiptsAvailable, deferredReceiptStates, overallDeferredClosure } from './deferredReceiptAccess';
 import { eq, and, inArray, asc } from 'drizzle-orm';
 import { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
@@ -465,6 +466,7 @@ export class FuelDailyOperationsService {
       throw new Error('Outlet not found');
     }
 
+    const deferredReceiptClosureAvailable = await deferredReceiptsAvailable(db).catch(()=>false);
     const deferredShiftClosureAvailable = await deferredFinanceAvailable(db).catch(() => false);
     const shiftsRaw = await db
       .select()
@@ -491,6 +493,7 @@ export class FuelDailyOperationsService {
         businessDate,
         status: 'NOT_STARTED',
         deferredShiftClosureAvailable,
+        deferredReceiptClosureAvailable,
         operationalDsrStatus: 'NOT_STARTED',
         financialReconciliationStatus: 'NOT_STARTED',
         dayEntryStatus: 'NO_ENTRY',
@@ -602,6 +605,7 @@ export class FuelDailyOperationsService {
         inArray(shiftFinancialReconciliations.operationalShiftId, shiftIds)))
       .then(rows => new Set(rows.map(row => row.shiftId)), () => null);
 
+    const receiptStates = await deferredReceiptStates(db,shiftIds).catch(()=>null);
     const deferredStates = await deferredFinanceStates(db, shiftIds).catch(() => null);
 
     // Check active calibration points for all unique tanks in snapshots
@@ -937,7 +941,9 @@ export class FuelDailyOperationsService {
           saved.varianceMilliunits !== variance ||
           saved.varianceStatus !== (variance > 0 ? 'GAIN' : variance < 0 ? 'LOSS' : 'BALANCED');
       });
-      if (!sReconComplete || reconStale) {
+      const receiptState=receiptStates===null&&deferredReceiptClosureAvailable&&shift.status==='CLOSED'?'REVIEW_REQUIRED':receiptStates?.get(shift.id);
+      const receiptPending=receiptState === 'PENDING' || receiptState === 'REVIEW_REQUIRED';
+      if (!sReconComplete || reconStale || receiptPending) {
         allShiftsReconciled = false;
         const msg = reconStale
           ? `Shift #${shiftNumber} saved stock reconciliation is out of date; review and recompute`
@@ -966,7 +972,9 @@ export class FuelDailyOperationsService {
         expectedNozzles: sNozzles.length,
         nozzleMeterReadings: sMeterReadings,
         unavailableNozzles: sUnavailable,
-        reconciliationComplete: sReconComplete && !reconStale,
+        reconciliationComplete: sReconComplete && !reconStale && !receiptPending,
+        deferredReceiptStatus:receiptState,
+        overallClosureStatus:overallDeferredClosure(receiptState,deferredStates?.get(shift.id)),
         financialReconciliationStatus: financialShiftStatus(shift.status,
           financialEvidence === null || deferredStates === null ? null : financialEvidence.has(shift.id), deferredStates?.get(shift.id)),
         grossSalesMilliunits: sGrossMilli,
@@ -1060,6 +1068,7 @@ export class FuelDailyOperationsService {
       businessDate,
       status: overallStatus,
       deferredShiftClosureAvailable,
+      deferredReceiptClosureAvailable,
       operationalDsrStatus: operationalDsrStatus(overallStatus),
       financialReconciliationStatus: financialDayStatus(shiftSummaries.map(s => s.financialReconciliationStatus ?? 'UNKNOWN')),
       dayEntryStatus,
@@ -1235,7 +1244,7 @@ export class FuelDailyOperationsService {
         );
 
         return {
-          shift,
+          shift:{...shift,deferredReceiptStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.deferredReceiptStatus,overallClosureStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.overallClosureStatus},
           shiftTemplateName: shift.shiftTemplateName || `Shift #${(shift as any).shiftNumber || 1}`,
           shiftTemplateCode: shift.shiftTemplateCode || 'SHIFT',
           tanks: tankRows,

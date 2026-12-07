@@ -1053,13 +1053,14 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const handleCloseOperations = async () => {
     if (!activeWorkspace || activeWorkspace.shift.status !== 'OPEN' || hasUnsaved || closingShiftBusy ||
         !hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
-    if (!window.confirm('Close operational shift? Saved tank/nozzle/receipt/stock entries will be locked. The accounts team can enter and finalize real collections later.')) return;
+    const deferReceipts=summary?.deferredReceiptClosureAvailable===true;
+    if (!window.confirm(deferReceipts?'Close daily readings? Tank/nozzle readings will lock. Finance and receipt/decantation approval remain separately pending; next shift can open.':'Close operational shift? Saved tank/nozzle/receipt/stock entries will be locked. The accounts team can enter and finalize real collections later.')) return;
     setClosingShiftBusy(true);
     setPageError(null);
     setActionSuccess(null);
     try {
       const res = await apiFetch(`/api/v1/shifts/${activeWorkspace.shift.id}/close-operations`, {
-        method: 'POST', body: JSON.stringify({confirm: true}),
+        method: 'POST', body: JSON.stringify({confirm: true,deferReceipts}),
       });
       if (!res.success) {
         setPageError(getShiftCloseErrorGuidance(res.error));
@@ -1067,7 +1068,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         return;
       }
       await loadBootstrap(selectedOutletId, businessDate, true);
-      setActionSuccess('Operational shift closed. Fuel records are locked, financial reconciliation is pending, and the next shift can open.');
+      setActionSuccess(deferReceipts?'Daily readings closed. Finance and fuel receipt/decantation are pending; next shift can open.':'Operational shift closed. Fuel records are locked, financial reconciliation is pending, and the next shift can open.');
     } catch {
       setPageError('Operational closure outcome is uncertain. Refresh saved shift status before retrying.');
     } finally {setClosingShiftBusy(false);}
@@ -1236,10 +1237,20 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const attention=summary ? commandAttention(summary) : null;
   const openCount=summary?.shifts.filter(shift=>shift.status==='OPEN').length ?? 0;
   const allOperationallyClosed=!!summary?.shiftsCount && summary.shifts.length===summary.shiftsCount && summary.shifts.every(shift=>shift.status==='CLOSED'||shift.status==='LOCKED');
+  const activeShiftSummary=summary?.shifts.find(s=>s.id===activeWorkspace?.shift.id);
+  const dailyReadingsReady=!!activeShiftSummary && activeShiftSummary.expectedNozzles>0 &&
+    activeShiftSummary.openingTankReadings>=activeShiftSummary.expectedTanks &&
+    activeShiftSummary.closingTankReadings>=activeShiftSummary.expectedTanks &&
+    activeShiftSummary.nozzleMeterReadings+activeShiftSummary.unavailableNozzles>=activeShiftSummary.expectedNozzles;
+  const deferredReceiptPending=summary?.shifts.some(s=>s.deferredReceiptStatus==='PENDING'||s.deferredReceiptStatus==='REVIEW_REQUIRED');
+  const newClosure=summary?.deferredReceiptClosureAvailable===true && summary.shifts.some(s=>s.deferredReceiptStatus||s.status==='OPEN');
+  const totalClosed=allOperationallyClosed && !deferredReceiptPending && summary?.financialReconciliationStatus==='COMPLETED';
   const statusCards=summary ? [
     {label:'Operational DSR',status:workflowStatus?dsrStatusLabel(workflowStatus.operational):badge.label,description:'Fuel readings, receipts, calibration and stock reconciliation.',icon:FileSpreadsheet,color:'blue',testId:'operational-dsr-status'},
-    {label:'Shift closure',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed fuel records are locked.',icon:Lock,color:'indigo'},
+    {label:newClosure?'Daily readings':'Shift closure',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed daily readings are locked.',icon:Lock,color:'indigo'},
+    ...(newClosure?[{label:'Fuel receipt & decantation',status:summary.shifts.some(s=>s.deferredReceiptStatus==='REVIEW_REQUIRED')?'REVIEW REQUIRED':deferredReceiptPending?'PENDING':openCount?'IN PROGRESS':'COMPLETED',description:'Record multiple deliveries and approve stock separately in Fuel Receipts.',icon:Calculator,color:'blue'}]:[]),
     {label:'Financial reconciliation',status:workflowStatus?dsrStatusLabel(workflowStatus.financial):'STATUS UNAVAILABLE',description:'Collections and accounts are tracked separately.',icon:Wallet,color:'green',testId:'financial-reconciliation-status'},
+    ...(newClosure?[{label:'Overall shift closure',status:totalClosed?'CLOSED':'PENDING',description:'All daily readings, receipts and finance must be complete.',icon:Lock,color:'indigo'}]:[]),
   ] : [];
 
   return (
@@ -1363,7 +1374,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                 <div className="dc-hero-tag"><CalendarDays size={14} aria-hidden="true"/> {businessDate} · {summary.shiftsCount} recorded shift{summary.shiftsCount!==1?'s':''}</div>
                 <div className="dc-hero-title">
                   <div>
-                    <h2>{summary.shiftsCount===0?'Start daily operations':allOperationallyClosed?'Recorded shifts closed':'Daily shift workspace'}</h2>
+                    <h2>{summary.shiftsCount===0?'Start daily operations':allOperationallyClosed?(newClosure&&!totalClosed?'Daily readings closed · final closure pending':'Recorded shifts closed'):'Daily shift workspace'}</h2>
                     <p>{selectedOutlet?.name || 'Selected outlet'} · RO {selectedOutlet?.roCode || '—'}{openCount>0?' · '+openCount+' shift(s) open':''}</p>
                   </div>
                   <div className="dc-hero-art" aria-hidden="true"><Fuel size={68} strokeWidth={1.4}/></div>
@@ -1413,14 +1424,14 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
           </div>
 
           <section aria-label="Independent DSR and financial reconciliation" className="dc-status-section">
-            <div className="dc-section-heading"><div><span className="dc-eyebrow"><span/> BUSINESS-DAY OVERVIEW</span><h2>Three independent statuses</h2><p>Fuel reporting, shift closure and finance are tracked separately across recorded shifts.</p></div></div>
+            <div className="dc-section-heading"><div><span className="dc-eyebrow"><span/> BUSINESS-DAY OVERVIEW</span><h2>{newClosure?'Independent workstreams & final closure':'Three independent statuses'}</h2><p>Fuel reporting, shift closure and finance are tracked separately across recorded shifts.</p></div></div>
             <div className="dc-status-grid">
               {statusCards.map(({label,status,description,icon:Icon,color,testId})=><div key={label} data-testid={testId==='operational-dsr-status'?'daily-overall-status':undefined} className="dc-status-card" data-color={color}>
                 <span className="dc-card-icon"><Icon size={21} aria-hidden="true"/></span>
                 <div className="dc-status-copy"><h3>{label}</h3><StatusPill status={status} testId={testId}/><p>{description}</p></div>
               </div>)}
             </div>
-            <div className="dc-finance-note"><FileSpreadsheet size={17} aria-hidden="true"/><span>The DSR is available while finance is pending. Operational completion does not certify payment collections or financially approve a shift.</span></div>
+            <div className="dc-finance-note"><FileSpreadsheet size={17} aria-hidden="true"/><span>The DSR is available while finance is pending. Receipt approval is required before stock reconciliation is final; operational completion does not certify financial reconciliation.</span></div>
           </section>
 
           {/* Read-only completion overview; independent, not a required step sequence. */}
@@ -1544,7 +1555,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                               : 'bg-slate-200 text-slate-700'
                         }`}
                       >
-                        {ws.shift.status}
+                        {ws.shift.overallClosureStatus==='PENDING'?'READINGS CLOSED · FINAL PENDING':ws.shift.overallClosureStatus==='REVIEW_REQUIRED'?'REVIEW REQUIRED':ws.shift.status}
                       </span>
                     </button>
                   );
@@ -1584,12 +1595,12 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                     <button
                       type="button" data-testid="close-operational-shift"
                       onClick={handleCloseOperations}
-                      disabled={closingShiftBusy || hasUnsaved || !summary.shifts.find(s=>s.id===activeWorkspace.shift.id)?.reconciliationComplete}
+                      disabled={closingShiftBusy || hasUnsaved || (summary.deferredReceiptClosureAvailable ? !dailyReadingsReady : !activeShiftSummary?.reconciliationComplete)}
                       className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                      title="Review and save all fuel entries and stock reconciliation before closing operations"
+                      title={summary.deferredReceiptClosureAvailable?'Save all daily tank and nozzle readings before closing. Receipt and finance remain pending.':'Review and save all fuel entries and stock reconciliation before closing operations'}
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      {closingShiftBusy ? 'Closing...' : 'Close Operational Shift'}
+                      {closingShiftBusy ? 'Closing...' : (summary.deferredReceiptClosureAvailable?'Close Daily Readings':'Close Operational Shift')}
                     </button>
                   )}
                   {activeWorkspace.shift.status === 'OPEN' && !summary?.deferredShiftClosureAvailable && hasPermission(PERMISSIONS.SHIFTS_CLOSE) && (
@@ -1621,7 +1632,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                   </div>
                   <div className="flex flex-wrap gap-2 items-center">
                     <span className="text-xs font-semibold text-slate-600">Selected shift</span>
-                    <StatusPill status={activeWorkspace.shift.status}/>
+                    <StatusPill status={activeWorkspace.shift.overallClosureStatus||activeWorkspace.shift.status}/>
                     <span className="text-xs font-semibold text-slate-600">Finance</span>
                     <StatusPill status={dsrStatusLabel(summary?.shifts.find(shift => shift.id === activeWorkspace.shift.id)?.financialReconciliationStatus ?? 'UNKNOWN')}/>
                   </div>

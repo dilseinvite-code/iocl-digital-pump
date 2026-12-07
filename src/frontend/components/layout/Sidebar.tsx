@@ -121,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'stock-ops',
-      label: 'Fuel Receipts & Stock',
+      label: 'Fuel Receipt & Decantation',
       icon: Droplets,
       perm: PERMISSIONS.TANK_STOCK_READ,
     },

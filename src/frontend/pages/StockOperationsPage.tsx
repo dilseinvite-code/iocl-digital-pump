@@ -352,7 +352,7 @@ export const StockOperationsPage: React.FC = () => {
   const [readyShiftId,setReadyShiftId] = useState('');
   const [shifts, setShifts] = useState<OperationalShift[]>([]);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<StockStage>(selection?.shiftId ? 'RECEIPTS' : 'OPENING');
+  const [activeTab, setActiveTab] = useState<StockStage>('RECEIPTS');
   useEffect(()=>{
     const allowed=['OPENING','RECEIPTS','CLOSING','RECONCILIATION'] as const;
     const pick=(section:string|null)=>{
@@ -381,6 +381,9 @@ export const StockOperationsPage: React.FC = () => {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [dipSubmitting, setDipSubmitting] = useState(false);
   const [receiptSubmitting, setReceiptSubmitting] = useState(false);
+  const [receiptApprovalBusy,setReceiptApprovalBusy]=useState(false);
+  const [actualDipTimes,setActualDipTimes]=useState<Record<string,string>>({});
+  const [additionalLines,setAdditionalLines]=useState<Array<{tankId:string;productId:string;invoiceQuantity:string;density:string|null;invoiceDensity:string|null;temperature:string|null}>>([]);
   const [computeSubmitting, setComputeSubmitting] = useState(false);
 
   // Tank Stock Entry Form State
@@ -459,7 +462,8 @@ export const StockOperationsPage: React.FC = () => {
     const request = ++listRequest.current;
     setShiftListLoading(true);
     try {
-      const res = await apiFetch<OperationalShift[]>(`/api/v1/outlets/${outletId}/shifts`, {cache:'no-store'});
+      const include=preserveShiftId||selectedRef.current||initialSelection.current?.shiftId;
+      const res = await apiFetch<OperationalShift[]>(`/api/v1/outlets/${outletId}/shifts${include?'?includeShiftId='+encodeURIComponent(include):''}`, {cache:'no-store'});
       if (!mounted.current || request !== listRequest.current) return;
       if (!res.success || !res.data) {
         setErrorMsg(res.error?.message || 'Could not verify shifts.'); chooseShift(null); setShifts([]); return;
@@ -577,7 +581,7 @@ export const StockOperationsPage: React.FC = () => {
     line: FuelReceiptTankLine,
     readingType: 'PRE_RECEIPT' | 'POST_RECEIPT'
   ) => {
-    if (!selectedShiftId || manageActionBusy) return;
+    if (!selectedShiftId || manageActionBusy || !receiptWritable(currentShift)) return;
     const lf = lineForms[line.id];
     if (!lf) return;
 
@@ -591,6 +595,8 @@ export const StockOperationsPage: React.FC = () => {
       return;
     }
 
+    const actual=actualDipTimes[line.id+'-'+readingType];
+    if(deferredReceiptPending && !actual){setManageModalError('Enter the actual physical dip date and time in the receiving shift.');return;}
     setManageActionBusy(true);
     setManageModalError(null);
     setManageModalSuccess(null);
@@ -604,6 +610,7 @@ export const StockOperationsPage: React.FC = () => {
           source,
           productDipMm,
           waterDipMm,
+          ...(deferredReceiptPending&&actual?{recordedAt:new Date(actual).toISOString()}:{}),
           notes: `${readingType} dip for TT ${rcpt.ttNumber} / Inv ${rcpt.invoiceNumber}`,
         }),
       });
@@ -804,7 +811,7 @@ export const StockOperationsPage: React.FC = () => {
 
       if (targetStatus === 'COMPLETED' || targetStatus === 'CANCELLED') {
         const suffix = readinessAfter.allReceiptsFinalized
-          ? ' All fuel receipts for this shift are now finalised. You may recompute stock reconciliation and proceed to close the shift.'
+          ? ' All fuel receipts for this shift are now finalised. Review and approve the receipt workstream (or compute stock reconciliation if daily readings are still open).'
           : '';
         setSuccessMsg(`${statusNotice}${suffix}`);
         setManageModalSuccess(`${statusNotice}${suffix}`);
@@ -860,16 +867,20 @@ export const StockOperationsPage: React.FC = () => {
         invoiceDate: activeShift.businessDate,
       }));
     }
+    setAdditionalLines([]);
     setShowReceiptModal(true);
   };
 
   const handleCreateReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedShiftId || !receiptForm.lineTankId || receiptSubmitting || loading || currentShift?.status !== 'OPEN' || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)) return;
+    if (!selectedShiftId || (!receiptForm.lineTankId && !additionalLines.length) || receiptSubmitting || loading || !receiptWritable(currentShift) || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)) return;
 
     const tank = tankSnapshots.find(t => t.tankId === receiptForm.lineTankId);
-    if (!tank) return;
-
+    if (!tank && !additionalLines.length) return;
+    const selectedLine=tank?{tankId:tank.tankId,productId:tank.productId,invoiceQuantity:receiptForm.invoiceQuantity,density:receiptForm.density||null,invoiceDensity:receiptForm.invoiceDensity||null,temperature:receiptForm.temperature||null}:null;
+    const lines=[...additionalLines,...(selectedLine?[selectedLine]:[])];
+    if(new Set(lines.map(l=>l.tankId)).size!==lines.length){setReceiptModalError('Select each receiving tank only once per invoice.');return;}
+    if(lines.some(l=>!l.invoiceQuantity)){setReceiptModalError('Enter invoice quantity for all receiving tanks.');return;}
     setReceiptSubmitting(true);
     setReceiptModalError(null);
     setErrorMsg(null);
@@ -882,7 +893,7 @@ export const StockOperationsPage: React.FC = () => {
         const latestShift = shiftCheckRes.data;
         setShifts(prev => prev.map(s => (s.id === latestShift.id ? latestShift : s)));
 
-        if (latestShift.status !== 'OPEN') {
+        if (!receiptWritable(latestShift)) {
           const closedErrMsg = `Operational shift ${latestShift.businessDate} is ${latestShift.status}. Recording fuel receipts on a closed shift is prohibited.`;
           setReceiptModalError(closedErrMsg);
           setErrorMsg(closedErrMsg);
@@ -909,19 +920,10 @@ export const StockOperationsPage: React.FC = () => {
           ttNumber: receiptForm.ttNumber.trim(),
           invoiceNumber: receiptForm.invoiceNumber.trim(),
           invoiceDate: receiptForm.invoiceDate,
-          arrivalAt: receiptForm.arrivalTime,
+          arrivalAt: new Date(receiptForm.arrivalTime).toISOString(),
           sealVerified: receiptForm.sealVerified,
           sealExceptionReason: receiptForm.sealVerified ? null : receiptForm.sealExceptionReason.trim(),
-          lines: [
-            {
-              tankId: receiptForm.lineTankId,
-              productId: tank.productId,
-              invoiceQuantity: receiptForm.invoiceQuantity,
-              density: receiptForm.density || null,
-              invoiceDensity: receiptForm.invoiceDensity || null,
-              temperature: receiptForm.temperature || null,
-            },
-          ],
+          lines,
         }),
       });
 
@@ -929,6 +931,7 @@ export const StockOperationsPage: React.FC = () => {
         setReceiptModalError(null);
         setSuccessMsg('Fuel receipt created successfully');
         setShowReceiptModal(false);
+        setAdditionalLines([]);
         const activeShift = shifts.find(s => s.id === selectedShiftId);
         setReceiptForm({
           ttNumber: '',
@@ -988,7 +991,26 @@ export const StockOperationsPage: React.FC = () => {
   };
 
   const currentShift = readyShiftId === selectedShiftId ? shifts.find(s => s.id === selectedShiftId) : undefined;
-  const workflowBusy = loading || shiftListLoading || dipSubmitting || receiptSubmitting || computeSubmitting || manageActionBusy || showReceiptModal || !!managingReceiptId;
+  const receiptWritable = (shift:OperationalShift|undefined) => shift?.status==='OPEN'||(shift?.status==='CLOSED'&&shift.deferredReceiptStatus==='PENDING');
+  const deferredReceiptPending=currentShift?.deferredReceiptStatus==='PENDING';
+  const approveReceiptWork=async()=>{
+    if(!currentShift||!deferredReceiptPending||receiptApprovalBusy||!hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
+    if(!window.confirm(receipts.length?'Confirm all deliveries and dips have been verified. This permanently locks receipt entries and saves final stock reconciliation.':'Confirm NO fuel delivery occurred in this shift. This locks receipt entries and saves final stock reconciliation.')) return;
+    setReceiptApprovalBusy(true);setErrorMsg(null);
+    let failure:string|null=null;
+    try {
+      const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/finalize-receipts',{method:'POST',body:JSON.stringify({confirm:true})});
+      if(!res.success)failure=res.error?.message||'Receipt approval failed.';
+      else setSuccessMsg('Receipt work approved. Final stock reconciliation saved.');
+    } catch {failure='Approval outcome uncertain. Refresh and verify before retrying.';}
+    finally {
+      await loadShifts(selectedOutletId,currentShift.id);
+      await loadShiftData(currentShift.id);
+      if(failure)setErrorMsg(failure);
+      setReceiptApprovalBusy(false);
+    }
+  };
+  const workflowBusy = receiptApprovalBusy || loading || shiftListLoading || dipSubmitting || receiptSubmitting || computeSubmitting || manageActionBusy || showReceiptModal || !!managingReceiptId;
   const goBackToShift = () => {
     if(workflowBusy || !currentShift) return;
     if(dipForm.productDipMm && !window.confirm('Leave the unsaved dip entry?')) return;
@@ -1040,6 +1062,8 @@ export const StockOperationsPage: React.FC = () => {
     ? {tone:'info',title:'Choose an operational shift',detail:'Select a verified shift to view its saved stock and receipt records.'}
     : receiptPending > 0
     ? {tone:'attention',title:receiptPending+' pending fuel '+(receiptPending===1?'receipt':'receipts'),detail:'Review the recorded deliveries and complete or cancel them using the existing receipt controls.'}
+    : deferredReceiptPending
+    ? {tone:'attention',title:'Receipt approval pending',detail:'Add late deliveries or confirm no delivery; daily readings remain locked.'}
     : currentShift.status !== 'OPEN'
     ? {tone:'info',title:'Read-only shift',detail:'Saved stock, delivery and reconciliation records remain available for review.'}
     : {tone:'clear',title:receipts.length?'All receipts finalised':'No receipts recorded',detail:'Review tank readings and stock comparison independently. This is not shift-close clearance.'};
@@ -1049,7 +1073,7 @@ export const StockOperationsPage: React.FC = () => {
       <header className="dc-heading">
         <div>
           <p className="dc-eyebrow"><span/> INDIANOIL WORKSPACE / DAILY WORK</p>
-          <h1>Stock &amp; Decantation Operations</h1>
+          <h1>Stock &amp; Fuel Receipt Operations</h1>
           <p className="dc-muted">Tank stock dips, tanker receipts, quality density verification and authoritative reconciliation.</p>
         </div>
         <button type="button"
@@ -1095,7 +1119,7 @@ export const StockOperationsPage: React.FC = () => {
             >
               {shifts.length === 0 ? <option value="">{shiftListLoading?'Loading shifts…':'No shifts available'}</option> :
                 <><option value="">Choose shift</option>{shifts.map(s => (
-                  <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId} ({s.status})</option>
+                  <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId} ({s.deferredReceiptStatus==='PENDING'?'READINGS CLOSED · RECEIPTS PENDING':s.deferredReceiptStatus==='REVIEW_REQUIRED'?'RECEIPTS REVIEW REQUIRED':s.status})</option>
                 ))}</>}
             </select>
           </div>
@@ -1114,7 +1138,7 @@ export const StockOperationsPage: React.FC = () => {
               <span className="dc-hero-art" aria-hidden="true"><Droplets size={58}/></span>
             </div>
             <div className="stock-hero-footer">
-              <span className="stock-shift-status" data-tone={currentShift?.status==='OPEN'?'open':'neutral'}>{currentShift?.status==='OPEN'?<Clock size={13}/>:currentShift?<Lock size={13}/>:<Clock size={13}/>} {currentShift?.status || (shiftListLoading||loading?'LOADING':'NO SHIFT SELECTED')}</span>
+              <span className="stock-shift-status" data-tone={currentShift?.status==='OPEN'?'open':'neutral'}>{currentShift?.status==='OPEN'?<Clock size={13}/>:currentShift?<Lock size={13}/>:<Clock size={13}/>} {currentShift?.overallClosureStatus==='PENDING'?'READINGS CLOSED · FINAL PENDING':currentShift?.overallClosureStatus==='REVIEW_REQUIRED'?'REVIEW REQUIRED':currentShift?.status || (shiftListLoading||loading?'LOADING':'NO SHIFT SELECTED')}</span>
               {currentShift && receipts.length > 0 && <span className="stock-hero-receipts">{shiftReceiptSummary.completedCount + shiftReceiptSummary.cancelledCount}/{shiftReceiptSummary.totalReceipts} receipts finalised</span>}
               {hasPermission(PERMISSIONS.SHIFTS_READ) && <button type="button" disabled={workflowBusy} onClick={()=>{if(currentShift)goBackToShift();else navigate('daily-ops');}} className="stock-back-link"><ArrowLeft size={14}/> Return to shift workbench</button>}
             </div>
@@ -1154,7 +1178,7 @@ export const StockOperationsPage: React.FC = () => {
           { id: 'OPENING', label: 'Opening Stock', icon: Droplets, color:'blue', hint: 'Initial tank readings', progress:openingCoverage.label },
           { id: 'RECEIPTS', label:'Fuel Receipts', icon: Fuel, color:'green', hint: 'Tankers & decantation', progress:receipts.length?shiftReceiptSummary.pendingReceipts.length+' pending · '+receipts.length+' total':'No receipts recorded' },
           { id: 'CLOSING', label: 'Closing Stock', icon: Droplets, color:'cyan', hint: 'Final tank readings', progress:closingCoverage.label },
-          { id: 'RECONCILIATION', label: 'Reconciliation', icon: Calculator, color:'indigo', hint: 'Stock comparison', progress:stockReconciliationLabel(reconciliation,reconciliationAvailable) },
+          { id: 'RECONCILIATION', label: 'Reconciliation', icon: Calculator, color:'indigo', hint: 'Stock comparison', progress:deferredReceiptPending?'Pending receipt approval':stockReconciliationLabel(reconciliation,reconciliationAvailable) },
         ].map((tab,index) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -1332,9 +1356,9 @@ export const StockOperationsPage: React.FC = () => {
           <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-3">
             <div className="dc-detail-title">
               <span className="dc-detail-icon" data-color="green"><Fuel size={20} aria-hidden="true"/></span>
-              <div><h2>Tanker Fuel Deliveries</h2><p>Every tanker receipt must reach COMPLETED (with verified PRE &amp; POST tank dips) or CANCELLED before shift closing.</p></div>
+              <div><h2>Tanker Fuel Deliveries</h2><p>Record multiple deliveries and verify PRE &amp; POST tank dips before final receipt approval.</p></div>
             </div>
-            {currentShift?.status === 'OPEN' && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
+            {receiptWritable(currentShift) && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
               <button
                 disabled={workflowBusy}
                 onClick={openCreateReceiptModal}
@@ -1346,6 +1370,12 @@ export const StockOperationsPage: React.FC = () => {
             )}
           </div>
 
+              {deferredReceiptPending && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
+                <div><strong>Fuel receipt &amp; decantation — PENDING</strong><p className="text-sm text-slate-600">Daily readings are locked. Add each delivery, complete tank dips, and approve all receipts. Stock reconciliation remains provisional until approval.</p></div>
+                {hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ)&&<button type="button" disabled={workflowBusy||!shiftReceiptSummary.allReceiptsFinalized} onClick={approveReceiptWork} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{receiptApprovalBusy?'Approving...':receipts.length?'Approve receipts & final stock':'Confirm no delivery & final stock'}</button>}
+              </div>}
+              {currentShift?.deferredReceiptStatus==='COMPLETED' && <div className="dc-panel p-3 text-emerald-700 font-semibold">Receipt work approved · final stock saved · read-only</div>}
+              {currentShift?.deferredReceiptStatus==='REVIEW_REQUIRED' && <div className="dc-panel p-3 text-amber-800 font-semibold">Approval outcome requires authorized review. Do not retry until verified.</div>}
           {/* Shift Fuel Receipt Readiness Banner */}
           {receipts.length > 0 && (
             <div
@@ -1361,7 +1391,7 @@ export const StockOperationsPage: React.FC = () => {
                     <>
                       <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
                       <span>
-                        Shift Close Blocked — {shiftReceiptSummary.pendingReceipts.length} Non-Finalised Fuel Receipt
+                        Final Receipt Approval Blocked — {shiftReceiptSummary.pendingReceipts.length} Non-Finalised Fuel Receipt
                         {shiftReceiptSummary.pendingReceipts.length === 1 ? '' : 's'}
                       </span>
                     </>
@@ -1460,7 +1490,7 @@ export const StockOperationsPage: React.FC = () => {
                       )}
                     </div>
 
-                    {!isFinalized && currentShift?.status === 'OPEN' && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
+                    {!isFinalized && receiptWritable(currentShift) && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
@@ -1587,6 +1617,8 @@ export const StockOperationsPage: React.FC = () => {
       {/* Tab Content: RECONCILIATION */}
       {currentShift && activeTab === 'RECONCILIATION' && (
         <div className="stock-task-content space-y-4">
+          {deferredReceiptPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">Provisional stock only. Receipt work is pending. Final stock is recalculated during receipt approval.</div>}
+
           <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-4">
             <div className="dc-detail-title">
               <span className="dc-detail-icon" data-color="indigo"><Calculator size={20} aria-hidden="true"/></span>
@@ -2010,6 +2042,9 @@ export const StockOperationsPage: React.FC = () => {
                               </div>
                             </div>
 
+                            {deferredReceiptPending && <label className="block text-xs font-semibold">Actual physical PRE_RECEIPT dip date/time
+                              <input type="datetime-local" value={actualDipTimes[line.id+'-PRE_RECEIPT']||''} onChange={e=>setActualDipTimes(prev=>({...prev,[line.id+'-PRE_RECEIPT']:e.target.value}))} className="w-full rounded border p-2"/>
+                            </label>}
                             <button
                               type="button"
                               disabled={manageActionBusy}
@@ -2138,6 +2173,9 @@ export const StockOperationsPage: React.FC = () => {
                               </div>
                             </div>
 
+                            {deferredReceiptPending && <label className="block text-xs font-semibold">Actual physical POST_RECEIPT dip date/time
+                              <input type="datetime-local" value={actualDipTimes[line.id+'-POST_RECEIPT']||''} onChange={e=>setActualDipTimes(prev=>({...prev,[line.id+'-POST_RECEIPT']:e.target.value}))} className="w-full rounded border p-2"/>
+                            </label>}
                             <button
                               type="button"
                               disabled={manageActionBusy}
@@ -2253,7 +2291,7 @@ export const StockOperationsPage: React.FC = () => {
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                   <div className="text-xs flex-1">
                     <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                      Decantation Started At (Optional — leave blank to use current server timestamp)
+                      Decantation Started At (actual physical time; required for late entry)
                     </label>
                     <input
                       type="datetime-local"
@@ -2312,7 +2350,7 @@ export const StockOperationsPage: React.FC = () => {
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-1">
                 <div className="text-xs">
                   <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                    Decantation Completed At (Optional — leave blank to use current server timestamp)
+                    Decantation Completed At (actual physical time; required for late entry)
                   </label>
                   <input
                     type="datetime-local"
@@ -2323,7 +2361,7 @@ export const StockOperationsPage: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  disabled={manageActionBusy || !managingReceiptReadiness.canComplete}
+                  disabled={manageActionBusy || !managingReceiptReadiness.canComplete || (deferredReceiptPending&&!hasPermission(PERMISSIONS.SHIFTS_CLOSE))}
                   onClick={() => handleTransitionReceiptStatus(managingReceipt, 'COMPLETED')}
                   className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
@@ -2503,7 +2541,7 @@ export const StockOperationsPage: React.FC = () => {
                 <select
                   value={receiptForm.lineTankId}
                   onChange={e => setReceiptForm({ ...receiptForm, lineTankId: e.target.value })}
-                  required
+                  required={!additionalLines.length}
                   className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
                 >
                   <option value="">Select Tank</option>
@@ -2524,7 +2562,7 @@ export const StockOperationsPage: React.FC = () => {
                     placeholder="e.g. 12000.000"
                     value={receiptForm.invoiceQuantity}
                     onChange={e => setReceiptForm({ ...receiptForm, invoiceQuantity: e.target.value })}
-                    required
+                    required={!additionalLines.length}
                     className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
                   />
                 </div>
@@ -2566,6 +2604,17 @@ export const StockOperationsPage: React.FC = () => {
                 </div>
               </div>
 
+              <div className="rounded-lg border p-3 space-y-2">
+                <p className="font-semibold">Receiving tanks on this invoice</p>
+                {additionalLines.map((line,i)=><div key={line.tankId} className="flex justify-between text-sm"><span>{tankSnapshots.find(t=>t.tankId===line.tankId)?.tankName||line.tankId} · {line.invoiceQuantity} L</span><button type="button" onClick={()=>setAdditionalLines(prev=>prev.filter((_,n)=>n!==i))} className="text-red-700 underline">Remove</button></div>)}
+                <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={()=>{
+                  const tank=tankSnapshots.find(t=>t.tankId===receiptForm.lineTankId);
+                  if(!tank||!receiptForm.invoiceQuantity||additionalLines.some(l=>l.tankId===tank.tankId)){setReceiptModalError('Choose a new tank and enter invoice quantity first.');return;}
+                  setAdditionalLines(prev=>[...prev,{tankId:tank.tankId,productId:tank.productId,invoiceQuantity:receiptForm.invoiceQuantity,density:receiptForm.density||null,invoiceDensity:receiptForm.invoiceDensity||null,temperature:receiptForm.temperature||null}]);
+                  setReceiptForm(prev=>({...prev,lineTankId:'',invoiceQuantity:'',density:'',invoiceDensity:'',temperature:''}));setReceiptModalError(null);
+                }}>+ Add tank to invoice</button>
+                <p className="text-xs text-slate-500">Add multiple tanks here. A selected tank with quantity is included when saving.</p>
+              </div>
               <div className="p-2.5 bg-[#F1F5F9] border border-[#D7E0EA]/70 rounded-lg space-y-2">
                 <label className="flex items-center gap-2 text-xs text-[#334155] font-semibold cursor-pointer">
                   <input

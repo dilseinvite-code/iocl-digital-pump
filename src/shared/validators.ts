@@ -460,6 +460,7 @@ export const TankStockReadingSchema = z.object({
   productDipMm: StrictDecimalQuantityString,
   waterDipMm: StrictDecimalQuantityString.default('0.000'),
   notes: z.string().trim().nullable().optional(),
+  recordedAt: z.string().datetime({offset:true}).optional(),
 }).refine(data => {
   try {
     const prodDip = parseMilliunits(data.productDipMm);

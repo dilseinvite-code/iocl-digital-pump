@@ -1,3 +1,4 @@
+import { receiptEntryAllowed, physicalTimeInReceivingShift } from '../services/deferredReceiptAccess';
 import { Hono } from 'hono';
 import { eq, and, ne } from 'drizzle-orm';
 import * as schema from '../../db/schema';
@@ -70,7 +71,7 @@ fuelReceipts.post('/shifts/:shiftId/fuel-receipts', requirePermission(PERMISSION
     return c.json({ success: false, data: null, error: { code: 'FORBIDDEN', message: 'No authority over this shift outlet' } }, 403);
   }
 
-  if (shift.status === 'CLOSED' || shift.status === 'LOCKED' || shift.status !== 'OPEN') {
+  if (!await receiptEntryAllowed(db,shift)) {
     return c.json({
       success: false,
       data: null,
@@ -357,6 +358,11 @@ fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FU
 
   const { status, decantationStartedAt, decantationCompletedAt, sealVerified, sealExceptionReason, cancellationReason } = parseResult.data;
 
+  const receivingShift=await pumpRepo.findOperationalShiftById(receipt.operationalShiftId);
+  if(!await receiptEntryAllowed(db,receivingShift)) return c.json({success:false,data:null,error:{code:'SHIFT_CLOSED',message:'Receipt workstream is not open or pending.'}},409);
+  if (receivingShift?.status==='CLOSED' && ['COMPLETED','CANCELLED'].includes(status) &&
+      !c.var.user!.roles.includes('ADMIN') && !c.var.user!.permissions.includes(PERMISSIONS.SHIFTS_CLOSE))
+    return c.json({success:false,data:null,error:{code:'FORBIDDEN',message:'Outlet manager approval is required.'}},403);
   // Validation before status update: check state machine transitions
   if (receipt.status === 'COMPLETED' || receipt.status === 'CANCELLED') {
     return c.json({
@@ -384,6 +390,20 @@ fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FU
   let decStart = decantationStartedAt || receipt.decantationStartedAt;
   let decComp = decantationCompletedAt || receipt.decantationCompletedAt;
 
+  if(receivingShift?.status==='CLOSED') {
+    if(status==='CANCELLED' && (receipt.status==='DECANTED'||receipt.lines?.some(l=>l.postDecantReadingId)))
+      return c.json({success:false,data:null,error:{code:'DECANTED_RECEIPT_CANNOT_CANCEL',message:'Physical delivery evidence exists; obtain authorized review rather than removing it from stock.'}},409);
+    if(status==='DECANTED'||status==='COMPLETED'){
+      const template=await pumpRepo.findShiftTemplateById(receivingShift.shiftTemplateId);
+      const actual= status==='DECANTED'?decStart:decComp;
+      if(!template||!actual||!physicalTimeInReceivingShift(receivingShift.businessDate,template.startTime,template.endTime,actual))
+        return c.json({success:false,data:null,error:{code:'ACTUAL_DECANTATION_TIME_REQUIRED',message:'Enter the actual physical decantation date and time in the receiving shift, not the entry date.'}},400);
+      if(decStart) decStart=new Date(decStart).toISOString();
+      if(decComp) decComp=new Date(decComp).toISOString();
+      if(status==='COMPLETED'&&(!decStart||!physicalTimeInReceivingShift(receivingShift.businessDate,template.startTime,template.endTime,decStart)))
+        return c.json({success:false,data:null,error:{code:'DECANTATION_OUTSIDE_RECEIVING_SHIFT',message:'The physical decantation crosses or falls outside the receiving shift. Authorized review is required.'}},409);
+    }
+  }
   if (status === 'DECANTED' && !decStart) {
     decStart = nowIso;
   }
