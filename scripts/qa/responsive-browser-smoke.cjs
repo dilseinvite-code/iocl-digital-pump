@@ -1,6 +1,7 @@
 // Browser-only QA against an isolated local Vite build.
 // All API calls are intercepted; no deployed backend, credentials or writes.
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const { PDFDocument, PDFRawStream, decodePDFRawStream } = require('pdf-lib');
 const { chromium } = require('playwright');
@@ -67,6 +68,7 @@ const stockReport=shift=>{
   return {operationalShiftId:shift.id,outletId:shift.outletId,businessDate:shift.businessDate,byTank:rows,byProduct:rows};
 };
 const pendingStockReceipt={id:'fixture-receipt',operationalShiftId:historical.id,outletId:historical.outletId,ttNumber:'FIXTURE-TT',invoiceNumber:'FIXTURE-INV',invoiceDate:historical.businessDate,arrivalAt:historical.businessDate+'T07:00:00Z',sealVerified:true,status:'ARRIVED',lines:[]};
+const receiptDeferred={...dsrShift,id:'fixture-receipt-deferred',businessDate:'2000-01-04',deferredReceiptStatus:'PENDING',deferredFinancialStatus:'COMPLETED',overallClosureStatus:'PENDING'};
 const financeClosed={...dsrShift,deferredFinancialStatus:'PENDING'};
 const financeCompleted={...dsrShift,id:'fixture-finance-completed',businessDate:'2000-01-03',deferredFinancialStatus:'COMPLETED'};
 const financeSummary=shift=>{
@@ -230,8 +232,8 @@ async function main(){
       }
       if(stockUi){
         if(path==='/api/v1/outlets/fixture-a/shifts')return route.fulfill({json:ok([])});
-        if(path==='/api/v1/outlets/fixture-b/shifts')return route.fulfill({json:ok([dsrShift,historical])});
-        for(const shift of [dsrShift,historical]){
+        if(path==='/api/v1/outlets/fixture-b/shifts')return route.fulfill({json:ok([dsrShift,historical,receiptDeferred])});
+        for(const shift of [dsrShift,historical,receiptDeferred]){
           const prefix='/api/v1/shifts/'+shift.id;
           if(path===prefix+'/tank-snapshots')return route.fulfill({json:ok(stockTanks(shift))});
           if(path===prefix+'/tank-readings')return route.fulfill({json:ok(stockReadings(shift))});
@@ -541,9 +543,9 @@ async function main(){
       await checkViewport(390,844);await page.evaluate(()=>window.scrollTo(0,0));await capture('daily-no-shift-mobile');
       // Stock command centre: all four tasks, saved quantities and shift guards.
       stockUi=true;
-      auth.permissions.push('tank_stock.write','fuel_receipts.read','fuel_receipts.write','stock_reconciliation.read');
+      auth.permissions.push('tank_stock.write','fuel_receipts.read','fuel_receipts.write','stock_reconciliation.read','shifts.close');
       await page.goto(base+'/stock');
-      await page.getByRole('heading',{name:'Stock & Decantation Operations',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Stock & Fuel Receipt Operations',exact:true}).waitFor();
       await page.locator('#stock-outlet').selectOption('fixture-b');
       const stockShift=page.locator('#stock-shift');
       await stockShift.selectOption(dsrShift.id);
@@ -603,6 +605,17 @@ async function main(){
       await page.getByRole('button',{name:'Save OPENING Reading',exact:true}).waitFor();
       await page.getByRole('button',{name:'Cancel',exact:true}).click();
       await checkViewport(1440,900);
+      // Explicit receipt-pending closure remains editable for deliveries, but stock readings stay locked.
+      await stockShift.selectOption(receiptDeferred.id);
+      await stockHero.getByText('READINGS CLOSED · FINAL PENDING',{exact:true}).waitFor();
+      await stockTasks.getByRole('button',{name:/Fuel Receipts/}).click();
+      await page.getByText('Fuel receipt & decantation — PENDING',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'New Fuel Receipt',exact:true}).waitFor();
+      const noDelivery=page.getByRole('button',{name:'Confirm no delivery & final stock',exact:true});
+      await noDelivery.waitFor();assert(!(await noDelivery.isDisabled()),'Receipt-pending manager cannot confirm no delivery');
+      await stockTasks.getByRole('button',{name:/Opening Stock/}).click();
+      await page.getByRole('heading',{name:'Opening Tank Stock Dips',exact:true}).waitFor();
+      assert.equal(await page.getByRole('button',{name:/Record opening dip/}).count(),0,'Deferred receipt work unlocked frozen daily readings');
       // CNG command centre: verified saved readings, read-only historical shift and editable open shift.
       cngUi=true;
       auth.permissions.push('cng_operations.write');
@@ -982,7 +995,7 @@ async function main(){
         await modal.getByLabel('Full Name').fill('Fixture '+label);
         await modal.getByLabel('Official Email').fill(role.toLowerCase()+'@example.invalid');
         await modal.getByLabel('Phone Number').fill('1234567890');
-        await modal.getByLabel('Password',{exact:true}).fill('fixture-only-password');
+        await modal.getByLabel('Password',{exact:true}).fill(randomUUID()+'Aa!9');
         await modal.getByLabel('Assigned retail outlet').selectOption('fixture-b');
         await modal.getByRole('button',{name:'Provision User',exact:true}).click();
         await page.getByText('Manager created with assigned outlet access.',{exact:true}).waitFor();
@@ -1011,7 +1024,7 @@ async function main(){
         await modal.getByLabel('Full Name').fill('Fixture '+label);
         await modal.getByLabel('Official Email').fill(role.toLowerCase()+'@example.invalid');
         await modal.getByLabel('Phone Number').fill('1234567890');
-        await modal.getByLabel('Password',{exact:true}).fill('fixture-only-password');
+        await modal.getByLabel('Password',{exact:true}).fill(randomUUID()+'Aa!9');
         await modal.getByLabel('Assigned divisional office').selectOption('fixture-division');
         await modal.getByRole('button',{name:'Provision User',exact:true}).click();
         await page.getByText('Divisional user created with assigned division access.',{exact:true}).waitFor();

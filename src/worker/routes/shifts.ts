@@ -1,3 +1,5 @@
+import { deferredReceiptStates, overallDeferredClosure, pendingReceiptShiftIds } from '../services/deferredReceiptAccess';
+import { finalizeDeferredReceipts } from '../services/deferredShiftReceipts';
 import { Hono } from 'hono';
 import { getDb } from '../../db';
 import { PumpRepository } from '../repositories/pumpRepository';
@@ -62,8 +64,16 @@ shifts.get('/outlets/:outletId/shifts', requirePermission(PERMISSIONS.SHIFTS_REA
     const historical = await pumpRepo.findOperationalShiftById(includeShiftId);
     if (historical?.outletId === outletId) list.push(historical);
   }
+  // Keep older pending receipt work accessible after it falls outside recent shifts.
+  const pendingIds=await pendingReceiptShiftIds(db,outletId);
+  const known=new Set(list.map(s=>s.id));
+  for(const id of pendingIds.filter(id=>!known.has(id))){
+    const shift=await pumpRepo.findOperationalShiftById(id);
+    if(shift?.outletId===outletId)list.push(shift);
+  }
   const states = await deferredFinanceStates(db, list.map(shift => shift.id));
-  return c.json({ success: true, data: list.map(shift => ({ ...shift, deferredFinancialStatus: states.get(shift.id) })), error: null });
+  const receiptStates = await deferredReceiptStates(db, list.map(shift => shift.id));
+  return c.json({ success: true, data: list.map(shift => ({ ...shift, deferredFinancialStatus: states.get(shift.id), deferredReceiptStatus:receiptStates.get(shift.id),overallClosureStatus:overallDeferredClosure(receiptStates.get(shift.id),states.get(shift.id)) })), error: null });
 });
 
 // POST /api/v1/outlets/:outletId/shifts/open - Open a new operational shift
@@ -200,7 +210,8 @@ shifts.get('/shifts/:shiftId', requirePermission(PERMISSIONS.SHIFTS_READ) as any
   }
 
   const states = await deferredFinanceStates(db, [shift.id]);
-  return c.json({ success: true, data: { ...shift, deferredFinancialStatus: states.get(shift.id) }, error: null });
+  const receiptStates = await deferredReceiptStates(db,[shift.id]);
+  return c.json({ success: true, data: { ...shift, deferredFinancialStatus: states.get(shift.id), deferredReceiptStatus:receiptStates.get(shift.id),overallClosureStatus:overallDeferredClosure(receiptStates.get(shift.id),states.get(shift.id)) }, error: null });
 });
 
 // Two-stage closure: preserve operational locks and continuity while deferring collections.
@@ -217,11 +228,30 @@ shifts.post('/shifts/:shiftId/close-operations', requirePermission(PERMISSIONS.S
   const repo = new FinancialRepository(db);
   const financial = new FinancialService(repo, pump, new CngRepository(db), new LubeRepository(db));
   const service = new DeferredShiftFinanceService(db, c.env.DB, pump, repo, financial);
-  const error = await service.closeOperations(shift, c.var.user!.user.id, c.req.header('cf-connecting-ip'), c.req.header('user-agent'));
+  const error = await service.closeOperations(shift, c.var.user!.user.id, c.req.header('cf-connecting-ip'), c.req.header('user-agent'),body.deferReceipts === true);
   if (error) return c.json({ success: false, error }, 409);
   const closed = await pump.findOperationalShiftById(shift.id);
-  return c.json({ success: true, data: { ...closed, deferredFinancialStatus: 'PENDING' }, error: null });
+  return c.json({ success: true, data: { ...closed, deferredFinancialStatus: 'PENDING', deferredReceiptStatus: body.deferReceipts===true?'PENDING':undefined,overallClosureStatus:body.deferReceipts===true?'PENDING':undefined }, error: null });
 });
+
+// Approve explicitly deferred receipt work, including explicit no-delivery confirmation.
+shifts.post('/shifts/:shiftId/finalize-receipts',
+  requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,
+  requirePermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) as any,
+  requirePermission(PERMISSIONS.STOCK_RECONCILIATION_READ) as any,
+  async (c:AppContext)=>{
+    const db=getDb(c.env.DB),pump=new PumpRepository(db);
+    const shift=await pump.findOperationalShiftById(c.req.param('shiftId')||'');
+    if(!shift) return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found'}},404);
+    if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))
+      return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet'}},403);
+    const body=await c.req.json().catch(()=>({}));
+    if(body.confirm!==true) return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Confirm that all deliveries have been recorded and verified, or that no delivery occurred.'}},400);
+    const error=await finalizeDeferredReceipts(db,c.env.DB,pump,shift,c.var.user!.user.id,c.req.header('cf-connecting-ip'),c.req.header('user-agent'));
+    if(error) return c.json({success:false,error},409);
+    const financeState=(await deferredFinanceStates(db,[shift.id])).get(shift.id);
+    return c.json({success:true,data:{...shift,deferredReceiptStatus:'COMPLETED',deferredFinancialStatus:financeState,overallClosureStatus:overallDeferredClosure('COMPLETED',financeState)},error:null});
+  });
 
 // Finance finalization never puts a historically closed shift back into CLOSING.
 shifts.post('/shifts/:shiftId/finalize-finance',
@@ -243,7 +273,8 @@ shifts.post('/shifts/:shiftId/finalize-finance',
     const service = new DeferredShiftFinanceService(db, c.env.DB, pump, repo, financial);
     const error = await service.finalizeFinance(shift, c.var.user!.user.id, body.varianceReason, c.req.header('cf-connecting-ip'), c.req.header('user-agent'));
     if (error) return c.json({ success: false, error }, 409);
-    return c.json({ success: true, data: { ...shift, deferredFinancialStatus: 'COMPLETED' }, error: null });
+    const receiptState=(await deferredReceiptStates(db,[shift.id])).get(shift.id);
+    return c.json({ success: true, data: { ...shift, deferredFinancialStatus: 'COMPLETED',deferredReceiptStatus:receiptState,overallClosureStatus:overallDeferredClosure(receiptState,'COMPLETED') }, error: null });
   });
 
 // POST /api/v1/shifts/:shiftId/close - Transactionally close operational shift with centralized orchestration

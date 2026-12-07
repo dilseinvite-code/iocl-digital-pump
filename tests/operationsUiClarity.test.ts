@@ -23,6 +23,8 @@ describe('operations UI clarity',()=>{
     expect(daily).toContain("neutral: summary.completion.totalReceipts === 0");
     expect(daily).toContain('not a required step sequence');
     expect(daily).toContain('onClick={handleCloseOperations}');
-    expect(daily).toContain('disabled={closingShiftBusy || hasUnsaved || !summary.shifts.find(s=>s.id===activeWorkspace.shift.id)?.reconciliationComplete}');
+    expect(daily).toContain('activeShiftSummary.nozzleMeterReadings+activeShiftSummary.unavailableNozzles>=activeShiftSummary.expectedNozzles');
+    expect(daily).toContain('activeShiftSummary.closingTankReadings>=activeShiftSummary.expectedTanks');
+    expect(daily).toContain('disabled={closingShiftBusy || hasUnsaved || (summary.deferredReceiptClosureAvailable ? !dailyReadingsReady : !activeShiftSummary?.reconciliationComplete)}');
   });
 });

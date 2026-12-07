@@ -1,3 +1,4 @@
+import { receiptEntryAllowed, physicalTimeInReceivingShift } from '../services/deferredReceiptAccess';
 import { Hono } from 'hono';
 import { getDb } from '../../db';
 import { PumpRepository } from '../repositories/pumpRepository';
@@ -135,14 +136,8 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
     return c.json({ success: false, data: null, error: { code: 'FORBIDDEN', message: 'No authority over this shift outlet' } }, 403);
   }
 
-  if (shift.status === 'CLOSED' || shift.status === 'LOCKED') {
-    return c.json({
-      success: false,
-      data: null,
-      error: { code: 'SHIFT_CLOSED', message: `Operational shift is ${shift.status}. Modifying tank readings on a closed shift is prohibited.` },
-    }, 409);
-  }
-
+  if(shift.status!=='OPEN' && !await receiptEntryAllowed(db,shift))
+    return c.json({success:false,data:null,error:{code:'SHIFT_CLOSED',message:'Tank readings are locked for this shift.'}},409);
   const body = await c.req.json().catch(() => ({}));
   const parseResult = TankStockReadingSchema.safeParse(body);
   if (!parseResult.success) {
@@ -154,6 +149,19 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
   }
 
   const { tankId, readingType, source, productDipMm, waterDipMm, notes } = parseResult.data;
+  const receiptDip=readingType==='PRE_RECEIPT'||readingType==='POST_RECEIPT';
+  if(shift.status!=='OPEN' && (!receiptDip || !await receiptEntryAllowed(db,shift)))
+    return c.json({success:false,data:null,error:{code:'SHIFT_CLOSED',message:'Only deferred receipt dips can be added after daily readings close.'}},409);
+  let physicalReadingAt:string|undefined;
+  if(shift.status==='CLOSED'){
+    const time=parseResult.data.recordedAt;
+    const template=await pumpRepo.findShiftTemplateById(shift.shiftTemplateId);
+    if(!time||!template) return c.json({success:false,data:null,error:{code:'ACTUAL_DIP_TIME_REQUIRED',message:'Enter the actual physical dip date and time for this receiving shift.'}},400);
+    if(!physicalTimeInReceivingShift(shift.businessDate,template.startTime,template.endTime,time))
+      return c.json({success:false,data:null,error:{code:'DIP_OUTSIDE_RECEIVING_SHIFT',message:'Actual physical dip must fall inside the selected receiving shift. Do not allocate another shift’s delivery here.'}},400);
+    physicalReadingAt=new Date(time).toISOString();
+  }
+
 
   // Validate tank belongs to snapshot for this shift
   const tankSnap = await pumpRepo.findShiftTankSnapshot(shiftId, tankId);
@@ -165,6 +173,8 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
     }, 400);
   }
 
+  if(shift.status==='CLOSED' && !tankSnap.calibrationChartId)
+    return c.json({success:false,data:null,error:{code:'CALIBRATION_EVIDENCE_MISMATCH',message:'This historical tank has no validated calibration snapshot. Authorized review is required.'}},409);
   // Check single OPENING and single CLOSING constraint
   if (readingType === 'OPENING' || readingType === 'CLOSING') {
     const existing = await pumpRepo.findShiftTankReadingByType(shiftId, tankId, readingType);
@@ -199,7 +209,7 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
 
   try {
     await pumpRepo.ensureInitialCalibrationChartForLegacyPoints(tankId, c.var.user!.user.id);
-    const grossResult = await TankCalibrationService.convertDipToVolume(db, tankId, productDipMilli);
+    const grossResult = await TankCalibrationService.convertDipToVolume(db, tankId, productDipMilli, shift.status==='CLOSED' && tankSnap.calibrationChartId ? {chartId:tankSnap.calibrationChartId} : undefined);
     grossObservedVolumeMilliunits = grossResult.calculatedVolumeMilliunits;
     calibrationChartId = grossResult.calibrationChartId;
     calibrationRevision = grossResult.calibrationRevision;
@@ -253,7 +263,7 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
     netProductVolumeMilliunits,
     calibrationChartId,
     calibrationRevision,
-    recordedAt: nowIso,
+    recordedAt: physicalReadingAt || nowIso,
     recordedByUserId: c.var.user!.user.id,
     notes: notes || null,
     createdAt: nowIso,
