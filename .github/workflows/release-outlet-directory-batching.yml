@@ -1,0 +1,65 @@
+name: Release Retail Outlets directory batching fix
+# Read-only production preflight on the review branch. Code-only release on main.
+# No schema migration, master edits, operational updates or D1/R2 data mutation.
+on:
+  push:
+    branches: [main, fix/outlet-directory-d1-batches-20261207]
+    paths:
+      - '.github/workflows/release-outlet-directory-batching.yml'
+      - 'scripts/release/check-outlet-directory.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-worker-production-releases
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify production directory and bounded assignment reads (SELECT only)
+        run: node scripts/release/check-outlet-directory.mjs
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Full regression and build gate
+        run: |
+          bun run typecheck
+          bun test --timeout 15000
+          bun run build
+      - name: Verify production target again before deploy
+        run: node scripts/release/check-outlet-directory.mjs
+      - name: Deploy Worker code only (no migrations)
+        run: npx wrangler deploy --config wrangler.jsonc
+      - name: Verify API, protection, QR and directory query compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets?includeArchived=true")" = 401 ] &&
+               curl -fsS --max-time 10 "$api/api/v1/public/fuel/outlets?q=release-probe-nonexistent" | jq -e '.success == true and (.data.outlets | type == "array")' >/dev/null; then
+              node scripts/release/check-outlet-directory.mjs
+              echo 'Worker deployed; health, auth protection, public QR and read-only directory preflight passed. No migrations or data writes.'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Live smoke checks failed; investigate release.'
+          exit 1

@@ -1,7 +1,17 @@
 import { AppDatabase } from '../../db';
 import * as schema from '../../db/schema';
-import { eq, inArray, or } from 'drizzle-orm';
+import { eq, inArray, or, type SQL } from 'drizzle-orm';
 import { RetailOutlet, OutletUserAssignment } from '../../shared/types';
+
+// Hosted D1 permits at most 100 bound variables in one SQL statement.
+// Leave headroom, deduplicate IDs, and preserve the exact requested scope.
+const OUTLET_READ_BATCH_SIZE = 80;
+function* outletIdBatches(ids: readonly string[]): IterableIterator<string[]> {
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += OUTLET_READ_BATCH_SIZE) {
+    yield unique.slice(i, i + OUTLET_READ_BATCH_SIZE);
+  }
+}
 
 export class OutletRepository {
   constructor(private db: AppDatabase) {}
@@ -41,120 +51,49 @@ export class OutletRepository {
     return mapped.filter(o => !OutletRepository.isOutletArchived(o));
   }
 
-  async findOutletsByIds(outletIds: string[], options?: { includeArchived?: boolean }): Promise<RetailOutlet[]> {
-    if (outletIds.length === 0) return [];
-
-    const res = await this.db
-      .select({
-        outlet: schema.retailOutlets,
-        stateName: schema.states.name,
-        divisionName: schema.divisions.name,
-        salesAreaName: schema.salesAreas.name,
-      })
-      .from(schema.retailOutlets)
-      .innerJoin(schema.states, eq(schema.retailOutlets.stateId, schema.states.id))
-      .innerJoin(schema.divisions, eq(schema.retailOutlets.divisionId, schema.divisions.id))
-      .innerJoin(schema.salesAreas, eq(schema.retailOutlets.salesAreaId, schema.salesAreas.id))
-      .where(inArray(schema.retailOutlets.id, outletIds));
-
-    const mapped = res.map(r => ({
-      ...r.outlet,
-      stateName: r.stateName,
-      divisionName: r.divisionName,
-      salesAreaName: r.salesAreaName,
-    }));
-
-    if (options?.includeArchived) {
-      return mapped;
+  private async findOutletsByScopeIds(
+    ids: string[], predicate: (batch: string[]) => SQL,
+    options?: { includeArchived?: boolean },
+  ): Promise<RetailOutlet[]> {
+    const mapped: RetailOutlet[] = [];
+    for (const batch of outletIdBatches(ids)) {
+      const res = await this.db
+        .select({
+          outlet: schema.retailOutlets,
+          stateName: schema.states.name,
+          divisionName: schema.divisions.name,
+          salesAreaName: schema.salesAreas.name,
+        })
+        .from(schema.retailOutlets)
+        .innerJoin(schema.states, eq(schema.retailOutlets.stateId, schema.states.id))
+        .innerJoin(schema.divisions, eq(schema.retailOutlets.divisionId, schema.divisions.id))
+        .innerJoin(schema.salesAreas, eq(schema.retailOutlets.salesAreaId, schema.salesAreas.id))
+        .where(predicate(batch));
+      for (const r of res) {
+        const outlet = {
+          ...r.outlet, stateName: r.stateName, divisionName: r.divisionName,
+          salesAreaName: r.salesAreaName,
+        };
+        if (options?.includeArchived || !OutletRepository.isOutletArchived(outlet)) mapped.push(outlet);
+      }
     }
-    return mapped.filter(o => !OutletRepository.isOutletArchived(o));
+    return mapped;
+  }
+
+  async findOutletsByIds(outletIds: string[], options?: { includeArchived?: boolean }): Promise<RetailOutlet[]> {
+    return this.findOutletsByScopeIds(outletIds, batch => inArray(schema.retailOutlets.id, batch), options);
   }
 
   async findOutletsByStateIds(stateIds: string[], options?: { includeArchived?: boolean }): Promise<RetailOutlet[]> {
-    if (stateIds.length === 0) return [];
-
-    const res = await this.db
-      .select({
-        outlet: schema.retailOutlets,
-        stateName: schema.states.name,
-        divisionName: schema.divisions.name,
-        salesAreaName: schema.salesAreas.name,
-      })
-      .from(schema.retailOutlets)
-      .innerJoin(schema.states, eq(schema.retailOutlets.stateId, schema.states.id))
-      .innerJoin(schema.divisions, eq(schema.retailOutlets.divisionId, schema.divisions.id))
-      .innerJoin(schema.salesAreas, eq(schema.retailOutlets.salesAreaId, schema.salesAreas.id))
-      .where(inArray(schema.retailOutlets.stateId, stateIds));
-
-    const mapped = res.map(r => ({
-      ...r.outlet,
-      stateName: r.stateName,
-      divisionName: r.divisionName,
-      salesAreaName: r.salesAreaName,
-    }));
-
-    if (options?.includeArchived) {
-      return mapped;
-    }
-    return mapped.filter(o => !OutletRepository.isOutletArchived(o));
+    return this.findOutletsByScopeIds(stateIds, batch => inArray(schema.retailOutlets.stateId, batch), options);
   }
 
   async findOutletsByDivisionIds(divisionIds: string[], options?: { includeArchived?: boolean }): Promise<RetailOutlet[]> {
-    if (divisionIds.length === 0) return [];
-
-    const res = await this.db
-      .select({
-        outlet: schema.retailOutlets,
-        stateName: schema.states.name,
-        divisionName: schema.divisions.name,
-        salesAreaName: schema.salesAreas.name,
-      })
-      .from(schema.retailOutlets)
-      .innerJoin(schema.states, eq(schema.retailOutlets.stateId, schema.states.id))
-      .innerJoin(schema.divisions, eq(schema.retailOutlets.divisionId, schema.divisions.id))
-      .innerJoin(schema.salesAreas, eq(schema.retailOutlets.salesAreaId, schema.salesAreas.id))
-      .where(inArray(schema.retailOutlets.divisionId, divisionIds));
-
-    const mapped = res.map(r => ({
-      ...r.outlet,
-      stateName: r.stateName,
-      divisionName: r.divisionName,
-      salesAreaName: r.salesAreaName,
-    }));
-
-    if (options?.includeArchived) {
-      return mapped;
-    }
-    return mapped.filter(o => !OutletRepository.isOutletArchived(o));
+    return this.findOutletsByScopeIds(divisionIds, batch => inArray(schema.retailOutlets.divisionId, batch), options);
   }
 
   async findOutletsBySalesAreaIds(salesAreaIds: string[], options?: { includeArchived?: boolean }): Promise<RetailOutlet[]> {
-    if (salesAreaIds.length === 0) return [];
-
-    const res = await this.db
-      .select({
-        outlet: schema.retailOutlets,
-        stateName: schema.states.name,
-        divisionName: schema.divisions.name,
-        salesAreaName: schema.salesAreas.name,
-      })
-      .from(schema.retailOutlets)
-      .innerJoin(schema.states, eq(schema.retailOutlets.stateId, schema.states.id))
-      .innerJoin(schema.divisions, eq(schema.retailOutlets.divisionId, schema.divisions.id))
-      .innerJoin(schema.salesAreas, eq(schema.retailOutlets.salesAreaId, schema.salesAreas.id))
-      .where(inArray(schema.retailOutlets.salesAreaId, salesAreaIds));
-
-    const mapped = res.map(r => ({
-      ...r.outlet,
-      stateName: r.stateName,
-      divisionName: r.divisionName,
-      salesAreaName: r.salesAreaName,
-    }));
-
-    if (options?.includeArchived) {
-      return mapped;
-    }
-    return mapped.filter(o => !OutletRepository.isOutletArchived(o));
+    return this.findOutletsByScopeIds(salesAreaIds, batch => inArray(schema.retailOutlets.salesAreaId, batch), options);
   }
 
   async findById(id: string): Promise<RetailOutlet | null> {
@@ -373,31 +312,25 @@ export class OutletRepository {
     for (const id of outletIds) {
       map.set(id, []);
     }
-    if (outletIds.length === 0) return map;
+    for (const batch of outletIdBatches(outletIds)) {
+      const res = await this.db
+        .select({
+          assignment: schema.outletUserAssignments,
+          userName: schema.users.name,
+          userEmail: schema.users.email,
+          userEmpCode: schema.users.empCode,
+        })
+        .from(schema.outletUserAssignments)
+        .innerJoin(schema.users, eq(schema.outletUserAssignments.userId, schema.users.id))
+        .where(inArray(schema.outletUserAssignments.outletId, batch));
 
-    const res = await this.db
-      .select({
-        assignment: schema.outletUserAssignments,
-        userName: schema.users.name,
-        userEmail: schema.users.email,
-        userEmpCode: schema.users.empCode,
-      })
-      .from(schema.outletUserAssignments)
-      .innerJoin(schema.users, eq(schema.outletUserAssignments.userId, schema.users.id))
-      .where(inArray(schema.outletUserAssignments.outletId, outletIds));
-
-    for (const r of res) {
-      const item = {
-        ...r.assignment,
-        userName: r.userName,
-        userEmail: r.userEmail,
-        userEmpCode: r.userEmpCode,
-      } as any;
-      const list = map.get(r.assignment.outletId);
-      if (list) {
-        list.push(item);
-      } else {
-        map.set(r.assignment.outletId, [item]);
+      for (const r of res) {
+        const list = map.get(r.assignment.outletId);
+        const item = {
+          ...r.assignment, userName: r.userName, userEmail: r.userEmail,
+          userEmpCode: r.userEmpCode,
+        };
+        if (list) list.push(item);
       }
     }
 
