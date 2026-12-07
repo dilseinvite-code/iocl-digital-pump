@@ -91,6 +91,11 @@ fuelReceipts.post('/shifts/:shiftId/fuel-receipts', requirePermission(PERMISSION
 
   const { ttNumber, invoiceNumber, invoiceDate, arrivalAt, sealVerified, sealExceptionReason, lines } = parseResult.data;
 
+  if(shift.status==='CLOSED'){
+    const template=await pumpRepo.findShiftTemplateById(shift.shiftTemplateId);
+    if(!template||!physicalTimeInReceivingShift(shift.businessDate,template.startTime,template.endTime,arrivalAt))
+      return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Actual tanker arrival must fall within the receiving shift.'}},400);
+  }
   // Validate that no duplicate tank IDs appear in the same receipt payload
   const seenLineTankIds = new Set<string>();
   for (const line of lines) {

@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../services/api';
 import {
   OperationalShift,
+  HistoricalReceiptImpact,
   OperationalShiftTankSnapshot,
   TankStockReading,
   FuelReceipt,
@@ -384,6 +385,12 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const [dipSubmitting, setDipSubmitting] = useState(false);
   const [receiptSubmitting, setReceiptSubmitting] = useState(false);
   const [receiptApprovalBusy,setReceiptApprovalBusy]=useState(false);
+  const [historyDate,setHistoryDate]=useState(getLocalDateInputValue());
+  const [historyBusy,setHistoryBusy]=useState(false);
+  const [historyReason,setHistoryReason]=useState('');
+  const [historyImpact,setHistoryImpact]=useState<HistoricalReceiptImpact|null>(null);
+  const globalAdmin=!!userCtx?.isGlobalScope&&!!userCtx.roles.includes('ADMIN');
+
   const [actualDipTimes,setActualDipTimes]=useState<Record<string,string>>({});
   const [additionalLines,setAdditionalLines]=useState<Array<{tankId:string;productId:string;invoiceQuantity:string;density:string|null;invoiceDensity:string|null;temperature:string|null}>>([]);
   const [computeSubmitting, setComputeSubmitting] = useState(false);
@@ -440,7 +447,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     if (shift && shift.outletId !== selectedOutletId) return;
     if (selectedRef.current !== id) {
       selectedRef.current = id; dataRequest.current++;
-      setReadyShiftId(''); setLoading(false);
+      setReadyShiftId(''); setLoading(false); setHistoryImpact(null);setHistoryReason('');
       setTankSnapshots([]); setTankReadings([]); setReceipts([]); setReconciliation(null);
       setReconciliationAvailable(false); setReceiptFilter('PENDING'); setReceiptSearch(''); setShowDipForm(false);
       setShowReceiptModal(false); setManagingReceiptId(null); setSuccessMsg(null);
@@ -459,13 +466,14 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     if (selectedShiftId) loadShiftData(selectedShiftId);
   }, [selectedShiftId]);
 
-  const loadShifts = async (outletId: string, preserveShiftId?: string) => {
+  const loadShifts = async (outletId: string, preserveShiftId?: string, searchDate?: string) => {
     if (!mounted.current || outletId !== selectedOutletId) return;
     const request = ++listRequest.current;
     setShiftListLoading(true);
     try {
       const include=preserveShiftId||selectedRef.current||initialSelection.current?.shiftId;
-      const res = await apiFetch<OperationalShift[]>(`/api/v1/outlets/${outletId}/shifts${include?'?includeShiftId='+encodeURIComponent(include):''}`, {cache:'no-store'});
+      const params=new URLSearchParams();if(include)params.set('includeShiftId',include);if(searchDate)params.set('businessDate',searchDate);
+      const res = await apiFetch<OperationalShift[]>(`/api/v1/outlets/${outletId}/shifts${params.size?'?'+params.toString():''}`, {cache:'no-store'});
       if (!mounted.current || request !== listRequest.current) return;
       if (!res.success || !res.data) {
         setErrorMsg(res.error?.message || 'Could not verify shifts.'); chooseShift(null); setShifts([]); return;
@@ -475,8 +483,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       setErrorMsg(null);
       const preferredId = preserveShiftId || selectedRef.current;
       const preferred = preferredId ? available.find(s=>s.id===preferredId) : undefined;
-      const chosen = preferredId ? preferred || null : resolveWorkbenchShift(available,outletId,initialSelection.current);
-      if (!chosen && (preferredId || initialSelection.current?.shiftId)) {
+      const matches=searchDate?available.filter(s=>s.businessDate===searchDate):[];
+      const chosen = searchDate?(matches.length===1?matches[0]:null):preferredId ? preferred || null : resolveWorkbenchShift(available,outletId,initialSelection.current);
+      if(searchDate&&!chosen)setErrorMsg(matches.length?'Multiple shifts on this date. Choose the receiving shift in the selector.':'No recorded shift on selected date.');
+      else if (!chosen && (preferredId || initialSelection.current?.shiftId)) {
         setErrorMsg('Selected shift is unavailable for this outlet and date. Choose a shift explicitly.');
       }
       chooseShift(chosen);
@@ -490,6 +500,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     if(!mounted.current || selectedRef.current!==shiftId) return {readings:[],receipts:[]};
     const request=++dataRequest.current;
     setLoading(true);
+    setHistoryImpact(null);
     setErrorMsg(null);
     const [snapsRes, readingsRes, receiptsRes, reconRes] = await Promise.all([
       apiFetch<OperationalShiftTankSnapshot[]>(`/api/v1/shifts/${shiftId}/tank-snapshots`),
@@ -867,6 +878,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       setReceiptForm(prev => ({
         ...prev,
         invoiceDate: activeShift.businessDate,
+        ...(activeShift.status==='CLOSED'?{arrivalTime:''}:{}),
       }));
     }
     setAdditionalLines([]);
@@ -996,7 +1008,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const receiptWritable = (shift:OperationalShift|undefined) => shift?.status==='OPEN'||(shift?.status==='CLOSED'&&shift.deferredReceiptStatus==='PENDING');
   const deferredReceiptPending=currentShift?.deferredReceiptStatus==='PENDING';
   const approveReceiptWork=async()=>{
-    if(!currentShift||!deferredReceiptPending||receiptApprovalBusy||!hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
+    if(!currentShift||currentShift.historicalReceiptCorrection?.status==='PENDING'||!deferredReceiptPending||receiptApprovalBusy||!hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
     if(!window.confirm(receipts.length?'Confirm all deliveries and dips have been verified. This permanently locks receipt entries and saves final stock reconciliation.':'Confirm NO fuel delivery occurred in this shift. This locks receipt entries and saves final stock reconciliation.')) return;
     setReceiptApprovalBusy(true);setErrorMsg(null);
     let failure:string|null=null;
@@ -1012,7 +1024,45 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       setReceiptApprovalBusy(false);
     }
   };
-  const workflowBusy = receiptApprovalBusy || loading || shiftListLoading || dipSubmitting || receiptSubmitting || computeSubmitting || manageActionBusy || showReceiptModal || !!managingReceiptId;
+  const history=currentShift?.historicalReceiptCorrection;
+  const canAuthorize=globalAdmin&&currentShift?.status==='CLOSED'&&currentShift.historicalReceiptCorrectionAvailable&&currentShift.deferredReceiptStatus!=='PENDING'&&currentShift.deferredReceiptStatus!=='REVIEW_REQUIRED';
+  const canApproveHistory=hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ);
+  const authorizeHistory=async()=>{
+    if(!currentShift||!canAuthorize||historyReason.trim().length<10||historyBusy)return;
+    if(!window.confirm('Authorize receipt-only correction for '+(selectedOutlet?.name||selectedOutletId)+' · '+currentShift.businessDate+'? Daily readings and finalized finance remain locked.'))return;
+    setHistoryBusy(true);setErrorMsg(null);setHistoryImpact(null);
+    let failure:string|null=null;
+    try{
+      const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/authorize-historical-receipts',{method:'POST',body:JSON.stringify({confirm:true,outletId:selectedOutletId,businessDate:currentShift.businessDate,reason:historyReason.trim()})});
+      if(!res.success)failure=res.error?.message||'Authorization not confirmed.';
+      else{setHistoryReason('');setSuccessMsg('Historical receipt correction authorized. Enter actual missing deliveries only.');}
+    }catch{failure='Authorization outcome uncertain. Refresh before retrying.';}
+    finally{await loadShifts(selectedOutletId,currentShift.id);await loadShiftData(currentShift.id);if(failure)setErrorMsg(failure);setHistoryBusy(false);}
+  };
+  const previewHistory=async()=>{
+    if(!currentShift||!history||historyBusy)return;
+    setHistoryBusy(true);setHistoryImpact(null);setErrorMsg(null);
+    try{
+      const res=await apiFetch<HistoricalReceiptImpact>('/api/v1/shifts/'+currentShift.id+'/historical-receipts/impact',{cache:'no-store'});
+      if(!res.success||!res.data)setErrorMsg(res.error?.message||'Impact unavailable.');
+      else if(selectedRef.current===currentShift.id)setHistoryImpact(res.data);
+    }catch{setErrorMsg('Impact could not be verified. Refresh and retry.');}
+    finally{setHistoryBusy(false);}
+  };
+  const approveHistory=async()=>{
+    if(!currentShift||history?.status!=='PENDING'||!historyImpact||!canApproveHistory||historyBusy)return;
+    if(!window.confirm('I reviewed the revised stock and all subsequent opening/closing discrepancies. Approve only this shift’s receipt correction; later readings and finance remain unchanged?'))return;
+    setHistoryBusy(true);setErrorMsg(null);
+    let failure:string|null=null;
+    try{
+      const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/historical-receipts/approve',{method:'POST',body:JSON.stringify({confirm:true,reviewToken:historyImpact.reviewToken})});
+      if(!res.success)failure=res.error?.message||'Approval not confirmed.';
+      else setSuccessMsg('Historical receipt correction approved. Revised stock saved; subsequent records remain unchanged.');
+    }catch{failure='Approval outcome uncertain. Refresh and verify before retrying.';}
+    finally{await loadShifts(selectedOutletId,currentShift.id);await loadShiftData(currentShift.id);if(failure)setErrorMsg(failure);setHistoryBusy(false);}
+  };
+  const litres=(n:number|null)=>n===null?'Missing':(n/1000).toLocaleString('en-IN',{maximumFractionDigits:3})+' L';
+  const workflowBusy = historyBusy || receiptApprovalBusy || loading || shiftListLoading || dipSubmitting || receiptSubmitting || computeSubmitting || manageActionBusy || showReceiptModal || !!managingReceiptId;
   const goBackToShift = () => {
     if(workflowBusy || !currentShift) return;
     if(dipForm.productDipMm && !window.confirm('Leave the unsaved dip entry?')) return;
@@ -1129,6 +1179,12 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         </div>
       </section>
 
+      {receiptOnly&&globalAdmin&&<section className="dc-panel p-4 space-y-3" aria-label="Historical receipt correction">
+        <div><p className="dc-eyebrow"><span/> ADMIN ONLY</p><h2 className="font-bold text-lg">Historical fuel receipt correction</h2><p className="text-sm text-slate-600">Find a previously closed receiving shift for the selected outlet. Only missing receipt and decantation evidence is unlocked.</p></div>
+        <div className="flex flex-wrap gap-2 items-end"><label className="text-sm font-semibold">Business date<input type="date" className="block mt-1 rounded-lg border p-2" value={historyDate} max={getLocalDateInputValue()} disabled={workflowBusy} onChange={e=>setHistoryDate(e.target.value)}/></label><button type="button" className="rounded-lg bg-[#17365D] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={workflowBusy||!historyDate} onClick={()=>loadShifts(selectedOutletId,undefined,historyDate)}>Find receiving shift</button></div>
+        {canAuthorize&&<div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2"><strong>Selected: {selectedOutlet?.name||selectedOutletId} · {currentShift?.businessDate} · {currentShift?.shiftTemplateName||currentShift?.shiftTemplateCode}</strong><p className="text-sm">Existing tank/nozzle readings, completed receipts and finalized finance remain locked. Authorization reason is retained in audit history.</p><label className="block text-sm font-semibold">Reason (10–500 characters)<textarea className="mt-1 block w-full rounded-lg border p-2" rows={2} maxLength={500} value={historyReason} disabled={workflowBusy} onChange={e=>setHistoryReason(e.target.value)} placeholder="Why was the historical delivery not recorded?"/></label><button type="button" className="rounded-lg bg-amber-800 px-4 py-2 text-sm text-white font-semibold disabled:opacity-50" disabled={workflowBusy||historyReason.trim().length<10} onClick={authorizeHistory}>Authorize Historical Fuel Receipt Correction</button></div>}
+        {currentShift?.status==='CLOSED'&&!currentShift.historicalReceiptCorrectionAvailable&&<p className="text-sm text-slate-600">Historical correction is not available on the current server.</p>}
+      </section>}
       {receiptOnly&&<section aria-label="Receipt work queue" className="dc-panel p-4">
         <div className="dc-section-heading"><div><p className="dc-eyebrow"><span/> INDEPENDENT WORKSTREAM</p><h2>Open &amp; pending receipt shifts</h2><p>Choose the shift that the delivery actually occurred in. Selecting a shift does not open or change it.</p></div><span className="stock-step-counter">{shiftListLoading?'Loading…':workQueue.length+' to review'}</span></div>
         {!shiftListLoading&&workQueue.length===0?<p className="text-sm text-slate-600">No open or receipt-pending shifts in the loaded list. Historical records can be viewed below.</p>:<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">{workQueue.map(s=><button key={s.id} type="button" disabled={workflowBusy} onClick={()=>{setErrorMsg(null);chooseShift(s);}} aria-pressed={s.id===selectedShiftId} className={'min-w-0 rounded-lg border p-3 text-left text-sm font-semibold disabled:opacity-50 '+(s.id===selectedShiftId?'border-[#17365D] bg-blue-50':'border-slate-200 bg-white')}><div>{s.businessDate} · {s.shiftTemplateName||s.shiftTemplateCode||s.shiftTemplateId}</div><div className="mt-1 text-xs text-amber-800">{receiptShiftStatus(s)}</div></button>)}</div>}
@@ -1380,10 +1436,18 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           </div>
 
               {receiptOnly&&currentShift.status==='OPEN'&&<div className="dc-panel p-4"><strong>Receipt work — PENDING</strong><p className="text-sm text-slate-600">Add or complete deliveries whenever they occur. After daily readings close, the authorized manager can approve all deliveries or confirm no delivery and save final stock. Finance is a separate operation.</p></div>}
-              {deferredReceiptPending && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
+              {deferredReceiptPending && !history && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div><strong>Fuel receipt &amp; decantation — PENDING</strong><p className="text-sm text-slate-600">Daily readings are locked. Add each delivery, complete tank dips, and approve all receipts. Stock reconciliation remains provisional until approval.</p></div>
                 {hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ)&&<button type="button" disabled={workflowBusy||!shiftReceiptSummary.allReceiptsFinalized} onClick={approveReceiptWork} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{receiptApprovalBusy?'Approving...':receipts.length?'Approve receipts & final stock':'Confirm no delivery & final stock'}</button>}
               </div>}
+              {history&&<section className="dc-panel p-4 space-y-3" aria-label="Historical correction impact">
+                <div><h3 className="font-bold">Historical correction · {history.status.replace('_',' ')}</h3><p className="text-sm text-slate-600">Authorized {new Date(history.authorizedAt).toLocaleString()} · {history.reason}</p><p className="text-sm text-slate-600">Add actual dated deliveries and PRE/POST dips. Daily readings and finalized finance remain locked; historical approval requires stock impact review.</p></div>
+                {history.status!=='REVIEW_REQUIRED'&&<button type="button" className="rounded-lg border border-[#17365D] px-4 py-2 text-sm font-semibold disabled:opacity-50" disabled={workflowBusy||(history.status==='PENDING'&&!shiftReceiptSummary.allReceiptsFinalized)} onClick={previewHistory}>{history.status==='COMPLETED'?'View approved impact':'Review revised stock & subsequent dates'}</button>}
+                {historyImpact&&<div className="space-y-3"><p className="text-sm font-semibold">{historyImpact.newReceipts} new completed deliveries · {historyImpact.subsequentShifts} subsequent shifts checked</p><div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{['Tank','Receipt before','Receipt after','Variance before','Variance after','Physical closing'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{historyImpact.tanks.map(t=><tr key={t.tankId} className="border-t"><td className="p-2">T{t.tankNumber}</td>{[t.beforeReceipt,t.afterReceipt,t.beforeVariance,t.afterVariance,t.physicalClosing].map((n,i)=><td key={i} className="p-2">{litres(n)}</td>)}</tr>)}</tbody></table></div>
+                <h4 className="font-semibold">Subsequent stock continuity (read-only)</h4><p className="text-sm">Gaps and missing evidence require review. No later readings or financial amounts are changed.</p>
+                {historyImpact.continuity.length===0?<p className="text-sm">No subsequent saved shifts for affected tanks.</p>:<div className="overflow-auto max-h-80"><table className="w-full text-sm text-left"><thead><tr>{['Date','Tank','Previous closing','Opening','Gap','Status'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{historyImpact.continuity.map(t=><tr key={t.shiftId+t.tankId} className="border-t"><td className="p-2">{t.businessDate}</td><td className="p-2">T{t.tankNumber}</td><td className="p-2">{litres(t.previousClosing)}</td><td className="p-2">{litres(t.opening)}</td><td className="p-2">{litres(t.gap)}</td><td className={'p-2 font-semibold '+(t.status==='MATCH'?'text-emerald-700':'text-amber-800')}>{t.status}</td></tr>)}</tbody></table></div>}
+                {history.status==='PENDING'&&canApproveHistory&&<button type="button" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={workflowBusy} onClick={approveHistory}>Approve historical correction &amp; revised stock</button>}</div>}
+              </section>}
               {currentShift?.deferredReceiptStatus==='COMPLETED' && <div className="dc-panel p-3 text-emerald-700 font-semibold">Receipt work approved · final stock saved · read-only</div>}
               {currentShift?.deferredReceiptStatus==='REVIEW_REQUIRED' && <div className="dc-panel p-3 text-amber-800 font-semibold">Approval outcome requires authorized review. Do not retry until verified.</div>}
           {/* Shift Fuel Receipt Readiness Banner */}

@@ -16,7 +16,8 @@ export function receiptWorkstream(summary: Pick<DailyFuelSummary,'shifts'|'shift
   return {status:'STATUS UNAVAILABLE',description:'Receipt approval status could not be verified.',overall:'STATUS UNAVAILABLE'};
 }
 
-export function receiptShiftStatus(shift: Pick<OperationalShift,'status'|'deferredReceiptStatus'>): string {
+export function receiptShiftStatus(shift: Pick<OperationalShift,'status'|'deferredReceiptStatus'|'historicalReceiptCorrection'>): string {
+  if(shift.historicalReceiptCorrection?.status==='PENDING')return 'HISTORICAL CORRECTION PENDING';
   if(shift.deferredReceiptStatus==='REVIEW_REQUIRED') return 'REVIEW REQUIRED';
   if(shift.deferredReceiptStatus==='PENDING') return 'RECEIPTS PENDING';
   if(shift.deferredReceiptStatus==='COMPLETED') return 'RECEIPTS APPROVED';

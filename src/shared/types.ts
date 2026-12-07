@@ -360,6 +360,8 @@ export interface ShiftTemplate {
 }
 
 export interface OperationalShift {
+  historicalReceiptCorrection?: HistoricalReceiptCorrectionInfo;
+  historicalReceiptCorrectionAvailable?: boolean;
   deferredReceiptStatus?: 'PENDING' | 'COMPLETED' | 'REVIEW_REQUIRED';
   overallClosureStatus?: 'PENDING' | 'CLOSED' | 'REVIEW_REQUIRED';
   deferredFinancialStatus?: 'PENDING' | 'COMPLETED' | 'REVIEW_REQUIRED';
@@ -2853,7 +2855,23 @@ export interface DailyFuelTotals {
   varianceL: number;
 }
 
+export interface HistoricalReceiptCorrectionInfo {
+  id: string;
+  status: 'PENDING' | 'COMPLETED' | 'REVIEW_REQUIRED';
+  reason: string;
+  authorizedAt: string;
+  approvedAt: string | null;
+}
+export interface HistoricalReceiptImpact {
+  correctionId: string;
+  reviewToken: string;
+  tanks: Array<{ tankId:string; tankNumber:number; beforeReceipt:number; afterReceipt:number; beforeVariance:number; afterVariance:number; physicalClosing:number }>;
+  continuity: Array<{ tankId:string; tankNumber:number; businessDate:string; shiftId:string; previousClosing:number|null; opening:number|null; gap:number|null; status:'MATCH'|'GAP'|'MISSING' }>;
+  subsequentShifts: number;
+  newReceipts: number;
+}
 export interface DailyShiftSummaryItem {
+  historicalReceiptCorrection?: HistoricalReceiptCorrectionInfo;
   deferredReceiptStatus?: OperationalShift['deferredReceiptStatus'];
   overallClosureStatus?: OperationalShift['overallClosureStatus'];
   financialReconciliationStatus?: FinancialReconciliationStatus;

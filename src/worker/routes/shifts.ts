@@ -1,3 +1,8 @@
+import { sql } from 'drizzle-orm';
+import { historicalReceiptAvailable,historicalReceiptStates,historicalOverallClosure } from '../services/historicalReceiptAccess';
+import { authorizeHistoricalReceipt,previewHistoricalReceipt,approveHistoricalReceipt,HistoricalReceiptError } from '../services/historicalReceiptCorrections';
+import { financialShiftStatus } from '../../shared/dsrWorkflowStatus';
+import type { OperationalShift } from '../../shared/types';
 import { deferredReceiptStates, overallDeferredClosure, pendingReceiptShiftIds } from '../services/deferredReceiptAccess';
 import { finalizeDeferredReceipts } from '../services/deferredShiftReceipts';
 import { Hono } from 'hono';
@@ -39,6 +44,22 @@ async function verifyOutletAuthority(c: AppContext, outletId: string, outletRepo
   return ScopeService.canAccessOutlet(userCtx, outletId, outletRepo);
 }
 
+async function decorateReceiptShifts(db:ReturnType<typeof getDb>,list:OperationalShift[]){
+  const ids=list.map(s=>s.id);
+  const [finance,receipts,history,available]=await Promise.all([deferredFinanceStates(db,ids),deferredReceiptStates(db,ids),historicalReceiptStates(db,ids),historicalReceiptAvailable(db)]);
+  const evidence=new Set<string>();
+  const historyIds=[...history.keys()];
+  for(let i=0;i<historyIds.length;i+=80){
+    const rows=await db.all<{id:string}>(sql`SELECT operational_shift_id AS id FROM shift_financial_reconciliations WHERE operational_shift_id IN (${sql.join(historyIds.slice(i,i+80).map(id=>sql`${id}`),sql`,`)})`);
+    for(const row of rows)evidence.add(row.id);
+  }
+  return list.map(shift=>{
+    const h=history.get(shift.id),r=receipts.get(shift.id),f=finance.get(shift.id);
+    return {...shift,deferredFinancialStatus:f,deferredReceiptStatus:r,historicalReceiptCorrection:h,historicalReceiptCorrectionAvailable:available,
+      overallClosureStatus:h?historicalOverallClosure(h.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):overallDeferredClosure(r,f)};
+  });
+}
+
 // ==========================================
 // 1. OPERATIONAL SHIFTS MANAGEMENT
 // ==========================================
@@ -71,9 +92,14 @@ shifts.get('/outlets/:outletId/shifts', requirePermission(PERMISSIONS.SHIFTS_REA
     const shift=await pumpRepo.findOperationalShiftById(id);
     if(shift?.outletId===outletId)list.push(shift);
   }
-  const states = await deferredFinanceStates(db, list.map(shift => shift.id));
-  const receiptStates = await deferredReceiptStates(db, list.map(shift => shift.id));
-  return c.json({ success: true, data: list.map(shift => ({ ...shift, deferredFinancialStatus: states.get(shift.id), deferredReceiptStatus:receiptStates.get(shift.id),overallClosureStatus:overallDeferredClosure(receiptStates.get(shift.id),states.get(shift.id)) })), error: null });
+  const date=c.req.query('businessDate');
+  if(date){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)
+      return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Select a valid business date.'}},400);
+    for(const entry of await pumpRepo.listOperationalShiftsByOutletAndDate(outletId,date))
+      if(!list.some(s=>s.id===entry.id))list.push(entry);
+  }
+  return c.json({success:true,data:await decorateReceiptShifts(db,list),error:null});
 });
 
 // POST /api/v1/outlets/:outletId/shifts/open - Open a new operational shift
@@ -209,9 +235,7 @@ shifts.get('/shifts/:shiftId', requirePermission(PERMISSIONS.SHIFTS_READ) as any
     return c.json({ success: false, data: null, error: { code: 'FORBIDDEN', message: 'No authority over this shift outlet' } }, 403);
   }
 
-  const states = await deferredFinanceStates(db, [shift.id]);
-  const receiptStates = await deferredReceiptStates(db,[shift.id]);
-  return c.json({ success: true, data: { ...shift, deferredFinancialStatus: states.get(shift.id), deferredReceiptStatus:receiptStates.get(shift.id),overallClosureStatus:overallDeferredClosure(receiptStates.get(shift.id),states.get(shift.id)) }, error: null });
+  return c.json({success:true,data:(await decorateReceiptShifts(db,[shift]))[0],error:null});
 });
 
 // Two-stage closure: preserve operational locks and continuity while deferring collections.
@@ -234,6 +258,40 @@ shifts.post('/shifts/:shiftId/close-operations', requirePermission(PERMISSIONS.S
   return c.json({ success: true, data: { ...closed, deferredFinancialStatus: 'PENDING', deferredReceiptStatus: body.deferReceipts===true?'PENDING':undefined,overallClosureStatus:body.deferReceipts===true?'PENDING':undefined }, error: null });
 });
 
+// Historical corrections do not change the operational shift or financial records.
+function correctionError(c:AppContext,e:unknown){
+  if(e instanceof HistoricalReceiptError)return c.json({success:false,error:{code:'HISTORICAL_CORRECTION_REVIEW',message:e.message}},409);
+  return c.json({success:false,error:{code:'HISTORICAL_CORRECTION_REVIEW',message:'Correction could not be confirmed. Refresh saved status and contact an administrator before retrying.'}},409);
+}
+shifts.post('/shifts/:shiftId/authorize-historical-receipts',requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,async(c:AppContext)=>{
+  if(!c.var.user?.roles.includes('ADMIN')||!c.var.user.isGlobalScope)
+    return c.json({success:false,error:{code:'FORBIDDEN',message:'Global administrator authorization is required.'}},403);
+  const db=getDb(c.env.DB),pump=new PumpRepository(db),shift=await pump.findOperationalShiftById(c.req.param('shiftId')||'');
+  if(!shift)return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found.'}},404);
+  if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  const body=await c.req.json().catch(()=>({}));
+  if(body.confirm!==true||body.outletId!==shift.outletId||body.businessDate!==shift.businessDate||typeof body.reason!=='string'||body.reason.trim().length<10||body.reason.trim().length>500)
+    return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Confirm exact outlet and business date, with a 10–500 character correction reason.'}},400);
+  try{return c.json({success:true,data:await authorizeHistoricalReceipt(db,c.env.DB,pump,shift,{id:c.var.user.user.id,ip:c.req.header('cf-connecting-ip'),agent:c.req.header('user-agent')},body.reason.trim()),error:null},201);}
+  catch(e){return correctionError(c,e);}
+});
+shifts.get('/shifts/:shiftId/historical-receipts/impact',requirePermission(PERMISSIONS.STOCK_RECONCILIATION_READ) as any,async(c:AppContext)=>{
+  const db=getDb(c.env.DB),pump=new PumpRepository(db),shift=await pump.findOperationalShiftById(c.req.param('shiftId')||'');
+  if(!shift)return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found.'}},404);
+  if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  try{return c.json({success:true,data:await previewHistoricalReceipt(db,pump,shift),error:null});}catch(e){return correctionError(c,e);}
+});
+shifts.post('/shifts/:shiftId/historical-receipts/approve',requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,requirePermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) as any,requirePermission(PERMISSIONS.STOCK_RECONCILIATION_READ) as any,async(c:AppContext)=>{
+  const db=getDb(c.env.DB),pump=new PumpRepository(db),shift=await pump.findOperationalShiftById(c.req.param('shiftId')||'');
+  if(!shift)return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found.'}},404);
+  if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  const body=await c.req.json().catch(()=>({}));
+  if(body.confirm!==true||typeof body.reviewToken!=='string'||!/^[a-f0-9]{64}$/.test(body.reviewToken))
+    return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Review the revised stock and later-date continuity before approving.'}},400);
+  try{return c.json({success:true,data:await approveHistoricalReceipt(db,c.env.DB,pump,shift,{id:c.var.user!.user.id,ip:c.req.header('cf-connecting-ip'),agent:c.req.header('user-agent')},body.reviewToken),error:null});}
+  catch(e){return correctionError(c,e);}
+});
+
 // Approve explicitly deferred receipt work, including explicit no-delivery confirmation.
 shifts.post('/shifts/:shiftId/finalize-receipts',
   requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,
@@ -247,6 +305,7 @@ shifts.post('/shifts/:shiftId/finalize-receipts',
       return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet'}},403);
     const body=await c.req.json().catch(()=>({}));
     if(body.confirm!==true) return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Confirm that all deliveries have been recorded and verified, or that no delivery occurred.'}},400);
+    if((await historicalReceiptStates(db,[shift.id])).get(shift.id)?.status==='PENDING')return c.json({success:false,error:{code:'HISTORICAL_CORRECTION_REVIEW',message:'Review historical stock impact before approving.'}},409);
     const error=await finalizeDeferredReceipts(db,c.env.DB,pump,shift,c.var.user!.user.id,c.req.header('cf-connecting-ip'),c.req.header('user-agent'));
     if(error) return c.json({success:false,error},409);
     const financeState=(await deferredFinanceStates(db,[shift.id])).get(shift.id);
