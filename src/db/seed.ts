@@ -1,7 +1,7 @@
 import { AppDatabase } from './index';
 import * as schema from './schema';
 import bcrypt from 'bcryptjs';
-import { ROLES, PERMISSIONS, OUTLET_MANAGER_PERMISSION_CODES, DIVISIONAL_HEAD_PERMISSION_CODES, DIVISIONAL_MANAGER_PERMISSION_CODES } from '../shared/constants';
+import { ROLES, PERMISSIONS, OUTLET_MANAGER_PERMISSION_CODES, OUTLET_MANAGER_FINANCE_PERMISSION_CODES, DIVISIONAL_HEAD_PERMISSION_CODES, DIVISIONAL_MANAGER_PERMISSION_CODES } from '../shared/constants';
 
 const DEFAULT_DEMO_PASSWORD_HASH = bcrypt.hashSync('Password@123', 4);
 
@@ -254,6 +254,10 @@ export async function seedDatabase(db: AppDatabase) {
   const subordinate = (parent: typeof dealerPerms, roleId: string) =>
     parent.filter(p => managerPermissionIds.has(p.permissionId)).map(p => ({ roleId, permissionId: p.permissionId }));
 
+  const managerFinanceGrants = ['role-dealer-manager', 'role-csp-manager'].flatMap(roleId =>
+    allPermissionsInDb.filter(p => (OUTLET_MANAGER_FINANCE_PERMISSION_CODES as readonly string[]).includes(p.code))
+      .map(p => ({ roleId, permissionId: p.id })));
+
   const divisionSubordinate = (roleId: string, allowlist: readonly string[]) => {
     const allowed = new Set(allPermissionsInDb.filter(p => allowlist.includes(p.code)).map(p => p.id));
     return divOfficePerms.filter(p => allowed.has(p.permissionId)).map(p => ({ roleId, permissionId: p.permissionId }));
@@ -267,6 +271,7 @@ export async function seedDatabase(db: AppDatabase) {
   const payrollGrants=Object.entries(payrollGrantCodes).flatMap(([roleId,codes])=>allPermissionsInDb.filter(p=>codes.some(code=>p.code==='payroll.'+code)).map(p=>({roleId,permissionId:p.id})));
   await db.insert(schema.rolePermissions).values([
     ...payrollGrants,
+    ...managerFinanceGrants,
     ...divisionSubordinate('role-divisional-head', DIVISIONAL_HEAD_PERMISSION_CODES),
     ...divisionSubordinate('role-divisional-manager', DIVISIONAL_MANAGER_PERMISSION_CODES),
     ...subordinate(dealerPerms, 'role-dealer-manager'),

@@ -4,7 +4,7 @@ import app from '../src/worker/app';
 import { createLocalD1Database } from '../src/db/localD1';
 import { getDb } from '../src/db';
 import { seedDatabase } from '../src/db/seed';
-import { OUTLET_MANAGER_PERMISSION_CODES } from '../src/shared/constants';
+import { OUTLET_MANAGER_PERMISSION_CODES, OUTLET_MANAGER_FINANCE_PERMISSION_CODES } from '../src/shared/constants';
 import { ScopeService } from '../src/worker/services/scopeService';
 
 describe('Dealer and CSP subordinate outlet managers',()=>{
@@ -30,7 +30,7 @@ describe('Dealer and CSP subordinate outlet managers',()=>{
     env={DB:db,DOCUMENTS_BUCKET:{}}; const res=await login('admin@iocl.in');expect(res.status).toBe(200);admin=res.cookie;
   });
   afterEach(()=>{db?.close();for(const suffix of ['','-wal','-shm'])try{fs.unlinkSync(file+suffix)}catch{}});
-  it('installs both roles, in branch order, with parent-subset grants and no existing-role mutation',async()=>{
+  it('installs both roles, in branch order, with parent-subset grants plus explicit finance delegation',async()=>{
     const roles=(await request('/roles')).json.data;
     for(const [role,parent] of [['DEALER_MANAGER','DEALER'],['CSP_MANAGER','CSP']]){
       const child=roles.find((r:any)=>r.code===role),p=roles.find((r:any)=>r.code===parent);
@@ -40,7 +40,10 @@ describe('Dealer and CSP subordinate outlet managers',()=>{
       expect(payrollGrants).toEqual(role==='CSP_MANAGER'?['payroll.prepare','payroll.read']:[]);
       const grants=child.permissions.map((v:any)=>v.code).filter((v:string)=>!v.startsWith('payroll.'));
       expect(grants).toContain('outlets.read');expect(grants).toContain('meter_readings.write');
-      expect(grants.every((v:any)=>p.permissions.some((a:any)=>a.code===v)&&(OUTLET_MANAGER_PERMISSION_CODES as readonly string[]).includes(v))).toBe(true);
+      expect(grants.every((v:any)=>(OUTLET_MANAGER_PERMISSION_CODES as readonly string[]).includes(v)
+        && (p.permissions.some((a:any)=>a.code===v) || (OUTLET_MANAGER_FINANCE_PERMISSION_CODES as readonly string[]).includes(v)))).toBe(true);
+      for(const permission of OUTLET_MANAGER_FINANCE_PERMISSION_CODES) expect(grants).toContain(permission);
+      for(const restricted of ['bank_deposits.write','cash_handover.acknowledge','product_prices.write','credit_parties.write']) expect(grants).not.toContain(restricted);
       expect(grants).not.toContain('users.create');expect(grants).not.toContain('hierarchy.write');expect(grants).not.toContain('bank_deposits.verify');
       expect(ScopeService.getRoleLevel(role)).toBeLessThan(ScopeService.getRoleLevel(parent));
     }
@@ -49,6 +52,51 @@ describe('Dealer and CSP subordinate outlet managers',()=>{
     const sql=fs.readFileSync('migrations/additive/0043_outlet_manager_roles.sql','utf8');
     await db.exec(sql);await db.exec(sql);
     expect((await select()).results).toEqual(before);
+  });
+  it('adds only missing delegated grants, preserves explicit user denials, and is safe to repeat',async()=>{
+    const manager=await create('CSP_MANAGER');
+    expect((await request('/users/'+manager.id+'/permissions/financial_reconciliation.read','PATCH',{enabled:false})).status).toBe(200);
+    const snapshot=async(table:string)=>(await db.prepare('SELECT * FROM '+table+' ORDER BY 1,2').all()).results;
+    const oldGrants=await snapshot('role_permissions');
+    const protectedTables=['roles','permissions','users','user_roles','user_scope_assignments','user_permission_overrides','retail_outlets','operational_shifts','shift_collections','shift_financial_reconciliations'];
+    const protectedBefore=await Promise.all(protectedTables.map(snapshot));
+    // Reconstruct the pre-upgrade gap on both roles without touching other grants.
+    await db.exec("DELETE FROM role_permissions WHERE role_id IN ('role-csp-manager','role-dealer-manager') AND permission_id IN (SELECT id FROM permissions WHERE code IN ('financial_reconciliation.read','product_prices.read','bank_deposits.read','credit_parties.read'))");
+    const sql=fs.readFileSync('migrations/additive/0049_outlet_manager_finance.sql','utf8');
+    await db.exec(sql);await db.exec(sql);
+    expect(await snapshot('role_permissions')).toEqual(oldGrants);
+    expect(await Promise.all(protectedTables.map(snapshot))).toEqual(protectedBefore);
+    const session=await login(payload('CSP_MANAGER').email);
+    expect(session.status).toBe(200);
+    expect((await request('/auth/me','GET',undefined,session.cookie)).json.data.permissions).not.toContain('financial_reconciliation.read');
+  });
+  it('grants finance reads and entry within each assigned outlet but retains validation and denies foreign or privileged operations',async()=>{
+    const opened=await request('/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:'2026-11-20'});
+    expect(opened.status,JSON.stringify(opened.json)).toBe(201);
+    const shiftId=opened.json.data.id;
+    const now=new Date().toISOString();
+    await db.prepare("INSERT INTO operational_shifts (id,outlet_id,shift_template_id,business_date,started_at,status,opened_by_user_id,created_at,updated_at) VALUES ('foreign-shift','ro-1003','st-ro1-1','2026-11-20',?,'OPEN','user-admin',?,?)").bind(now,now,now).run();
+    for(const role of ['DEALER_MANAGER','CSP_MANAGER']){
+      await create(role);
+      const session=await login(payload(role).email);expect(session.status).toBe(200);
+      const me=await request('/auth/me','GET',undefined,session.cookie);
+      for(const permission of OUTLET_MANAGER_FINANCE_PERMISSION_CODES) expect(me.json.data.permissions).toContain(permission);
+      for(const section of ['financial-summary','collections','cash-handovers','bank-deposits']){
+        expect((await request('/shifts/'+shiftId+'/'+section,'GET',undefined,session.cookie)).status).toBe(200);
+        expect((await request('/shifts/foreign-shift/'+section,'GET',undefined,session.cookie)).status).toBe(403);
+      }
+      expect((await request('/outlets/ro-1001/product-prices','GET',undefined,session.cookie)).status).toBe(200);
+      expect((await request('/outlets/ro-1001/credit-parties','GET',undefined,session.cookie)).status).toBe(200);
+      const payment={collectionType:'CASH',amount:'12.50',collectedAt:now};
+      expect((await request('/shifts/'+shiftId+'/collections','POST',payment,session.cookie)).status).toBe(201);
+      expect((await request('/shifts/foreign-shift/collections','POST',payment,session.cookie)).status).toBe(403);
+      expect((await request('/shifts/'+shiftId+'/finalize-finance','POST',{confirm:false},session.cookie)).status).toBe(400);
+      expect((await request('/shifts/'+shiftId+'/finalize-finance','POST',{confirm:true},session.cookie)).status).toBe(409);
+      expect((await request('/shifts/foreign-shift/finalize-finance','POST',{confirm:true},session.cookie)).status).toBe(403);
+      for(const [path,method] of [['/outlets/ro-1001/product-prices','POST'],['/outlets/ro-1001/credit-parties','POST'],['/shifts/'+shiftId+'/bank-deposits','POST'],['/bank-deposits/missing/status','PATCH'],['/cash-handovers/missing/status','PATCH']]){
+        expect((await request(path,method,{},session.cookie)).status).toBe(403);
+      }
+    }
   });
   it('provisions both manager types with explicit outlet scope, login and strict cross-outlet denial',async()=>{
     for(const role of ['DEALER_MANAGER','CSP_MANAGER']){

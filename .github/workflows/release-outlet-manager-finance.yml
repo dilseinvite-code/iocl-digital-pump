@@ -1,0 +1,36 @@
+name: Enable default outlet manager financial reconciliation
+# Only RBAC grants, no Worker redeploy or operational data modification.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-outlet-manager-finance.yml'
+      - 'migrations/additive/0049_outlet_manager_finance.sql'
+      - 'scripts/release/grant-outlet-manager-finance.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-worker-production-releases
+  cancel-in-progress: false
+jobs:
+  grant:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Validate RBAC, finance workflow and all existing validations
+        run: |
+          bun run typecheck
+          bun test --timeout 15000 tests/outletManagerRoles.test.ts tests/security.test.ts tests/dailyFuelOperations.test.ts tests/financialOperations.test.ts tests/financeWorkflow.test.ts
+      - name: Verify production identity, insert only approved grants, verify resulting RBAC
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/release/grant-outlet-manager-finance.mjs
+      - name: Report release
+        if: success()
+        run: echo 'Both manager roles have default financial reconciliation access. Existing user overrides, outlet scopes, and financial records are unchanged.' >> "$GITHUB_STEP_SUMMARY"
