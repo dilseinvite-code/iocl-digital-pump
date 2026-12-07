@@ -12,10 +12,20 @@ const HASH = 'dc398b978d203cd8291776828400bca73eb3aeab76f243dc88e55a677bed629a';
 const account = process.env.CLOUDFLARE_ACCOUNT_ID || '';
 const token = process.env.CLOUDFLARE_API_TOKEN || '';
 const guard = (ok,message)=>{ if(!ok) throw new Error(message); };
+let phase='production preflight';
 const wrangler = (args)=>{
   try {
     return execFileSync('./node_modules/.bin/wrangler',args,{encoding:'utf8',maxBuffer:20*1024*1024,stdio:['ignore','pipe','pipe']});
-  } catch { throw new Error('Wrangler command failed: '+args.slice(0,2).join(' ')); }
+  } catch(error) {
+    // Public logs: report only known error categories and numeric status, never raw stderr/SQL/records.
+    const raw=String(error?.stderr??'')+' '+String(error?.stdout??'');
+    const category=[['authorization',/not authorized|authentication|permission|unauthorized|forbidden/i],
+      ['query limit',/too many|exceeded|limit|too large/i],['missing schema',/no such table|no such column/i],
+      ['timeout',/timed? out|timeout/i],['SQL error',/SQLITE_ERROR|D1_ERROR|syntax error/i],
+      ['network',/network|fetch failed|connection|ECONN/i],['CLI argument',/unknown argument|invalid argument/i]]
+      .find(([,pattern])=>pattern.test(raw))?.[0]??'unclassified';
+    throw new Error('Wrangler failed during '+phase+' ('+category+', exit '+(Number.isInteger(error?.status)?error.status:'unknown')+')');
+  }
 };
 function query(sql) {
   const result=JSON.parse(wrangler(['d1','execute',DB,'--remote','--config','wrangler.jsonc','--command',sql,'--json','--yes']));
@@ -41,15 +51,23 @@ const protectedTables=[
 const normalize=s=>s.replace(/--[^\n]*/g,'').replace(/\bIF\s+NOT\s+EXISTS\s+/gi,'').replace(/\s+/g,' ').replace(/;\s*$/,'').trim().toLowerCase();
 const schema=()=>query("SELECT name,sql FROM sqlite_master WHERE name IN ('deferred_shift_receipts','idx_deferred_shift_receipts_outlet_status') ORDER BY name");
 function counts() {
+  phase='read-only protected table inventory';
   const names=new Set(query("SELECT name FROM sqlite_master WHERE type='table'").map(r=>r.name));
   guard(protectedTables.every(t=>names.has(t)),'Required protected tables or migration 0042 missing');
-  const rows=query(protectedTables.map(t=>"SELECT '"+t+"' AS name, COUNT(*) AS n FROM \""+t+"\"").join(' UNION ALL '));
-  guard(rows.length===protectedTables.length&&rows.every(r=>Number.isSafeInteger(r.n)),'Protected counts unavailable');
-  return Object.fromEntries(rows.map(r=>[r.name,r.n]));
+  const result={};
+  for(const table of protectedTables){
+    phase='read-only protected count: '+table;
+    const rows=query('SELECT COUNT(*) AS n FROM "'+table+'"');
+    guard(rows.length===1&&Number.isSafeInteger(rows[0].n),'Protected count unavailable: '+table);
+    result[table]=rows[0].n;
+  }
+  return result;
 }
 function verifySchema(expected) {
+  phase='read-only marker schema verification';
   const actual=schema();
   guard(actual.length===2&&actual.every(r=>typeof r.sql==='string'&&expected.includes(normalize(r.sql))),'Receipt marker table/index schema mismatch');
+  phase='read-only marker foreign key verification';
   guard(query('PRAGMA foreign_key_check(deferred_shift_receipts)').length===0,'Receipt metadata has foreign key violations');
 }
 try {
@@ -69,12 +87,17 @@ try {
   guard(statements.length===2&&/^CREATE TABLE IF NOT EXISTS deferred_shift_receipts\s*\(/i.test(statements[0])&&/^CREATE INDEX IF NOT EXISTS idx_deferred_shift_receipts_outlet_status\s+ON deferred_shift_receipts/i.test(statements[1]),'Only additive receipt DDL is approved');
   const expected=statements.map(normalize);
   const before=counts();
+  console.log('Read-only baseline checks passed.');
+  phase='read-only finance marker column verification';
   query('SELECT operational_shift_id,outlet_id,finance_status FROM deferred_shift_finance LIMIT 0');
+  phase='read-only marker existence verification';
   const existing=schema();
   // The repository is public: never publish recovery bookmarks, row counts, or credentials.
   if(existing.length===0){
+    phase='apply reviewed additive 0050';
     wrangler(['d1','execute',DB,'--remote','--config','wrangler.jsonc','--file',MIGRATION,'--yes']);
     verifySchema(expected);
+    phase='read-only new marker count verification';
     guard(query('SELECT COUNT(*) AS n FROM deferred_shift_receipts')[0]?.n===0,'New marker table unexpectedly contains rows');
     console.log('Applied only additive 0050. No shift was opened, closed, or updated.');
   }else{
@@ -86,6 +109,7 @@ try {
   console.log('Verified protected outlet, infrastructure, stock, receipt and financial row counts unchanged.');
   const latest=execFileSync('git',['ls-remote','origin','refs/heads/main'],{encoding:'utf8'}).trim().split(/\s+/)[0];
   guard(latest===process.env.GITHUB_SHA,'Main advanced after schema check; do not deploy stale Worker');
+  phase='deploy production Worker';
   const output=wrangler(['deploy','--config','wrangler.jsonc']);
   guard(/(?:Deployed|Uploaded).*iocl-digital-pump-manager/i.test(output),'Worker deploy confirmation missing');
   console.log('SUCCESS: additive receipt schema verified, production Worker deployed.');

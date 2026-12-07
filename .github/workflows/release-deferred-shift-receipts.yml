@@ -1,4 +1,5 @@
 name: Release independent fuel receipt and decantation
+# D1 read-only compatibility retry: verify protected tables one at a time.
 on:
   push:
     branches: [main]
