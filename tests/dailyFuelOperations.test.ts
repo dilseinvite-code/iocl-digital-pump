@@ -218,7 +218,7 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     expect(summary.missingFields.length).toBeGreaterThan(0);
   });
 
-  it('3. daily-summary for complete shift -> COMPLETE', async () => {
+  it.each(['CSP_MANAGER','DEALER_MANAGER'])('3. daily-summary and end-to-end finance finalization as %s', async (managerRole) => {
     const openRes = await req('/api/v1/outlets/ro-1001/shifts/open', 'POST', {
       shiftTemplateId: 'st-ro1-1',
       businessDate: '2026-10-15',
@@ -352,20 +352,27 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     expect((await req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true},dealerToken)).status).toBe(403);
     const payment = {collectionType:'CASH', amount:'100.00', collectedAt:nowIso};
     expect((await req(`/api/v1/shifts/${shift.id}/collections`,'POST',payment,dealerToken)).status).toBe(403);
-    const collectionRes = await req(`/api/v1/shifts/${shift.id}/collections`,'POST',payment);
+    const roleUser={empCode:'FIN-'+managerRole,name:'Finance Test Manager',email:managerRole.toLowerCase()+'@example.invalid',phone:'1234567890',password:'Password@123',roleCodes:[managerRole],initialScope:{scopeLevel:'OUTLET',outletId:'ro-1001'}};
+    const created=await req('/api/v1/users','POST',roleUser);
+    expect(created.status).toBe(201);
+    const managerId=(await created.json() as any).data.id;
+    const managerLogin=await req('/api/v1/auth/login','POST',{email:roleUser.email,password:roleUser.password},'');
+    expect(managerLogin.status).toBe(200);
+    const managerToken=(await managerLogin.json() as any).data.token;
+    const collectionRes = await req(`/api/v1/shifts/${shift.id}/collections`,'POST',payment,managerToken);
     expect(collectionRes.status, await collectionRes.clone().text()).toBe(201);
     const collection = (await collectionRes.json() as any).data;
-    expect((await req(`/api/v1/collections/${collection.id}`,'PATCH',{...payment,amount:'125.00'})).status).toBe(200);
-    expect((await req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true})).status).toBe(409);
+    expect((await req(`/api/v1/collections/${collection.id}`,'PATCH',{...payment,amount:'125.00'},managerToken)).status).toBe(200);
+    expect((await req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true},managerToken)).status).toBe(409);
     // Audit failure must roll back the reconciliation and completion marker together.
     await localD1.exec(`CREATE TRIGGER test_deferred_finance_audit_abort BEFORE INSERT ON audit_logs
       WHEN NEW.action='FINANCIAL_RECONCILIATION' BEGIN SELECT RAISE(ABORT,'simulated audit failure'); END;`);
-    const fault = await req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true,varianceReason:'Verified test shortage'});
+    const fault = await req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true,varianceReason:'Verified test shortage'},managerToken);
     expect(fault.status).toBe(409);
     expect(await db.select().from(schema.shiftFinancialReconciliations).where(eq(schema.shiftFinancialReconciliations.operationalShiftId,shift.id))).toHaveLength(0);
     expect((await db.select().from(deferredShiftFinance).where(eq(deferredShiftFinance.operationalShiftId,shift.id)))[0].financeStatus).toBe('PENDING');
     await localD1.exec('DROP TRIGGER test_deferred_finance_audit_abort;');
-    const competingFinalizations = await Promise.all([1,2].map(()=>req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true,varianceReason:'Verified test shortage'})));
+    const competingFinalizations = await Promise.all([1,2].map(()=>req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true,varianceReason:'Verified test shortage'},managerToken)));
     expect(competingFinalizations.map(r=>r.status).sort()).toEqual([200,409]);
     const financial = competingFinalizations.find(r=>r.status===200)!;
     expect(financial.status, await financial.clone().text()).toBe(200);
@@ -376,7 +383,7 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     expect(afterFinance.financialReconciliationStatus).toBe('COMPLETED');
     expect((await req(`/api/v1/shifts/${shift.id}/collections`,'POST',payment)).status).toBe(409);
     expect((await req(`/api/v1/collections/${collection.id}`,'DELETE')).status).toBe(409);
-    expect((await req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true})).status).toBe(409);
+    expect((await req(`/api/v1/shifts/${shift.id}/finalize-finance`,'POST',{confirm:true},managerToken)).status).toBe(409);
     expect((await (await req(`/api/v1/shifts/${nextShift.id}`)).json() as any).data.status).toBe('OPEN');
     const rows = await db.select().from(schema.shiftFinancialReconciliations).where(eq(schema.shiftFinancialReconciliations.operationalShiftId,shift.id));
     expect(rows).toHaveLength(1);
@@ -384,6 +391,7 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     const audits = await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.entityId,shift.id));
     expect(audits.filter(a=>a.action==='SHIFT_OPERATIONAL_CLOSE')).toHaveLength(1);
     expect(audits.filter(a=>a.action==='FINANCIAL_RECONCILIATION')).toHaveLength(1);
+    expect(audits.find(a=>a.action==='FINANCIAL_RECONCILIATION')?.userId).toBe(managerId);
   });
 
   it('4. tank opening dip converts to volume using calibration chart', async () => {

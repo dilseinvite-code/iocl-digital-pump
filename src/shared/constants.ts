@@ -213,8 +213,18 @@ export const SESSION_DURATION_HOURS = 24;
 
 
 
-// Default manager permissions are limited to routine outlet operations and
-// reporting. Each must also be granted to its parent role when installed.
+// Explicit outlet-manager finance delegation. This is the narrow exception to
+// parent-role inheritance; it grants no master-data or bank verification rights.
+export const OUTLET_MANAGER_FINANCE_PERMISSION_CODES = [
+  PERMISSIONS.FINANCIAL_RECONCILIATION_READ,
+  PERMISSIONS.COLLECTIONS_READ, PERMISSIONS.COLLECTIONS_WRITE,
+  PERMISSIONS.CASH_HANDOVER_READ, PERMISSIONS.CASH_HANDOVER_WRITE,
+  PERMISSIONS.BANK_DEPOSITS_READ, PERMISSIONS.PRODUCT_PRICES_READ,
+  PERMISSIONS.CREDIT_PARTIES_READ, PERMISSIONS.SHIFTS_CLOSE,
+] as const;
+
+// Other manager grants remain limited to their parent's approved operational
+// and reporting permissions. See migration 0049 for the finance exception.
 export const OUTLET_MANAGER_PERMISSION_CODES = [
   PERMISSIONS.OUTLETS_READ, PERMISSIONS.HIERARCHY_READ, PERMISSIONS.DOCUMENTS_READ,
   PERMISSIONS.PRODUCTS_READ, PERMISSIONS.OUTLET_PRODUCTS_READ, PERMISSIONS.TANKS_READ,
