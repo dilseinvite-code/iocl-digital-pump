@@ -4,6 +4,7 @@ import { createLocalD1Database } from '../src/db/localD1';
 import { getDb } from '../src/db';
 import { seedDatabase } from '../src/db/seed';
 import * as schema from '../src/db/schema';
+import { OutletRepository } from '../src/worker/repositories/outletRepository';
 import { eq, and } from 'drizzle-orm';
 import fs from 'fs';
 
@@ -80,6 +81,78 @@ describe('Retail Outlet Directory Visibility / Soft-Hide & Restore Lifecycle', (
       if (fs.existsSync(dbPath + '-wal')) fs.unlinkSync(dbPath + '-wal');
       if (fs.existsSync(dbPath + '-shm')) fs.unlinkSync(dbPath + '-shm');
     } catch (e) {}
+  });
+
+  it('lists a large global directory (including archives) within the hosted D1 binding limit without changing data or scope', async () => {
+    const db = getDb(localD1);
+    const [base] = await db.select().from(schema.retailOutlets).where(eq(schema.retailOutlets.id, 'ro-1001'));
+    const now = new Date().toISOString();
+    const ids = Array.from({ length: 131 }, (_, i) => `large-directory-${i}`);
+    for (const [i, id] of ids.entries()) {
+      const archived = i >= 90;
+      await db.insert(schema.retailOutlets).values({
+        ...base, id, roCode: `LARGE-${i}`, name: `Directory fixture ${i}`,
+        status: 'ACTIVE', isArchived: archived, directoryHidden: archived,
+        lifecycleStatus: archived ? 'ARCHIVED' : 'ACTIVE',
+        archivedAt: archived ? now : null, archivedBy: archived ? 'user-admin' : null,
+      });
+      if ([0, 79, 80, 130].includes(i)) await db.insert(schema.outletUserAssignments).values({
+        id: `large-assignment-${i}`, outletId: id, userId: 'user-csp', assignmentType: 'CSP',
+        effectiveFrom: now, isActive: true, createdAt: now, createdBy: 'user-admin',
+      });
+    }
+
+    // Local SQLite accepts more binds than hosted D1; enforce the production limit here.
+    const prepare = localD1.prepare.bind(localD1);
+    localD1.prepare = (query: string) => {
+      const stmt = prepare(query);
+      const bind = stmt.bind.bind(stmt);
+      stmt.bind = (...params: unknown[]) => {
+        if (params.length > 100) throw new Error('D1_ERROR: too many SQL variables');
+        return bind(...params);
+      };
+      return stmt;
+    };
+
+    const request = (path: string, cookie: string) => app.fetch(new Request(`http://localhost${path}`, {
+      headers: { Cookie: cookie },
+    }), env);
+    const normal = await request('/api/v1/outlets', adminCookie);
+    expect(normal.status).toBe(200);
+    const normalRows = (await normal.json() as any).data;
+    expect(normalRows.filter((r: any) => ids.includes(r.id))).toHaveLength(90);
+
+    // This is the failing endpoint on the Global Admin Retail Outlets page.
+    const all = await request('/api/v1/outlets?includeArchived=true', adminCookie);
+    expect(all.status).toBe(200);
+    const allRows = (await all.json() as any).data;
+    const fixtures = allRows.filter((r: any) => ids.includes(r.id));
+    expect(fixtures).toHaveLength(131);
+    for (const i of [0, 79, 80, 130]) {
+      const row = fixtures.find((r: any) => r.id === ids[i]);
+      expect(row.assignedUsersCount).toBe(1);
+      expect(row.assignments[0].id).toBe(`large-assignment-${i}`);
+      expect(row.assignments[0].userName).toBeTruthy();
+    }
+    expect(fixtures.find((r: any) => r.id === ids[2]).assignments).toEqual([]);
+    const archived = await request('/api/v1/outlets?onlyArchived=true', adminCookie);
+    expect(archived.status).toBe(200);
+    expect((await archived.json() as any).data.filter((r: any) => ids.includes(r.id))).toHaveLength(41);
+
+    const restricted = await request('/api/v1/outlets?includeArchived=true', dealerCookie);
+    expect(restricted.status).toBe(200);
+    expect((await restricted.json() as any).data.some((r: any) => ids.includes(r.id))).toBe(false);
+
+    const repo = new OutletRepository(db);
+    const scoped = await repo.findOutletsByIds([...ids, ids[0], 'unknown-id']);
+    expect(scoped).toHaveLength(90);
+    const assigned = await repo.listOutletAssignmentsByOutletIds([...ids, ids[0]]);
+    expect(assigned.size).toBe(131);
+    expect(assigned.get(ids[0])).toHaveLength(1);
+    expect(assigned.get(ids[130])).toHaveLength(1);
+    const saved = await db.select().from(schema.retailOutlets);
+    expect(saved.filter(r => ids.includes(r.id))).toHaveLength(131);
+    expect(saved.filter(r => ids.includes(r.id) && r.isArchived)).toHaveLength(41);
   });
 
   it('1. ADMIN can hide an accessible retail outlet with 200 success', async () => {
