@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { getShiftCloseErrorGuidance } from '../src/frontend/utils/shiftCloseFeedback';
 
 describe('Stage 01D: safe operator feedback after a close attempt', () => {
@@ -48,5 +49,26 @@ describe('Stage 01D: safe operator feedback after a close attempt', () => {
   it('treats a missing or malformed error response as unverified', () => {
     expect(getShiftCloseErrorGuidance(null)).toContain('Refresh');
     expect(getShiftCloseErrorGuidance({ message: 'Unexpected response.' })).toContain('Refresh');
+  });
+});
+
+describe('Deferred daily-reading closure feedback', () => {
+  it('restores API rejection guidance after refreshing saved shift status', () => {
+    const source = readFileSync('src/frontend/pages/DailyOperationsPage.tsx', 'utf8');
+    const handler = source.split('const handleCloseOperations = async () => {')[1].split('const handleCloseShift')[0];
+    const failure = handler.split('if (!res.success) {')[1].split('return;')[0];
+    expect(failure).toContain('getShiftCloseErrorGuidance(res.error)');
+    expect(failure.indexOf('await loadBootstrap')).toBeGreaterThanOrEqual(0);
+    expect(failure.indexOf('setPageError(guidance)')).toBeGreaterThan(failure.indexOf('await loadBootstrap'));
+    expect(failure).toContain('scopeRef.current.outletId === selectedOutletId');
+    expect(failure).toContain('scopeRef.current.date === businessDate');
+    expect(source).toMatch(/\{pageError && \(\s*<div role="alert"/);
+  });
+
+  it('surfaces a required CNG MFM reading without implying that tanker delivery is required', () => {
+    expect(getShiftCloseErrorGuidance({
+      code: 'INCOMPLETE_CNG_DATA',
+      message: 'Complete CNG MFM readings before operational closure.',
+    })).toBe('Complete CNG MFM readings before operational closure.');
   });
 });
