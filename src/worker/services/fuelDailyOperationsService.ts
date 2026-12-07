@@ -1,3 +1,4 @@
+import { historicalReceiptStates,historicalOverallClosure } from './historicalReceiptAccess';
 import { deferredReceiptsAvailable, deferredReceiptStates, overallDeferredClosure } from './deferredReceiptAccess';
 import { eq, and, inArray, asc } from 'drizzle-orm';
 import { DrizzleD1Database } from 'drizzle-orm/d1';
@@ -606,6 +607,7 @@ export class FuelDailyOperationsService {
       .then(rows => new Set(rows.map(row => row.shiftId)), () => null);
 
     const receiptStates = await deferredReceiptStates(db,shiftIds).catch(()=>null);
+    const historicalStates=await historicalReceiptStates(db,shiftIds).catch(()=>null);
     const deferredStates = await deferredFinanceStates(db, shiftIds).catch(() => null);
 
     // Check active calibration points for all unique tanks in snapshots
@@ -958,6 +960,8 @@ export class FuelDailyOperationsService {
       nozzleMeterReadingsTotal += sMeterReadings;
       unavailableNozzlesTotal += sUnavailable;
 
+      const history=historicalStates?.get(shift.id);
+      const financeStatus=financialShiftStatus(shift.status,financialEvidence===null||deferredStates===null?null:financialEvidence.has(shift.id),deferredStates?.get(shift.id));
       shiftSummaries.push({
         id: shift.id,
         shiftTemplateId: shift.shiftTemplateId,
@@ -974,7 +978,8 @@ export class FuelDailyOperationsService {
         unavailableNozzles: sUnavailable,
         reconciliationComplete: sReconComplete && !reconStale && !receiptPending,
         deferredReceiptStatus:receiptState,
-        overallClosureStatus:overallDeferredClosure(receiptState,deferredStates?.get(shift.id)),
+        historicalReceiptCorrection:history,
+        overallClosureStatus:history?historicalOverallClosure(history.status,financeStatus):overallDeferredClosure(receiptState,deferredStates?.get(shift.id)),
         financialReconciliationStatus: financialShiftStatus(shift.status,
           financialEvidence === null || deferredStates === null ? null : financialEvidence.has(shift.id), deferredStates?.get(shift.id)),
         grossSalesMilliunits: sGrossMilli,
@@ -1244,7 +1249,7 @@ export class FuelDailyOperationsService {
         );
 
         return {
-          shift:{...shift,deferredReceiptStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.deferredReceiptStatus,overallClosureStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.overallClosureStatus},
+          shift:{...shift,historicalReceiptCorrection:dailySummary.shifts.find(s=>s.id===shift.id)?.historicalReceiptCorrection,deferredReceiptStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.deferredReceiptStatus,overallClosureStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.overallClosureStatus},
           shiftTemplateName: shift.shiftTemplateName || `Shift #${(shift as any).shiftNumber || 1}`,
           shiftTemplateCode: shift.shiftTemplateCode || 'SHIFT',
           tanks: tankRows,

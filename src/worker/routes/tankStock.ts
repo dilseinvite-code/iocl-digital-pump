@@ -208,7 +208,7 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
   let calibrationRevision: number | null = null;
 
   try {
-    await pumpRepo.ensureInitialCalibrationChartForLegacyPoints(tankId, c.var.user!.user.id);
+    if(shift.status==='OPEN')await pumpRepo.ensureInitialCalibrationChartForLegacyPoints(tankId, c.var.user!.user.id);
     const grossResult = await TankCalibrationService.convertDipToVolume(db, tankId, productDipMilli, shift.status==='CLOSED' && tankSnap.calibrationChartId ? {chartId:tankSnap.calibrationChartId} : undefined);
     grossObservedVolumeMilliunits = grossResult.calculatedVolumeMilliunits;
     calibrationChartId = grossResult.calibrationChartId;

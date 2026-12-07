@@ -1,0 +1,37 @@
+name: Release historical receipt-only correction
+# D1 read-only compatibility retry: verify protected tables one at a time.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-historical-receipt-corrections.yml'
+permissions:
+  contents: read
+concurrency:
+  group: iocl-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    name: Verify additive 0051 and deploy production Worker
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install reviewed dependencies
+        run: bun install --frozen-lockfile
+      - name: Check schema rehearsal, receipt and finance regressions
+        run: |
+          bun run typecheck
+          bun test --timeout 15000 tests/historicalReceiptCorrectionsMigration.test.ts tests/historicalReceiptCorrections.test.ts tests/deferredShiftReceiptsMigration.test.ts tests/deferredShiftReceipts.test.ts tests/dailyFuelOperations.test.ts tests/fuelReceiptCompletionAndShiftClose.test.ts tests/financeWorkflow.test.ts tests/operationsUiClarity.test.ts
+          bun run build
+      - name: Guarded production migration and Worker deployment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node scripts/release/release-historical-receipt-corrections.mjs
+      - name: Report verified release
+        if: success()
+        run: echo 'Additive migration 0051 and recovery point verified; protected data counts unchanged; Worker deployed.' >> "$GITHUB_STEP_SUMMARY"
