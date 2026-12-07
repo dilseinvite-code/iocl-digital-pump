@@ -28,6 +28,7 @@ import { commandAttention, outletHierarchy, scopeLabel } from '../utils/commandC
 import { operationalShiftClosure } from '../utils/dsrReportLayout';
 import { parseMilliunits, formatMilliunits } from '../../shared/precision';
 import { displayDsrProductMetric, displayDsrTotalMetric, displayNozzleMeterMetric, getTankSaveErrorGuidance } from '../utils/dailyReadingPresentation';
+import { receiptWorkstream } from '../utils/receiptWorkstream';
 import { getShiftCloseErrorGuidance } from '../utils/shiftCloseFeedback';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
 import {
@@ -1242,15 +1243,21 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     activeShiftSummary.openingTankReadings>=activeShiftSummary.expectedTanks &&
     activeShiftSummary.closingTankReadings>=activeShiftSummary.expectedTanks &&
     activeShiftSummary.nozzleMeterReadings+activeShiftSummary.unavailableNozzles>=activeShiftSummary.expectedNozzles;
-  const deferredReceiptPending=summary?.shifts.some(s=>s.deferredReceiptStatus==='PENDING'||s.deferredReceiptStatus==='REVIEW_REQUIRED');
-  const newClosure=summary?.deferredReceiptClosureAvailable===true && summary.shifts.some(s=>s.deferredReceiptStatus||s.status==='OPEN');
-  const totalClosed=allOperationallyClosed && !deferredReceiptPending && summary?.financialReconciliationStatus==='COMPLETED';
-  const statusCards=summary ? [
-    {label:'Operational DSR',status:workflowStatus?dsrStatusLabel(workflowStatus.operational):badge.label,description:'Fuel readings, receipts, calibration and stock reconciliation.',icon:FileSpreadsheet,color:'blue',testId:'operational-dsr-status'},
-    {label:newClosure?'Daily readings':'Shift closure',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed daily readings are locked.',icon:Lock,color:'indigo'},
-    ...(newClosure?[{label:'Fuel receipt & decantation',status:summary.shifts.some(s=>s.deferredReceiptStatus==='REVIEW_REQUIRED')?'REVIEW REQUIRED':deferredReceiptPending?'PENDING':openCount?'IN PROGRESS':'COMPLETED',description:'Record multiple deliveries and approve stock separately in Fuel Receipts.',icon:Calculator,color:'blue'}]:[]),
+  const receiptStatus=summary?receiptWorkstream(summary):null;
+  const canViewReceipts=hasPermission(PERMISSIONS.TANK_STOCK_READ)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ);
+  const openReceiptWork=()=>{
+    if(navigationBusy)return;
+    if(activeWorkspace){followTask('fuel-receipts');return;}
+    if(hasUnsaved&&!window.confirm('Some entries or notes are unsaved. Leave this workspace without saving them?'))return;
+    remember({outletId:selectedOutletId,businessDate,shiftId:null});
+    navigate('fuel-receipts');
+  };
+  const statusCards=summary&&receiptStatus ? [
+    {label:'Daily readings',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed daily readings are locked.',icon:Lock,color:'indigo',testId:'daily-readings-status'},
+    {label:'Fuel Receipt & Decantation',status:receiptStatus.status,description:receiptStatus.description,icon:Fuel,color:'cyan',testId:'receipt-workstream-status'},
     {label:'Financial reconciliation',status:workflowStatus?dsrStatusLabel(workflowStatus.financial):'STATUS UNAVAILABLE',description:'Collections and accounts are tracked separately.',icon:Wallet,color:'green',testId:'financial-reconciliation-status'},
-    ...(newClosure?[{label:'Overall shift closure',status:totalClosed?'CLOSED':'PENDING',description:'All daily readings, receipts and finance must be complete.',icon:Lock,color:'indigo'}]:[]),
+    {label:'Overall shift closure',status:receiptStatus.overall,description:'All applicable daily readings, receipts and finance must be complete. Historical shifts retain their saved closure.',icon:Lock,color:'indigo',testId:'overall-shift-status'},
+    {label:'Operational DSR',status:workflowStatus?dsrStatusLabel(workflowStatus.operational):badge.label,description:'Fuel readings, receipts, calibration and stock reconciliation.',icon:FileSpreadsheet,color:'blue',testId:'operational-dsr-status'},
   ] : [];
 
   return (
@@ -1374,7 +1381,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                 <div className="dc-hero-tag"><CalendarDays size={14} aria-hidden="true"/> {businessDate} · {summary.shiftsCount} recorded shift{summary.shiftsCount!==1?'s':''}</div>
                 <div className="dc-hero-title">
                   <div>
-                    <h2>{summary.shiftsCount===0?'Start daily operations':allOperationallyClosed?(newClosure&&!totalClosed?'Daily readings closed · final closure pending':'Recorded shifts closed'):'Daily shift workspace'}</h2>
+                    <h2>{summary.shiftsCount===0?'Start daily operations':allOperationallyClosed?(receiptStatus?.overall==='PENDING'?'Daily readings closed · final closure pending':'Recorded shifts closed'):'Daily shift workspace'}</h2>
                     <p>{selectedOutlet?.name || 'Selected outlet'} · RO {selectedOutlet?.roCode || '—'}{openCount>0?' · '+openCount+' shift(s) open':''}</p>
                   </div>
                   <div className="dc-hero-art" aria-hidden="true"><Fuel size={68} strokeWidth={1.4}/></div>
@@ -1424,11 +1431,11 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
           </div>
 
           <section aria-label="Independent DSR and financial reconciliation" className="dc-status-section">
-            <div className="dc-section-heading"><div><span className="dc-eyebrow"><span/> BUSINESS-DAY OVERVIEW</span><h2>{newClosure?'Independent workstreams & final closure':'Three independent statuses'}</h2><p>Fuel reporting, shift closure and finance are tracked separately across recorded shifts.</p></div></div>
+            <div className="dc-section-heading"><div><span className="dc-eyebrow"><span/> BUSINESS-DAY OVERVIEW</span><h2>Independent workstreams &amp; final closure</h2><p>Daily readings, fuel delivery approval and finance are separate operations. The DSR remains available for review.</p></div></div>
             <div className="dc-status-grid">
               {statusCards.map(({label,status,description,icon:Icon,color,testId})=><div key={label} data-testid={testId==='operational-dsr-status'?'daily-overall-status':undefined} className="dc-status-card" data-color={color}>
                 <span className="dc-card-icon"><Icon size={21} aria-hidden="true"/></span>
-                <div className="dc-status-copy"><h3>{label}</h3><StatusPill status={status} testId={testId}/><p>{description}</p></div>
+                <div className="dc-status-copy"><h3>{label}</h3><StatusPill status={status} testId={testId}/><p>{description}</p>{testId==='receipt-workstream-status'&&canViewReceipts&&<button type="button" className="mt-2 inline-flex items-center gap-1 rounded-lg border border-[#B6D7E5] bg-white px-3 py-2 text-xs font-bold text-[#17365D] disabled:opacity-50" disabled={navigationBusy} onClick={openReceiptWork}>Open receipt workspace <ArrowUpRight size={14}/></button>}</div>
               </div>)}
             </div>
             <div className="dc-finance-note"><FileSpreadsheet size={17} aria-hidden="true"/><span>The DSR is available while finance is pending. Receipt approval is required before stock reconciliation is final; operational completion does not certify financial reconciliation.</span></div>
@@ -1649,7 +1656,8 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                       <strong>{task.label}</strong><small>{task.subtitle}</small>
                     </a>;
                   })}
-                  {hasPermission(PERMISSIONS.TANK_STOCK_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('stock-ops')} className="dc-task-tile" data-color="cyan"><span className="dc-card-icon"><Fuel size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Fuel receipts</strong><small>Same shift · tanker &amp; decantation</small></button>}
+                  {hasPermission(PERMISSIONS.TANK_STOCK_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('stock-ops')} className="dc-task-tile" data-color="cyan"><span className="dc-card-icon"><Fuel size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Tank stock &amp; reconciliation</strong><small>Same shift · opening / closing dips</small></button>}
+                  {canViewReceipts && <button type="button" disabled={navigationBusy} onClick={()=>followTask('fuel-receipts')} className="dc-task-tile" data-color="cyan"><span className="dc-card-icon"><Fuel size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Fuel Receipt &amp; Decantation</strong><small>Independent tanker delivery &amp; approval</small></button>}
                   {hasPermission(PERMISSIONS.FINANCIAL_RECONCILIATION_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('financials')} className="dc-task-tile" data-color="green"><span className="dc-card-icon"><Wallet size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Collections &amp; finance</strong><small>Same shift · payments &amp; reconciliation</small></button>}
                   <button type="button" onClick={() => setViewMode('DSR')} className="dc-task-tile" data-color="orange">
                     <span className="dc-card-icon"><FileSpreadsheet size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/>

@@ -44,6 +44,7 @@ import { stockStageOrder, tankDipCoverage, filterStockReceipts, isFinalizedRecei
 import { PERMISSIONS } from '../../shared/constants';
 import { getLocalDateInputValue, getLocalDateTimeInputValue } from '../../shared/utils/dateUtils';
 import {consumeWorkspaceSection} from '../components/layout/workspaceTaskCatalog';
+import { receiptShiftStatus, receiptWorkQueue } from '../utils/receiptWorkstream';
 import { outletHierarchy, scopeLabel } from '../utils/commandCentre';
 
 export interface ReceiptLineReadiness {
@@ -337,7 +338,7 @@ interface LineDipFormState {
   temperature: string;
 }
 
-export const StockOperationsPage: React.FC = () => {
+export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOnly=false}) => {
   const { activeOutletId, accessibleOutlets: outlets, setActiveOutletId } = useActiveOutlet();
   const selectedOutletId = activeOutletId || '';
   const setSelectedOutletId = setActiveOutletId;
@@ -354,6 +355,7 @@ export const StockOperationsPage: React.FC = () => {
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<StockStage>('RECEIPTS');
   useEffect(()=>{
+    if(receiptOnly){setActiveTab('RECEIPTS');consumeWorkspaceSection('fuel-receipts',['RECEIPTS']);return;}
     const allowed=['OPENING','RECEIPTS','CLOSING','RECONCILIATION'] as const;
     const pick=(section:string|null)=>{
       if(section&&allowed.includes(section as typeof allowed[number]))setActiveTab(section as StockStage);
@@ -365,7 +367,7 @@ export const StockOperationsPage: React.FC = () => {
     };
     window.addEventListener('iocl:workspace-task',handle);
     return ()=>window.removeEventListener('iocl:workspace-task',handle);
-  },[]);
+  },[receiptOnly]);
   const [receiptFilter,setReceiptFilter]=useState<ReceiptFilter>('PENDING');
   const [receiptSearch,setReceiptSearch]=useState('');
   const [showDipForm,setShowDipForm]=useState(false);
@@ -1058,6 +1060,7 @@ export const StockOperationsPage: React.FC = () => {
 
   const selectedOutlet = outlets.find(outlet => outlet.id === selectedOutletId);
   const receiptPending = shiftReceiptSummary.pendingReceipts.length;
+  const workQueue=receiptWorkQueue(shifts,selectedOutletId);
   const stockAttention = !currentShift
     ? {tone:'info',title:'Choose an operational shift',detail:'Select a verified shift to view its saved stock and receipt records.'}
     : receiptPending > 0
@@ -1073,12 +1076,12 @@ export const StockOperationsPage: React.FC = () => {
       <header className="dc-heading">
         <div>
           <p className="dc-eyebrow"><span/> INDIANOIL WORKSPACE / DAILY WORK</p>
-          <h1>Stock &amp; Fuel Receipt Operations</h1>
-          <p className="dc-muted">Tank stock dips, tanker receipts, quality density verification and authoritative reconciliation.</p>
+          <h1>{receiptOnly?'Fuel Receipt & Decantation':'Stock & Fuel Receipt Operations'}</h1>
+          <p className="dc-muted">{receiptOnly?'Independent tanker deliveries, receiving tanks, density & decantation, and final receipt approval. Work can remain pending after daily readings close.':'Tank stock dips, tanker receipts, quality density verification and authoritative reconciliation.'}</p>
         </div>
         <button type="button"
           disabled={workflowBusy}
-          onClick={() => { if(selectedShiftId)loadShiftData(selectedShiftId);else loadShifts(selectedOutletId); }}
+          onClick={async () => { if(receiptOnly){await loadShifts(selectedOutletId,selectedShiftId||undefined);if(selectedShiftId&&selectedRef.current===selectedShiftId)await loadShiftData(selectedShiftId);}else if(selectedShiftId)loadShiftData(selectedShiftId);else loadShifts(selectedOutletId); }}
           className="stock-refresh px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -1119,13 +1122,18 @@ export const StockOperationsPage: React.FC = () => {
             >
               {shifts.length === 0 ? <option value="">{shiftListLoading?'Loading shifts…':'No shifts available'}</option> :
                 <><option value="">Choose shift</option>{shifts.map(s => (
-                  <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId} ({s.deferredReceiptStatus==='PENDING'?'READINGS CLOSED · RECEIPTS PENDING':s.deferredReceiptStatus==='REVIEW_REQUIRED'?'RECEIPTS REVIEW REQUIRED':s.status})</option>
+                  <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId} ({receiptOnly?receiptShiftStatus(s):s.deferredReceiptStatus==='PENDING'?'READINGS CLOSED · RECEIPTS PENDING':s.deferredReceiptStatus==='REVIEW_REQUIRED'?'RECEIPTS REVIEW REQUIRED':s.status})</option>
                 ))}</>}
             </select>
           </div>
         </div>
       </section>
 
+      {receiptOnly&&<section aria-label="Receipt work queue" className="dc-panel p-4">
+        <div className="dc-section-heading"><div><p className="dc-eyebrow"><span/> INDEPENDENT WORKSTREAM</p><h2>Open &amp; pending receipt shifts</h2><p>Choose the shift that the delivery actually occurred in. Selecting a shift does not open or change it.</p></div><span className="stock-step-counter">{shiftListLoading?'Loading…':workQueue.length+' to review'}</span></div>
+        {!shiftListLoading&&workQueue.length===0?<p className="text-sm text-slate-600">No open or receipt-pending shifts in the loaded list. Historical records can be viewed below.</p>:<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">{workQueue.map(s=><button key={s.id} type="button" disabled={workflowBusy} onClick={()=>{setErrorMsg(null);chooseShift(s);}} aria-pressed={s.id===selectedShiftId} className={'min-w-0 rounded-lg border p-3 text-left text-sm font-semibold disabled:opacity-50 '+(s.id===selectedShiftId?'border-[#17365D] bg-blue-50':'border-slate-200 bg-white')}><div>{s.businessDate} · {s.shiftTemplateName||s.shiftTemplateCode||s.shiftTemplateId}</div><div className="mt-1 text-xs text-amber-800">{receiptShiftStatus(s)}</div></button>)}</div>}
+        {currentShift&&currentShift.status!=='OPEN'&&!currentShift.deferredReceiptStatus&&<p role="status" className="mt-3 rounded-lg bg-slate-100 p-3 text-sm text-slate-700">Historical shift: daily readings and receipts are locked. No separate receipt approval was recorded. Select an open or receipt-pending shift above to enter a delivery.</p>}
+      </section>}
       <div className="dc-hero-grid">
         <section className="dc-hero" aria-label="Current stock shift">
           <div className="dc-hero-content">
@@ -1140,6 +1148,7 @@ export const StockOperationsPage: React.FC = () => {
             <div className="stock-hero-footer">
               <span className="stock-shift-status" data-tone={currentShift?.status==='OPEN'?'open':'neutral'}>{currentShift?.status==='OPEN'?<Clock size={13}/>:currentShift?<Lock size={13}/>:<Clock size={13}/>} {currentShift?.overallClosureStatus==='PENDING'?'READINGS CLOSED · FINAL PENDING':currentShift?.overallClosureStatus==='REVIEW_REQUIRED'?'REVIEW REQUIRED':currentShift?.status || (shiftListLoading||loading?'LOADING':'NO SHIFT SELECTED')}</span>
               {currentShift && receipts.length > 0 && <span className="stock-hero-receipts">{shiftReceiptSummary.completedCount + shiftReceiptSummary.cancelledCount}/{shiftReceiptSummary.totalReceipts} receipts finalised</span>}
+              {receiptOnly&&<button type="button" disabled={workflowBusy} onClick={()=>{if(currentShift)remember(toWorkbenchSelection(currentShift));navigate('stock-ops');}} className="stock-back-link"><Droplets size={14}/> View tank stock</button>}
               {hasPermission(PERMISSIONS.SHIFTS_READ) && <button type="button" disabled={workflowBusy} onClick={()=>{if(currentShift)goBackToShift();else navigate('daily-ops');}} className="stock-back-link"><ArrowLeft size={14}/> Return to shift workbench</button>}
             </div>
           </div>
@@ -1150,7 +1159,7 @@ export const StockOperationsPage: React.FC = () => {
             <div><div className="dc-attention-kicker">STOCK ATTENTION</div><p className="dc-attention-context">Selected outlet · selected shift</p></div>
           </div>
           <h3>{stockAttention.title}</h3><p>{stockAttention.detail}</p>
-          <div className="dc-attention-footer"><ShieldAlert size={15}/><span>Stock indicators are not financial approval or shift-close clearance.</span></div>
+          <div className="dc-attention-footer"><ShieldAlert size={15}/><span>{receiptOnly?'Receipt work is independent of daily readings and finance.':'Stock indicators are not financial approval or shift-close clearance.'}</span></div>
         </section>
       </div>
       {/* Error & Success Messages */}
@@ -1168,7 +1177,7 @@ export const StockOperationsPage: React.FC = () => {
       )}
 
       {/* Operational stages are navigation, not required gates. Show their purpose at a glance. */}
-      <section aria-label="Stock operations sections" className="dc-panel stock-workflow">
+      {!receiptOnly&&<section aria-label="Stock operations sections" className="dc-panel stock-workflow">
         <div className="dc-section-heading">
           <div><p className="dc-eyebrow"><span/> WORKFLOW</p><h2>Stock workflow</h2><p>Choose an applicable task for this shift. Saved progress is shown below; this is not a shift-close clearance.</p></div>
           <span className="stock-step-counter">Current task · {stageIndex+1} of {stockStageOrder.length}</span>
@@ -1194,13 +1203,13 @@ export const StockOperationsPage: React.FC = () => {
           );
         })}
         </div>
-      </section>
+      </section>}
 
       {/* Read-only record counts from the currently selected operational shift. */}
       {!currentShift && <p role="status" className="dc-panel stock-empty"><ClipboardList size={22} aria-hidden="true"/><span>{loading||shiftListLoading?'Loading the selected shift…':shifts.length===0?'No shifts recorded for this outlet. Open a shift in Shift & Readings to enter stock or fuel receipts.':'Select a verified shift to view saved stock and receipts.'}</span></p>}
       {currentShift && <section aria-label="Shift stock snapshot" className="dc-panel stock-overview">
         <div className="dc-section-heading">
-          <div><h2>Shift stock overview</h2><p>Current records for the selected shift — no sample data</p></div>
+          <div><h2>{receiptOnly?'Receipt overview':'Shift stock overview'}</h2><p>Current records for the selected shift — no sample data</p></div>
           <span className="stock-step-counter">Saved shift records</span>
         </div>
         <div className="stock-overview-grid">
@@ -1370,6 +1379,7 @@ export const StockOperationsPage: React.FC = () => {
             )}
           </div>
 
+              {receiptOnly&&currentShift.status==='OPEN'&&<div className="dc-panel p-4"><strong>Receipt work — PENDING</strong><p className="text-sm text-slate-600">Add or complete deliveries whenever they occur. After daily readings close, the authorized manager can approve all deliveries or confirm no delivery and save final stock. Finance is a separate operation.</p></div>}
               {deferredReceiptPending && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div><strong>Fuel receipt &amp; decantation — PENDING</strong><p className="text-sm text-slate-600">Daily readings are locked. Add each delivery, complete tank dips, and approve all receipts. Stock reconciliation remains provisional until approval.</p></div>
                 {hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ)&&<button type="button" disabled={workflowBusy||!shiftReceiptSummary.allReceiptsFinalized} onClick={approveReceiptWork} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{receiptApprovalBusy?'Approving...':receipts.length?'Approve receipts & final stock':'Confirm no delivery & final stock'}</button>}
@@ -1751,7 +1761,7 @@ export const StockOperationsPage: React.FC = () => {
         </div>
       )}
 
-      {currentShift&&<div className="dc-panel stock-task-footer"><button type="button" disabled={workflowBusy||stageIndex===0} onClick={()=>changeStage(stockStageOrder[stageIndex-1])} className="text-sm font-semibold text-[#17365D] disabled:opacity-40"><ArrowLeft size={14}/> Previous task</button><span className="text-xs text-slate-500">{stageLabels[activeTab]} · {stageIndex+1} of 4</span>{stageIndex<stockStageOrder.length-1?<button type="button" disabled={workflowBusy} onClick={()=>changeStage(stockStageOrder[stageIndex+1])} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Next: {stageLabels[stockStageOrder[stageIndex+1]]} <ArrowRight size={14}/></button>:hasPermission(PERMISSIONS.SHIFTS_READ)?<button type="button" disabled={workflowBusy} onClick={goBackToShift} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Return to shift workbench</button>:<span/>}</div>}
+      {!receiptOnly&&currentShift&&<div className="dc-panel stock-task-footer"><button type="button" disabled={workflowBusy||stageIndex===0} onClick={()=>changeStage(stockStageOrder[stageIndex-1])} className="text-sm font-semibold text-[#17365D] disabled:opacity-40"><ArrowLeft size={14}/> Previous task</button><span className="text-xs text-slate-500">{stageLabels[activeTab]} · {stageIndex+1} of 4</span>{stageIndex<stockStageOrder.length-1?<button type="button" disabled={workflowBusy} onClick={()=>changeStage(stockStageOrder[stageIndex+1])} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Next: {stageLabels[stockStageOrder[stageIndex+1]]} <ArrowRight size={14}/></button>:hasPermission(PERMISSIONS.SHIFTS_READ)?<button type="button" disabled={workflowBusy} onClick={goBackToShift} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Return to shift workbench</button>:<span/>}</div>}
 
       {/* Manage Fuel Receipt Lifecycle & Decantation Modal */}
       {managingReceipt && managingReceiptReadiness && (

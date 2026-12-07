@@ -1,0 +1,27 @@
+import type { DailyFuelSummary, OperationalShift } from '../../shared/types';
+
+/** Presentation of verified server status; never infer approval from an empty receipt list. */
+export function receiptWorkstream(summary: Pick<DailyFuelSummary,'shifts'|'shiftsCount'|'deferredReceiptClosureAvailable'|'financialReconciliationStatus'>) {
+  const shifts=summary.shifts;
+  if (!summary.shiftsCount) return {status:'NOT STARTED',description:'Open a shift to record deliveries. No separate approval has been started.',overall:'NOT STARTED'};
+  const legacy=shifts.filter(s=>s.status!=='OPEN'&&!s.deferredReceiptStatus);
+  const active=shifts.filter(s=>s.status==='OPEN'||s.deferredReceiptStatus);
+  if(!active.length && legacy.length===summary.shiftsCount) {
+    return {status:'HISTORICAL · READ-ONLY',description:'These shifts were closed without separate receipt approval. Saved deliveries are available for review; no reopening or backfilled approval.',overall:summary.financialReconciliationStatus==='COMPLETED'?'CLOSED':'PENDING'};
+  }
+  if(shifts.some(s=>s.deferredReceiptStatus==='REVIEW_REQUIRED'))return {status:'REVIEW REQUIRED',description:'Receipt approval requires authorized review. Do not retry until the saved status is verified.',overall:'REVIEW REQUIRED'};
+  if(!summary.deferredReceiptClosureAvailable || shifts.length!==summary.shiftsCount) return {status:'STATUS UNAVAILABLE',description:'Independent receipt status could not be verified. Refresh saved records before closing.',overall:'STATUS UNAVAILABLE'};
+  if(shifts.some(s=>s.status==='OPEN'||s.deferredReceiptStatus==='PENDING'))return {status:'PENDING',description:'Record each tanker delivery, complete dips and approve receipts or confirm no delivery separately.',overall:'PENDING'};
+  if(active.every(s=>s.deferredReceiptStatus==='COMPLETED'))return {status:'COMPLETED',description:legacy.length?'Independent receipt approvals complete; historical shifts remain read-only.':'Receipt approval complete and final stock saved.',overall:summary.financialReconciliationStatus==='COMPLETED'?'CLOSED':'PENDING'};
+  return {status:'STATUS UNAVAILABLE',description:'Receipt approval status could not be verified.',overall:'STATUS UNAVAILABLE'};
+}
+
+export function receiptShiftStatus(shift: Pick<OperationalShift,'status'|'deferredReceiptStatus'>): string {
+  if(shift.deferredReceiptStatus==='REVIEW_REQUIRED') return 'REVIEW REQUIRED';
+  if(shift.deferredReceiptStatus==='PENDING') return 'RECEIPTS PENDING';
+  if(shift.deferredReceiptStatus==='COMPLETED') return 'RECEIPTS APPROVED';
+  return shift.status==='OPEN'?'OPEN · RECEIPTS PENDING':'HISTORICAL · READ-ONLY';
+}
+export function receiptWorkQueue(shifts: OperationalShift[],outletId:string) {
+  return shifts.filter(s=>s.outletId===outletId&&(s.status==='OPEN'||s.deferredReceiptStatus==='PENDING'||s.deferredReceiptStatus==='REVIEW_REQUIRED'));
+}
