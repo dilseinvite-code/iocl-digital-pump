@@ -4,7 +4,7 @@ import app from '../src/worker/app';
 import { createLocalD1Database } from '../src/db/localD1';
 import { getDb } from '../src/db';
 import { seedDatabase } from '../src/db/seed';
-import { OUTLET_MANAGER_PERMISSION_CODES, OUTLET_MANAGER_FINANCE_PERMISSION_CODES } from '../src/shared/constants';
+import { OUTLET_MANAGER_PERMISSION_CODES, OUTLET_MANAGER_FINANCE_PERMISSION_CODES, CSP_MANAGER_WORKFORCE_PERMISSION_CODES } from '../src/shared/constants';
 import { ScopeService } from '../src/worker/services/scopeService';
 
 describe('Dealer and CSP subordinate outlet managers',()=>{
@@ -30,7 +30,7 @@ describe('Dealer and CSP subordinate outlet managers',()=>{
     env={DB:db,DOCUMENTS_BUCKET:{}}; const res=await login('admin@iocl.in');expect(res.status).toBe(200);admin=res.cookie;
   });
   afterEach(()=>{db?.close();for(const suffix of ['','-wal','-shm'])try{fs.unlinkSync(file+suffix)}catch{}});
-  it('installs both roles, in branch order, with parent-subset grants plus explicit finance delegation',async()=>{
+  it('installs both roles, in branch order, with parent-subset grants plus explicit finance and CSP workforce delegation',async()=>{
     const roles=(await request('/roles')).json.data;
     for(const [role,parent] of [['DEALER_MANAGER','DEALER'],['CSP_MANAGER','CSP']]){
       const child=roles.find((r:any)=>r.code===role),p=roles.find((r:any)=>r.code===parent);
@@ -40,8 +40,15 @@ describe('Dealer and CSP subordinate outlet managers',()=>{
       expect(payrollGrants).toEqual(role==='CSP_MANAGER'?['payroll.prepare','payroll.read']:[]);
       const grants=child.permissions.map((v:any)=>v.code).filter((v:string)=>!v.startsWith('payroll.'));
       expect(grants).toContain('outlets.read');expect(grants).toContain('meter_readings.write');
-      expect(grants.every((v:any)=>(OUTLET_MANAGER_PERMISSION_CODES as readonly string[]).includes(v)
-        && (p.permissions.some((a:any)=>a.code===v) || (OUTLET_MANAGER_FINANCE_PERMISSION_CODES as readonly string[]).includes(v)))).toBe(true);
+      expect(grants.every((v:any)=>((OUTLET_MANAGER_PERMISSION_CODES as readonly string[]).includes(v)
+        && (p.permissions.some((a:any)=>a.code===v) || (OUTLET_MANAGER_FINANCE_PERMISSION_CODES as readonly string[]).includes(v)))
+        || (role==='CSP_MANAGER' && (CSP_MANAGER_WORKFORCE_PERMISSION_CODES as readonly string[]).includes(v)))).toBe(true);
+      for(const permission of CSP_MANAGER_WORKFORCE_PERMISSION_CODES) {
+        if(role==='CSP_MANAGER')expect(grants).toContain(permission);
+        else expect(grants).not.toContain(permission);
+      }
+      expect(grants).not.toContain('hr.staff.write');
+      expect(grants).not.toContain('hr.manpower.write');
       for(const permission of OUTLET_MANAGER_FINANCE_PERMISSION_CODES) expect(grants).toContain(permission);
       for(const restricted of ['bank_deposits.write','cash_handover.acknowledge','product_prices.write','credit_parties.write']) expect(grants).not.toContain(restricted);
       expect(grants).not.toContain('users.create');expect(grants).not.toContain('hierarchy.write');expect(grants).not.toContain('bank_deposits.verify');

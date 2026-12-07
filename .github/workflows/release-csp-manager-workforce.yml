@@ -1,0 +1,36 @@
+name: Release CSP Manager workforce permissions
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-csp-manager-workforce.yml'
+      - 'migrations/additive/0052_csp_manager_workforce.sql'
+      - 'scripts/release/grant-csp-manager-workforce.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: iocl-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Test scope, create-only permissions, roster workflow and additive migration
+        run: |
+          bun run typecheck
+          bun test --timeout 15000 tests/cspManagerWorkforce.test.ts tests/outletManagerRoles.test.ts tests/hrWorkforceRoster.test.ts tests/hrFrontendLogic.test.ts tests/hrNozzleAssignments.test.ts tests/security.test.ts
+          bun run build
+      - name: Deploy Worker and apply only verified CSP Manager RBAC grants
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node scripts/release/grant-csp-manager-workforce.mjs
+      - name: Report verified release
+        if: success()
+        run: echo 'CSP Manager now has workforce access, employee creation and roster management within assigned outlets. Other role grants and operational records unchanged.' >> "$GITHUB_STEP_SUMMARY"

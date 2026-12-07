@@ -173,6 +173,7 @@ export const PERMISSIONS = {
   PAYROLL_HEAD_APPROVE: 'payroll.head.approve',
   PAYROLL_STATE_APPROVE: 'payroll.state.approve',
   HR_STAFF_WRITE: 'hr.staff.write',
+  HR_STAFF_CREATE: 'hr.staff.create',
   HR_MANPOWER_WRITE: 'hr.manpower.write',
   HR_ROSTER_WRITE: 'hr.roster.write',
 
@@ -221,6 +222,12 @@ export const OUTLET_MANAGER_FINANCE_PERMISSION_CODES = [
   PERMISSIONS.CASH_HANDOVER_READ, PERMISSIONS.CASH_HANDOVER_WRITE,
   PERMISSIONS.BANK_DEPOSITS_READ, PERMISSIONS.PRODUCT_PRICES_READ,
   PERMISSIONS.CREDIT_PARTIES_READ, PERMISSIONS.SHIFTS_CLOSE,
+] as const;
+
+// Explicit CSP-manager-only workforce delegation. Create employee profiles
+// without granting the broad staff/designation update permission.
+export const CSP_MANAGER_WORKFORCE_PERMISSION_CODES = [
+  PERMISSIONS.HR_READ, PERMISSIONS.HR_STAFF_CREATE, PERMISSIONS.HR_ROSTER_WRITE,
 ] as const;
 
 // Other manager grants remain limited to their parent's approved operational

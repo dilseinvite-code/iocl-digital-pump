@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Next } from 'hono';
 import { getDb } from '../../db';
 import { HrRepository } from '../repositories/hrRepository';
 import { OutletRepository } from '../repositories/outletRepository';
@@ -380,7 +380,10 @@ hrRoutes.get(
 // 6. Create staff profile for outlet
 hrRoutes.post(
   '/outlets/:outletId/hr/staff',
-  requirePermission(PERMISSIONS.HR_STAFF_WRITE) as any,
+  // Scope-checked staff creation is the only endpoint accepting the create-only grant.
+  ((c: AppContext, next: Next) => requirePermission(
+    c.var.user?.permissions.includes(PERMISSIONS.HR_STAFF_CREATE)
+      ? PERMISSIONS.HR_STAFF_CREATE : PERMISSIONS.HR_STAFF_WRITE)(c, next)) as any,
   async (c: AppContext) => {
     const outletId = c.req.param('outletId')!;
     const user = c.var.user!.user;
