@@ -35,7 +35,7 @@ describe('Connected shift workbench',()=>{
     const dsr=fs.readFileSync('src/frontend/pages/DsrReportsPage.tsx','utf8');
     expect(app).toContain('ShiftWorkbenchProvider');
     expect(app).toContain('key={activeOutletId}');
-    for(const p of ['stock-ops','financials','dsr-reports'])expect(daily).toContain("followTask('"+p+"')");
+    for(const p of ['stock-ops','fuel-receipts','financials','dsr-reports'])expect(daily).toContain("followTask('"+p+"')");
     expect(stock).toContain("selectedRef.current===shiftId");
     expect(finance).toContain("selectedRef.current===selectedShiftId");
     expect(stock).toContain('Return to shift workbench');

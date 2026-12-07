@@ -117,7 +117,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   // Permission-aware shortcuts use the same tab IDs and authorization gates as the sidebar.
   const tasks = [
     { id: 'daily-ops', label: 'Shift & Readings', description: 'Open shifts, enter tank dips and nozzle meters, review stock and close shifts.', icon: ClipboardList, permission: PERMISSIONS.SHIFTS_READ, group: 'daily' },
-    { id: 'stock-ops', label: 'Fuel Receipts', description: 'Receive tankers, record decantation and verify stock.', icon: Fuel, permission: PERMISSIONS.TANK_STOCK_READ, group: 'daily' },
+    { id: 'fuel-receipts', label: 'Fuel Receipt & Decantation', description: 'Record tanker deliveries and independently approve pending receipt work.', icon: Fuel, permission: PERMISSIONS.TANK_STOCK_READ, group: 'daily' },
+    { id: 'stock-ops', label: 'Tank Stock & Reconciliation', description: 'Review opening and closing dips, tank stock and reconciliation.', icon: Layers, permission: PERMISSIONS.TANK_STOCK_READ, group: 'daily' },
     { id: 'financials', label: 'Collections & Finance', description: 'Record collections, handovers, deposits and reconciliation.', icon: Wallet, permission: PERMISSIONS.FINANCIAL_RECONCILIATION_READ, group: 'daily' },
     { id: 'cng-ops', label: 'CNG Operations', description: 'Manage CNG logs and readings.', icon: Fuel, permission: PERMISSIONS.CNG_OPERATIONS_READ, group: 'daily' },
     { id: 'lube-ops', label: 'Lube Operations', description: 'Manage lubricant inventory and sales.', icon: Layers, permission: PERMISSIONS.LUBE_OPERATIONS_READ, group: 'daily' },
@@ -132,8 +133,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     { id: 'outlets', label: 'Retail Outlets', description: 'Find outlets and manage assignments.', icon: Building2, permission: PERMISSIONS.OUTLETS_READ, group: 'setup' },
     { id: 'pump-infra', label: 'Pump Infrastructure', description: 'Tanks, nozzles, dispensers and calibration.', icon: Wrench, permission: PERMISSIONS.TANKS_READ, group: 'setup' },
     { id: 'products', label: 'Product Catalog', description: 'Maintain product masters.', icon: Layers, permission: PERMISSIONS.PRODUCTS_READ, group: 'setup' },
-  ].filter(task => hasPermission(task.permission as PermissionCode) && (task.id !== 'dsr-reports' || canViewDaily));
-  const tones: Record<string,string> = {'daily-ops':'blue','stock-ops':'blue','financials':'green','cng-ops':'cyan','lube-ops':'indigo','dsr-reports':'orange','reports':'orange','documents':'purple','equipment-ops':'slate','utilities-ops':'amber','hr-workforce':'indigo','municipal-taxes':'amber','nfr-ops':'purple','outlets':'blue','pump-infra':'cyan','products':'indigo'};
+  ].filter(task => hasPermission(task.permission as PermissionCode) && (task.id !== 'dsr-reports' || canViewDaily) && (task.id !== 'fuel-receipts' || (hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&canViewDaily)));
+  const tones: Record<string,string> = {'daily-ops':'blue','stock-ops':'blue','fuel-receipts':'cyan','financials':'green','cng-ops':'cyan','lube-ops':'indigo','dsr-reports':'orange','reports':'orange','documents':'purple','equipment-ops':'slate','utilities-ops':'amber','hr-workforce':'indigo','municipal-taxes':'amber','nfr-ops':'purple','outlets':'blue','pump-infra':'cyan','products':'indigo'};
   const taskCard = (task: typeof tasks[number]) => {
     const Icon = task.icon;
     return <button key={task.id} type="button" disabled={!onNavigate}
@@ -144,7 +145,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
       <ArrowUpRight className="cc-tile-arrow" size={18} aria-hidden="true"/>
     </button>;
   };
-  const featuredIds=['stock-ops','financials','dsr-reports','documents','pump-infra','equipment-ops'];
+  const featuredIds=['fuel-receipts','financials','dsr-reports','documents','pump-infra','equipment-ops'];
   const featured=featuredIds.flatMap(id=>tasks.filter(task=>task.id===id));
   const attention=summary ? commandAttention(summary) : null;
   const attentionTask=attention ? tasks.find(task=>task.id===attention.action) : undefined;

@@ -442,9 +442,10 @@ async function main(){
       await savedStock.getByText('25,000 L',{exact:true}).waitFor();
       auth.permissions.splice(5);
       await page.goto(base+'/daily-operations');
-      await page.getByRole('heading',{name:'Three independent statuses',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Independent workstreams & final closure',exact:true}).waitFor();
       assert.equal((await page.getByTestId('operational-dsr-status').textContent()).trim(),'COMPLETED');
       assert.equal((await page.getByTestId('financial-reconciliation-status').textContent()).trim(),'PENDING');
+      assert.equal((await page.getByTestId('receipt-workstream-status').textContent()).trim(),'HISTORICAL · READ-ONLY','Closed legacy shift must show an honest receipt workstream status');
       await page.getByRole('heading',{name:'Shift workbench',exact:true}).waitFor();
       assert(await page.getByRole('button',{name:'Compute Stock Reconciliation',exact:true}).isDisabled(),'Closed shift must remain read-only');
       assert.equal(await page.getByTestId('close-operational-shift').count(),0,'Closed shift must not offer close again');
@@ -616,6 +617,26 @@ async function main(){
       await stockTasks.getByRole('button',{name:/Opening Stock/}).click();
       await page.getByRole('heading',{name:'Opening Tank Stock Dips',exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:/Record opening dip/}).count(),0,'Deferred receipt work unlocked frozen daily readings');
+      // Receipt-only route: no sequential stock task, selected history remains locked, pending work is easy to find.
+      await page.goto(base+'/fuel-receipts');
+      await page.getByRole('heading',{name:'Fuel Receipt & Decantation',exact:true}).waitFor();
+      const queue=page.getByRole('region',{name:'Receipt work queue'});
+      const receiptSelect=page.getByRole('combobox',{name:'Operational Shift',exact:true});
+      await queue.getByRole('button',{name:/RECEIPTS PENDING/}).first().waitFor();
+      await receiptSelect.selectOption(dsrShift.id);
+      await queue.getByText(/Historical shift: daily readings and receipts are locked/).waitFor();
+      assert.equal(await page.getByRole('button',{name:'New Fuel Receipt',exact:true}).count(),0,'Historical receipt workspace must stay read-only');
+      assert.equal(await page.getByRole('region',{name:'Stock operations sections'}).count(),0,'Independent receipt view still exposes sequential stock stages');
+      assert.equal(await page.getByRole('button',{name:'Previous task',exact:true}).count(),0);
+      await queue.getByRole('button',{name:/2000-01-04/}).click();
+      await page.getByText('Fuel receipt & decantation — PENDING',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'New Fuel Receipt',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Confirm no delivery & final stock',exact:true}).waitFor();
+      for(const [w,h] of [[320,640],[390,844],[768,1024],[1440,900]])await checkViewport(w,h);
+      await checkViewport(390,844);
+      await capture('independent-receipt-queue-mobile',queue);
+      await capture('independent-receipt-approval-mobile',page.locator('.stock-task-content').first());
+      await checkViewport(1440,900);
       // CNG command centre: verified saved readings, read-only historical shift and editable open shift.
       cngUi=true;
       auth.permissions.push('cng_operations.write');

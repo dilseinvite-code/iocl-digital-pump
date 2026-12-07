@@ -42,6 +42,7 @@ const ROUTE_TAB_MAP: Record<string, string> = {
   '/workforce': 'hr-workforce',
   '/payroll': 'payroll',
   '/stock': 'stock-ops',
+  '/fuel-receipts': 'fuel-receipts',
   '/cng': 'cng-ops',
   '/lube': 'lube-ops',
   '/equipment': 'equipment-ops',
@@ -122,6 +123,7 @@ function MainAppContent() {
       'hr-workforce': PERMISSIONS.HR_READ,
       payroll: PERMISSIONS.PAYROLL_READ,
       'stock-ops': PERMISSIONS.TANK_STOCK_READ,
+      'fuel-receipts': PERMISSIONS.TANK_STOCK_READ,
       'cng-ops': PERMISSIONS.CNG_OPERATIONS_READ,
       'lube-ops': PERMISSIONS.LUBE_OPERATIONS_READ,
       'equipment-ops': PERMISSIONS.EQUIPMENT_READ,
@@ -140,7 +142,7 @@ function MainAppContent() {
     };
 
     const requiredPerm = tabToPermMap[activeTab];
-    if ((requiredPerm && !hasPermission(requiredPerm)) || (activeTab === 'dsr-reports' && !hasPermission(PERMISSIONS.SHIFTS_READ))) {
+    if ((requiredPerm && !hasPermission(requiredPerm)) || (activeTab === 'dsr-reports' && !hasPermission(PERMISSIONS.SHIFTS_READ)) || (activeTab === 'fuel-receipts' && (!hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ) || !hasPermission(PERMISSIONS.SHIFTS_READ)))) {
       handleSetActiveTab('dashboard');
     }
   }, [activeTab, userCtx, hasPermission]);
@@ -177,6 +179,7 @@ function MainAppContent() {
         {activeTab === 'hr-workforce' && <WorkforceOperationsPage />}
         {activeTab === 'payroll' && <PayrollPage />}
         {activeTab === 'stock-ops' && <OutletScopedPage><StockOperationsPage /></OutletScopedPage>}
+        {activeTab === 'fuel-receipts' && <OutletScopedPage><StockOperationsPage receiptOnly /></OutletScopedPage>}
         {activeTab === 'cng-ops' && <OutletScopedPage><CngOperationsPage /></OutletScopedPage>}
         {activeTab === 'lube-ops' && <OutletScopedPage><LubeOperationsPage /></OutletScopedPage>}
         {activeTab === 'equipment-ops' && <EquipmentOperationsPage />}

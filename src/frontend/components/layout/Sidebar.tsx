@@ -67,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   },[mobileOpen]);
   const navigationGroups = [
     { id: 'overview', label: 'Home', ids: ['dashboard'] },
-    { id: 'operations', label: 'Daily Work', ids: ['daily-ops', 'stock-ops', 'cng-ops', 'lube-ops'] },
+    { id: 'operations', label: 'Daily Work', ids: ['daily-ops', 'fuel-receipts', 'stock-ops', 'cng-ops', 'lube-ops'] },
     { id: 'finance', label: 'Finance & Reports', ids: ['financials', 'dsr-reports', 'reports'] },
     { id: 'compliance', label: 'Compliance & Outlet Support', ids: ['documents', 'equipment-ops', 'utilities-ops', 'hr-workforce', 'payroll', 'municipal-taxes', 'nfr-ops'] },
     { id: 'setup', label: 'Outlet Setup', ids: ['outlets', 'products', 'pump-infra'] },
@@ -120,8 +120,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       perm: PERMISSIONS.HR_READ,
     },
     {
-      id: 'stock-ops',
+      id: 'fuel-receipts',
       label: 'Fuel Receipt & Decantation',
+      icon: Fuel,
+      perm: PERMISSIONS.TANK_STOCK_READ,
+    },
+    {
+      id: 'stock-ops',
+      label: 'Tank Stock & Reconciliation',
       icon: Droplets,
       perm: PERMISSIONS.TANK_STOCK_READ,
     },
@@ -223,11 +229,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  const filteredNav = navItems.filter(item => (item.perm === null || hasPermission(item.perm as PermissionCode)) && (item.id !== 'dsr-reports' || hasPermission(PERMISSIONS.SHIFTS_READ)));
+  const filteredNav = navItems.filter(item => (item.perm === null || hasPermission(item.perm as PermissionCode)) && (item.id !== 'dsr-reports' || hasPermission(PERMISSIONS.SHIFTS_READ)) && (item.id !== 'fuel-receipts' || (hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&hasPermission(PERMISSIONS.SHIFTS_READ))));
   const searchAliases: Record<string,string> = {
     dashboard: 'executive dashboard home daily work desk',
     'daily-ops': 'daily operations dsr tank dips nozzle readings shift closing',
-    'stock-ops': 'stock decantation fuel receipt tanker',
+    'stock-ops': 'tank dips stock reconciliation opening closing',
+    'fuel-receipts': 'stock decantation fuel receipt tanker pending approvals',
     'financials': 'financials sales revenue cash bank credit payment price',
     'dsr-reports': 'daily sales report pdf historical week month date',
     'reports': 'monthly reports outlet performance pdf',
