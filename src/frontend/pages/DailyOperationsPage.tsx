@@ -1064,8 +1064,13 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         method: 'POST', body: JSON.stringify({confirm: true,deferReceipts}),
       });
       if (!res.success) {
-        setPageError(getShiftCloseErrorGuidance(res.error));
+        // Refresh authoritative status first: loadBootstrap clears pageError on entry.
+        // Preserve the rejection reason so the operator knows what needs correction.
+        const guidance = getShiftCloseErrorGuidance(res.error);
         await loadBootstrap(selectedOutletId, businessDate, true);
+        if (mounted.current && scopeRef.current.outletId === selectedOutletId && scopeRef.current.date === businessDate) {
+          setPageError(guidance);
+        }
         return;
       }
       await loadBootstrap(selectedOutletId, businessDate, true);
@@ -1498,7 +1503,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       )}
 
       {pageError && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-800 flex items-center justify-between">
+        <div role="alert" className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-800 flex items-center justify-between">
           <span>{pageError}</span>
           <button
             type="button"
