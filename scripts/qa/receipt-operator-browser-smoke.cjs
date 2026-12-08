@@ -57,11 +57,13 @@ const fmt=n=>(n/1000).toFixed(3);
  await dialog.getByLabel('Actual arrival date & time').fill('2026-12-01T10:00');
  await dialog.getByLabel('Yes, verified').check();
  await dialog.getByRole('button',{name:'Next: allocate fuel'}).click();
- await dialog.getByLabel('Tank',{exact:true}).selectOption('t1');
+ await dialog.getByRole('heading',{name:'Which tanks received fuel?'}).waitFor();
+ const receivingTanks=dialog.locator('.receipt-allocation select');
+ await receivingTanks.first().selectOption('t1');
  await dialog.getByLabel('Quantity allocated (L)').fill('8000');
  await dialog.getByRole('button',{name:'Add another receiving tank'}).click();
- assert.equal(await dialog.getByLabel('Tank',{exact:true}).nth(1).locator('option[value="t1"]').count(),0);
- await dialog.getByLabel('Tank',{exact:true}).nth(1).selectOption('t2');
+ assert.equal(await receivingTanks.nth(1).locator('option[value="t1"]').count(),0);
+ await receivingTanks.nth(1).selectOption('t2');
  await dialog.getByLabel('Quantity allocated (L)').nth(1).fill('6000');
  await dialog.getByText('14000.000 L',{exact:true}).first().waitFor();
  for(const width of [320,390,1440]){
@@ -90,7 +92,7 @@ const fmt=n=>(n/1000).toFixed(3);
  await dialog.getByRole('button',{name:'Next tank'}).click();
  await enter(true,'500','2026-12-01T10:06');
  await enter(false,'1100','2026-12-01T11:01');
- const quality=dialog.locator('.receipt-quality').filter({has:dialog.getByText('Density & temperature',{exact:false})}).first();
+ const quality=dialog.locator('.receipt-quality').filter({hasText:'Density & temperature'}).first();
  await quality.locator('summary').click();
  await quality.getByLabel('Observed density (kg/m³)').fill('750.2');
  await quality.getByLabel('Invoice density (kg/m³)').fill('750.6');
@@ -106,5 +108,9 @@ const fmt=n=>(n/1000).toFixed(3);
  assert.equal(receipts[0].status,'COMPLETED');assert.equal(receipts.length,1);assert.equal(readings.length,4);assert.equal(writes.filter(w=>w.p===prefix+'/fuel-receipts').length,1);
  assert.equal(errors.length,0,errors.join('\n'));
  console.log('PASS: two tanks, one invoice, no duplicate selection, actual dated dips, resume, density normalization, completion, separate approval, responsive modal.');
+ }catch(error){
+  const page=browser.contexts()[0]?.pages()[0];
+  if(page)console.error('Receipt dialog at failure:',await page.getByRole('dialog').innerText({timeout:1000}).catch(()=>'(no dialog)'));
+  throw error;
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
