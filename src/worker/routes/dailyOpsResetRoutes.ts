@@ -42,7 +42,7 @@ function mapServiceErrorToHttp(err: unknown): {
   return {
     status: 500,
     code: 'RESET_WORKFLOW_ERROR',
-    message: raw || 'Unexpected error in Daily Operations Test Data Reset workflow.',
+    message: /FOREIGN KEY|constraint|SQLITE_CONSTRAINT/i.test(raw) ? 'Reset could not complete because linked data or a database protection rule blocked the transaction. Recheck the selected records and review the backup/audit history.' : 'Reset could not complete. Use Check Data and review the backup/audit history before retrying.',
   };
 }
 
@@ -357,6 +357,7 @@ dailyOpsResetRoutes.post('/admin/daily-ops-reset/streamlined-delete', async (c: 
         attestConfirmedUatTestData: Boolean(body.attestConfirmedUatTestData),
         reviewNotes: body.reviewNotes || body.justification,
         deletionReason: body.deletionReason || body.reason,
+        expectedInventory: body.expectedInventory,
         actor: { userId: user.id, name: user.name, email: user.email },
         ipAddress: c.req.header('cf-connecting-ip') || null,
         userAgent: c.req.header('user-agent') || null,

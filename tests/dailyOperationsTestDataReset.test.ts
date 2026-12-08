@@ -1604,6 +1604,41 @@ describe('Controlled Reset of Pre-Go-Live Daily Operations Test Data (COCO 22 â€
     expect(restoredPreview.summaryCounts.totalAffectedRecords).toBe(37);
   });
 
+  it('backs up, resets and restores completed/pending deferred workstreams without affecting other dates', async () => {
+    const id='shift-coco22-2026-10-23', id2='shift-coco22-2026-11-07';
+    const outside='shift-coco22-after-2026-11-08';
+    const time='2026-11-08T14:00:00.000Z';
+    const run=(sql:string,...args:any[])=>localD1.prepare(sql).bind(...args).run();
+    const all=async(sql:string)=>(await localD1.prepare(sql).all()).results;
+    await run("INSERT INTO deferred_shift_finance VALUES (?,?,?,?,'COMPLETED',?,?,?)",id,COCO22_ID,time,'user-admin','sfr-coco22-1023-1',time,'user-admin');
+    for(const shift of [id2,outside]) await run("INSERT INTO deferred_shift_finance (operational_shift_id,outlet_id,operational_closed_at,operational_closed_by_user_id) VALUES (?,?,?,?)",shift,COCO22_ID,time,'user-admin');
+    await run("INSERT INTO deferred_shift_receipts VALUES (?,?,'COMPLETED',NULL,?,?)",id,COCO22_ID,time,'user-admin');
+    for(const shift of [id2,outside]) await run("INSERT INTO deferred_shift_receipts (operational_shift_id,outlet_id) VALUES (?,?)",shift,COCO22_ID);
+    const beforeFinance=await all('SELECT * FROM deferred_shift_finance ORDER BY operational_shift_id');
+    const beforeReceipts=await all('SELECT * FROM deferred_shift_receipts ORDER BY operational_shift_id');
+    const actor={userId:'user-admin',name:'Administrator',email:'admin@iocl.in'};
+    const scope={outletId:COCO22_ID,fromBusinessDate:TARGET_FROM,toBusinessDate:TARGET_TO,actor};
+    const preview=await DailyOperationsTestDataResetService.generateDryRunPreview(db,scope);
+    expect(preview.inventoryByTable.deferred_shift_finance.count).toBe(2);
+    expect(preview.inventoryByTable.deferred_shift_receipts.count).toBe(2);
+    expect(preview.summaryCounts.totalAffectedRecords).toBe(41);
+    const base={...scope,confirmationPhrase:'RESET COCO TEST DATA',confirmIrreversibleReset:true,confirmClosedShiftReset:true,attestConfirmedUatTestData:true,reviewNotes:'Confirmed fixture UAT test entries only'};
+    await expect(DailyOperationsTestDataResetService.executeStreamlinedReset(localD1,db,r2Bucket as any,{...base,expectedInventory:{...preview.inventoryByTable,deferred_shift_finance:{count:0,recordIds:[]}}})).rejects.toThrow('SCOPE_DRIFT_DETECTED');
+    expect(await all('SELECT * FROM deferred_shift_finance ORDER BY operational_shift_id')).toEqual(beforeFinance);
+    await run("UPDATE deferred_shift_receipts SET receipt_status='FINALIZING',claim_at=? WHERE operational_shift_id=?",time,id2);
+    await expect(DailyOperationsTestDataResetService.generateDryRunPreview(db,scope)).rejects.toThrow('Receipt approval is in progress');
+    await run("UPDATE deferred_shift_receipts SET receipt_status='PENDING',claim_at=NULL WHERE operational_shift_id=?",id2);
+    const result=await DailyOperationsTestDataResetService.executeStreamlinedReset(localD1,db,r2Bucket as any,{...base,expectedInventory:preview.inventoryByTable});
+    expect(result.totalDeletedRecords).toBe(41);
+    expect(result.postResetVerification.readyForFreshShiftCreation).toBe(true);
+    expect((await all('SELECT * FROM deferred_shift_finance')).map((r:any)=>r.operational_shift_id)).toEqual([outside]);
+    expect((await all('SELECT * FROM deferred_shift_receipts')).map((r:any)=>r.operational_shift_id)).toEqual([outside]);
+    const restore=await DailyOperationsTestDataResetService.restoreFromBackup(localD1,db,r2Bucket as any,{backupId:result.backupId,restoreReason:'Restore fixture records',actor});
+    expect(restore.totalRestoredRecords).toBe(41);
+    expect(await all('SELECT * FROM deferred_shift_finance ORDER BY operational_shift_id')).toEqual(beforeFinance);
+    expect(await all('SELECT * FROM deferred_shift_receipts ORDER BY operational_shift_id')).toEqual(beforeReceipts);
+  });
+
   it('6. Streamlined Admin Deletion Workflow: Check Data -> Automated Backup & Single Confirmation -> "Data Reset Successfully â€” 0 Records Remaining" & "No Data to Delete"', async () => {
     const { cookie: adminCookie } = await loginAs('admin@iocl.in');
     const { cookie: dealerCookie } = await loginAs('dealer.parkstreet@iocl.in');

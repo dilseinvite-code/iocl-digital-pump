@@ -144,7 +144,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
 
   // Step 5: Execute Streamlined Deletion
   const handleConfirmStreamlinedDelete = async () => {
-    if (!preview) return;
+    if (!preview || isDeleting || !canConfirmModal || errorMessage) return;
 
     setIsDeleting(true);
     setErrorMessage(null);
@@ -158,6 +158,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
         confirmationPhrase: confirmPhraseInput.trim(),
         confirmIrreversibleReset: confirmIrreversibleCheck,
         confirmClosedShiftReset: true,
+        expectedInventory: preview.inventoryByTable,
         attestConfirmedUatTestData: attestUatCheck,
         reviewNotes: reviewNotesInput.trim(),
         deletionReason:
@@ -175,10 +176,13 @@ export const DailyOperationsTestDataResetPanel: React.FC<
 
     setShowConfirmModal(false);
     setLatestBackupId(res.data.backupId);
-    setResetSuccessMessage('Data Reset Successfully — 0 Records Remaining');
-
-    // Refresh data check to reflect 0 records remaining
+    // Refresh, then report the verified result rather than assuming zero.
     await handleCheckData();
+    if (res.data.postResetVerification?.readyForFreshShiftCreation) {
+      setResetSuccessMessage('Data Reset Successfully — 0 Records Remaining');
+    } else {
+      setErrorMessage('Reset executed, but verification did not confirm clearance. Review Check Data and the audit history before retrying.');
+    }
     if (onResetCompleted) {
       onResetCompleted();
     }
@@ -252,7 +256,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
 
   const totalShifts = preview?.summaryCounts.operationalShifts ?? 0;
   const totalRecords = preview?.summaryCounts.totalAffectedRecords ?? 0;
-  const isZeroRecords = hasChecked && totalShifts === 0 && totalRecords === 0;
+  const isZeroRecords = hasChecked && !!preview && totalShifts === 0 && totalRecords === 0;
   const hasLockedShifts = (preview?.summaryCounts.lockedShifts ?? 0) > 0;
   const hasBlockers = Boolean(preview && preview.blockers && preview.blockers.length > 0);
 
@@ -523,7 +527,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
                         {preview.summaryCounts.totalAffectedRecords}
                       </div>
                       <div className="text-[10px] font-mono text-amber-800 mt-0.5">
-                        All 17 shift-linked tables
+                        {Object.keys(preview.inventoryByTable).length} checked tables, including deferred workstreams
                       </div>
                     </div>
                   </div>
@@ -696,7 +700,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
           data-testid="streamlined-delete-confirm-modal"
         >
-          <div className="bg-white border-2 border-red-500 rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div role="dialog" aria-modal="true" aria-label="Confirm Permanent Test Data Deletion" className="bg-white border-2 border-red-500 rounded-2xl shadow-2xl max-w-xl w-full max-h-[95dvh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="bg-red-600 px-5 py-4 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -708,6 +712,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
               <button
                 type="button"
                 onClick={() => setShowConfirmModal(false)}
+                disabled={isDeleting}
                 data-testid="cancel-delete-modal-btn"
                 className="text-white/80 hover:text-white"
               >
@@ -715,7 +720,11 @@ export const DailyOperationsTestDataResetPanel: React.FC<
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs">
+            {errorMessage && <div role="alert" data-testid="reset-modal-error" className="shrink-0 border-b border-red-300 bg-red-50 text-red-900 px-4 py-3 text-sm font-semibold max-h-[24vh] overflow-y-auto">
+              {errorMessage}
+              <p className="mt-1 text-xs font-normal">Close this dialog and use Check Data to verify the current records before retrying.</p>
+            </div>}
+            <div className="p-5 space-y-4 min-h-0 flex-1 overflow-y-auto text-xs">
               {/* Irreversible Warning Box */}
               <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-900 space-y-1.5">
                 <div className="font-bold flex items-center gap-1.5 text-xs text-red-950">
@@ -752,7 +761,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
                 <div className="flex justify-between">
                   <span className="text-slate-500">Total Dependent Records:</span>
                   <span className="font-bold text-red-700">
-                    {preview.summaryCounts.totalAffectedRecords} records across 17 tables
+                    {preview.summaryCounts.totalAffectedRecords} records across {Object.values(preview.inventoryByTable).filter(t=>t.count>0).length} populated tables
                   </span>
                 </div>
               </div>
@@ -860,7 +869,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
               <button
                 type="button"
                 onClick={handleConfirmStreamlinedDelete}
-                disabled={!canConfirmModal || isDeleting}
+                disabled={!canConfirmModal || isDeleting || !!errorMessage}
                 data-testid="confirm-delete-test-data-btn"
                 className="px-4 py-2 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-xs"
               >

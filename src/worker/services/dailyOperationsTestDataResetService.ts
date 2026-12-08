@@ -1,3 +1,5 @@
+import { deferredFinanceAvailable } from './deferredShiftFinance';
+import { deferredReceiptsAvailable } from './deferredReceiptAccess';
 import { cngWorkstreamsAvailable } from './cngWorkstreamService';
 import { and, eq, gte, inArray, lte, ne, asc, desc, sql } from 'drizzle-orm';
 import { AppDatabase } from '../../db';
@@ -274,6 +276,8 @@ export interface DailyOperationsResetBackupPayload {
     cng_pressure_readings: any[];
     lube_shift_sales: any[];
     idempotency_keys: any[];
+    deferred_shift_finance?: ResetMarkerRow[];
+    deferred_shift_receipts?: ResetMarkerRow[];
   };
   sha256Checksum: string;
   r2ObjectKey: string | null;
@@ -302,6 +306,28 @@ export interface DailyOperationsResetApprovalRecord {
   status: 'APPROVED' | 'EXECUTED';
   executedAt?: string | null;
   executionAuditId?: string | null;
+}
+
+// Deferred markers are part of the shift and are backed up/restored exactly.
+// Raw SQLite columns keep their original storage values (including nullable fields).
+type ResetMarkerRow = { id: string; operational_shift_id: string; outlet_id: string; [column: string]: string | null };
+const MARKER_COLUMNS = {
+  deferred_shift_finance: ['operational_shift_id','outlet_id','operational_closed_at','operational_closed_by_user_id','finance_status','financial_reconciliation_id','financial_closed_at','financial_closed_by_user_id'],
+  deferred_shift_receipts: ['operational_shift_id','outlet_id','receipt_status','claim_at','receipt_closed_at','receipt_closed_by_user_id'],
+} as const;
+type MarkerTable = keyof typeof MARKER_COLUMNS;
+
+function markerDelete(d1: D1Database, table: MarkerTable, row: ResetMarkerRow) {
+  const columns = MARKER_COLUMNS[table];
+  // Compare every backed-up value in the atomic batch; drift leaves the FK in
+  // place and the subsequent shift deletion fails/rolls back.
+  return d1.prepare('DELETE FROM '+table+' WHERE '+columns.map(col=>col+' IS ?').join(' AND '))
+    .bind(...columns.map(col=>row[col]));
+}
+function markerInsert(d1:D1Database, table:MarkerTable, row:ResetMarkerRow) {
+  const columns=MARKER_COLUMNS[table];
+  return d1.prepare('INSERT INTO '+table+' ('+columns.join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')')
+    .bind(...columns.map(col=>row[col]));
 }
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -498,6 +524,28 @@ export class DailyOperationsTestDataResetService {
       if(protectedShift)throw new Error('VALIDATION_ERROR:This range contains a configured CNG workstream. Reset is disabled to preserve CNG evidence.');
     }
 
+    const deferredFinance: ResetMarkerRow[] = shiftIds.length && await deferredFinanceAvailable(db)
+      ? await db.all<ResetMarkerRow>(sql`SELECT d.*,d.operational_shift_id AS id FROM deferred_shift_finance d
+        JOIN operational_shifts s ON s.id=d.operational_shift_id WHERE s.outlet_id=${outletId}
+        AND s.business_date BETWEEN ${fromBusinessDate} AND ${toBusinessDate} ORDER BY d.operational_shift_id`)
+      : [];
+    const deferredReceipts: ResetMarkerRow[] = shiftIds.length && await deferredReceiptsAvailable(db)
+      ? await db.all<ResetMarkerRow>(sql`SELECT d.*,d.operational_shift_id AS id FROM deferred_shift_receipts d
+        JOIN operational_shifts s ON s.id=d.operational_shift_id WHERE s.outlet_id=${outletId}
+        AND s.business_date BETWEEN ${fromBusinessDate} AND ${toBusinessDate} ORDER BY d.operational_shift_id`)
+      : [];
+    if ([...deferredFinance,...deferredReceipts].some(r=>r.outlet_id!==outletId)) {
+      throw new Error('VALIDATION_ERROR:Deferred workstream outlet mismatch. Reset blocked to preserve records.');
+    }
+    if (deferredReceipts.some(r=>r.receipt_status==='FINALIZING')) {
+      throw new Error('VALIDATION_ERROR:Receipt approval is in progress. Wait for it to finish before checking reset data again.');
+    }
+    if (shiftIds.length && (await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='historical_receipt_corrections'`)).length) {
+      const [correction]=await db.all(sql`SELECT c.id FROM historical_receipt_corrections c JOIN operational_shifts s ON s.id=c.operational_shift_id
+        WHERE s.outlet_id=${outletId} AND s.business_date BETWEEN ${fromBusinessDate} AND ${toBusinessDate} LIMIT 1`);
+      if(correction) throw new Error('VALIDATION_ERROR:This range contains a historical receipt correction. Reset is blocked to protect its audit history.');
+    }
+
     if (shiftIds.length === 0) {
       return {
         shifts: [],
@@ -518,6 +566,7 @@ export class DailyOperationsTestDataResetService {
         cngPressureReadings: [],
         lubeShiftSales: [],
         idempotencyKeys: [],
+        deferredFinance, deferredReceipts,
       };
     }
 
@@ -671,13 +720,11 @@ export class DailyOperationsTestDataResetService {
     ]);
 
     const receiptIds = fuelReceipts.map((r) => r.id);
-    const fuelReceiptTankLines =
-      receiptIds.length > 0
-        ? await db
-            .select()
-            .from(schema.fuelReceiptTankLines)
-            .where(inArray(schema.fuelReceiptTankLines.fuelReceiptId, receiptIds))
-        : [];
+    const fuelReceiptTankLines = [];
+    for(let i=0;i<receiptIds.length;i+=80){
+      fuelReceiptTankLines.push(...await db.select().from(schema.fuelReceiptTankLines)
+        .where(inArray(schema.fuelReceiptTankLines.fuelReceiptId,receiptIds.slice(i,i+80))));
+    }
 
     const allEntityIds = [
       ...shiftIds,
@@ -692,13 +739,13 @@ export class DailyOperationsTestDataResetService {
       ...lubeShiftSales.map((r) => r.id),
     ];
 
-    const idempotencyKeys =
-      allEntityIds.length > 0
-        ? await db
-            .select()
-            .from(schema.idempotencyKeys)
-            .where(inArray(schema.idempotencyKeys.entityId, allEntityIds))
-        : [];
+    const idempotencyKeys = [];
+    const uniqueEntityIds = [...new Set(allEntityIds)];
+    for(let i=0;i<uniqueEntityIds.length;i+=80){
+      idempotencyKeys.push(...await db.select().from(schema.idempotencyKeys)
+        .where(inArray(schema.idempotencyKeys.entityId,uniqueEntityIds.slice(i,i+80))));
+    }
+    idempotencyKeys.sort((a,b)=>a.id.localeCompare(b.id));
 
     return {
       shifts,
@@ -719,6 +766,7 @@ export class DailyOperationsTestDataResetService {
       cngPressureReadings,
       lubeShiftSales,
       idempotencyKeys,
+      deferredFinance, deferredReceipts,
     };
   }
 
@@ -902,6 +950,8 @@ export class DailyOperationsTestDataResetService {
       );
       const sLubeSales = scoped.lubeShiftSales.filter((r) => r.operationalShiftId === shift.id);
 
+      const sDeferredFinance=scoped.deferredFinance.filter(r=>r.id===shift.id);
+      const sDeferredReceipts=scoped.deferredReceipts.filter(r=>r.id===shift.id);
       const shiftBlockers: ResetBlockerItem[] = [];
 
       // 1. Check LOCKED shift
@@ -1057,7 +1107,7 @@ export class DailyOperationsTestDataResetService {
         sFinRecons.length +
         sCngLogs.length +
         sCngPressures.length +
-        sLubeSales.length;
+        sLubeSales.length + sDeferredFinance.length + sDeferredReceipts.length;
 
       return {
         shift: {
@@ -1122,6 +1172,8 @@ export class DailyOperationsTestDataResetService {
           cng_shift_logs: sCngLogs.map((r) => r.id),
           cng_pressure_readings: sCngPressures.map((r) => r.id),
           lube_shift_sales: sLubeSales.map((r) => r.id),
+          deferred_shift_finance: sDeferredFinance.map(r=>r.id),
+          deferred_shift_receipts: sDeferredReceipts.map(r=>r.id),
         },
         details: {
           tankReadings: sTankReadings.map((r) => ({
@@ -1281,6 +1333,8 @@ export class DailyOperationsTestDataResetService {
         count: scoped.lubeShiftSales.length,
         recordIds: scoped.lubeShiftSales.map((r) => r.id),
       },
+      deferred_shift_finance: {count:scoped.deferredFinance.length,recordIds:scoped.deferredFinance.map(r=>r.id)},
+      deferred_shift_receipts: {count:scoped.deferredReceipts.length,recordIds:scoped.deferredReceipts.map(r=>r.id)},
       idempotency_keys: {
         count: scoped.idempotencyKeys.length,
         recordIds: scoped.idempotencyKeys.map((r) => r.id),
@@ -1543,6 +1597,8 @@ export class DailyOperationsTestDataResetService {
       cng_pressure_readings: scoped.cngPressureReadings,
       lube_shift_sales: scoped.lubeShiftSales,
       idempotency_keys: scoped.idempotencyKeys,
+      deferred_shift_finance: scoped.deferredFinance,
+      deferred_shift_receipts: scoped.deferredReceipts,
     };
 
     const byTable: Record<string, { count: number; recordIds: string[] }> = {};
@@ -1568,7 +1624,7 @@ export class DailyOperationsTestDataResetService {
 
     const backupPayload: DailyOperationsResetBackupPayload = {
       backupId,
-      schemaVersion: '0035_coco_compliance_records',
+      schemaVersion: '0050_deferred_shift_receipts',
       outlet: {
         id: outlet.id,
         roCode: outlet.roCode,
@@ -1975,7 +2031,7 @@ export class DailyOperationsTestDataResetService {
     }
 
     // Verify live record inventory matches backup inventory (excluding idempotency_keys which are auxiliary)
-    const coreTables = Object.keys(backup.inventory.byTable).filter(
+    const coreTables = [...new Set([...Object.keys(backup.inventory.byTable),...Object.keys(livePreview.inventoryByTable)])].filter(
       (t) => t !== 'idempotency_keys'
     );
     for (const table of coreTables) {
@@ -2135,7 +2191,7 @@ export class DailyOperationsTestDataResetService {
       );
     }
 
-    const coreTables = Object.keys(backup.inventory.byTable).filter(
+    const coreTables = [...new Set([...Object.keys(backup.inventory.byTable),...Object.keys(livePreview.inventoryByTable)])].filter(
       (t) => t !== 'idempotency_keys'
     );
     for (const table of coreTables) {
@@ -2196,6 +2252,11 @@ export class DailyOperationsTestDataResetService {
     for (const shift of orderedTargetShifts) {
       const shiftId = String(shift.id);
       const outletId = approval.outletId;
+
+      // Delete receipt marker first (FK to finance marker), then finance marker
+      // (FK to shift and financial reconciliation). Only exact backed-up values.
+      for(const r of (backup.tables.deferred_shift_receipts||[]).filter(r=>r.id===shiftId)) stmts.push(markerDelete(d1,'deferred_shift_receipts',r));
+      for(const r of (backup.tables.deferred_shift_finance||[]).filter(r=>r.id===shiftId)) stmts.push(markerDelete(d1,'deferred_shift_finance',r));
 
       // 1. Delete fuel_receipt_tank_lines referencing fuel_receipts of this shift
       // (must happen BEFORE tank_stock_readings due to pre_decant_reading_id / post_decant_reading_id FK!)
@@ -3139,6 +3200,10 @@ export class DailyOperationsTestDataResetService {
         );
       }
 
+      // Parent shift and its finance reconciliation have now been restored.
+      for(const r of (backup.tables.deferred_shift_finance||[]).filter(r=>r.id===shiftId)) stmts.push(markerInsert(d1,'deferred_shift_finance',r));
+      for(const r of (backup.tables.deferred_shift_receipts||[]).filter(r=>r.id===shiftId)) stmts.push(markerInsert(d1,'deferred_shift_receipts',r));
+
       // Restore shift status to its backed-up status if we temporarily inserted as OPEN
       if (initialInsertStatus !== s.status) {
         stmts.push(
@@ -3329,6 +3394,7 @@ export class DailyOperationsTestDataResetService {
       confirmIrreversibleReset: boolean;
       confirmClosedShiftReset?: boolean;
       attestConfirmedUatTestData?: boolean;
+      expectedInventory?: Record<string,{count:number;recordIds:string[]}>;
       reviewNotes?: string;
       deletionReason?: string;
       actor: { userId: string; name: string; email: string };
@@ -3371,6 +3437,20 @@ export class DailyOperationsTestDataResetService {
       throw new Error(
         'NO_SHIFTS_IN_SCOPE:No operational shifts exist in the selected outlet and business-date range to delete.'
       );
+    }
+
+    // A previously displayed preview is not authority to delete newly added records.
+    if (params.expectedInventory !== undefined) {
+      const expected=params.expectedInventory;
+      if(!expected || typeof expected!=='object' || Array.isArray(expected)) throw new Error('VALIDATION_ERROR:Invalid reset preview. Check Data again.');
+      const tables=new Set([...Object.keys(expected),...Object.keys(initialPreview.inventoryByTable)]);
+      for(const table of tables) {
+        const previous=expected[table], current=initialPreview.inventoryByTable[table];
+        if(!previous || !current || !Array.isArray(previous.recordIds) || previous.count!==current.count ||
+          JSON.stringify([...previous.recordIds].sort())!==JSON.stringify([...current.recordIds].sort())) {
+          throw new Error('SCOPE_DRIFT_DETECTED:Records changed since Check Data. Refresh the preview and review all affected records again.');
+        }
+      }
     }
 
     // Handle blockers
@@ -3463,8 +3543,8 @@ export class DailyOperationsTestDataResetService {
       backupSha256Checksum: backup.sha256Checksum,
       totalDeletedRecords: execution.totalDeletedRecords,
       postResetVerification: execution.postResetVerification,
-      remainingRecords: 0,
-      message: 'Data Reset Successfully — 0 Records Remaining',
+      remainingRecords: execution.postResetVerification.remainingDependentRecordsInRange,
+      message: execution.postResetVerification.readyForFreshShiftCreation ? 'Data Reset Successfully — 0 Records Remaining' : 'Reset executed, but final verification requires review.',
     };
   }
 }
