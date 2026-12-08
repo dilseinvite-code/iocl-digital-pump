@@ -7,12 +7,12 @@ export function receiptWorkstream(summary: Pick<DailyFuelSummary,'shifts'|'shift
   const legacy=shifts.filter(s=>s.status!=='OPEN'&&!s.deferredReceiptStatus);
   const active=shifts.filter(s=>s.status==='OPEN'||s.deferredReceiptStatus);
   if(!active.length && legacy.length===summary.shiftsCount) {
-    return {status:'HISTORICAL · READ-ONLY',description:'These shifts were closed without separate receipt approval. Saved deliveries are available for review; no reopening or backfilled approval.',overall:summary.financialReconciliationStatus==='COMPLETED'?'CLOSED':'PENDING'};
+    return {status:'HISTORICAL · READ-ONLY',description:'These shifts were closed without separate receipt approval. Saved deliveries are available for review; no reopening or backfilled approval.',overall:summary.financialReconciliationStatus==='COMPLETED'&&!shifts.some(s=>s.cngOperations?.status==='PENDING'&&s.cngOperations.supplyMode!=='LEGACY_MFM')?'CLOSED':'PENDING'};
   }
   if(shifts.some(s=>s.deferredReceiptStatus==='REVIEW_REQUIRED'))return {status:'REVIEW REQUIRED',description:'Receipt approval requires authorized review. Do not retry until the saved status is verified.',overall:'REVIEW REQUIRED'};
   if(!summary.deferredReceiptClosureAvailable || shifts.length!==summary.shiftsCount) return {status:'STATUS UNAVAILABLE',description:'Independent receipt status could not be verified. Refresh saved records before closing.',overall:'STATUS UNAVAILABLE'};
   if(shifts.some(s=>s.status==='OPEN'||s.deferredReceiptStatus==='PENDING'))return {status:'PENDING',description:'Record each tanker delivery, complete dips and approve receipts or confirm no delivery separately.',overall:'PENDING'};
-  if(active.every(s=>s.deferredReceiptStatus==='COMPLETED'))return {status:'COMPLETED',description:legacy.length?'Independent receipt approvals complete; historical shifts remain read-only.':'Receipt approval complete and final stock saved.',overall:summary.financialReconciliationStatus==='COMPLETED'?'CLOSED':'PENDING'};
+  if(active.every(s=>s.deferredReceiptStatus==='COMPLETED'))return {status:'COMPLETED',description:legacy.length?'Independent receipt approvals complete; historical shifts remain read-only.':'Receipt approval complete and final stock saved.',overall:summary.financialReconciliationStatus==='COMPLETED'&&!shifts.some(s=>s.cngOperations?.status==='PENDING'&&s.cngOperations.supplyMode!=='LEGACY_MFM')?'CLOSED':'PENDING'};
   return {status:'STATUS UNAVAILABLE',description:'Receipt approval status could not be verified.',overall:'STATUS UNAVAILABLE'};
 }
 

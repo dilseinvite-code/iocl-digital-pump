@@ -484,7 +484,7 @@ export const FinancialOperationsPage: React.FC = () => {
             >
               <option value="">{shiftListLoading?'Loading shifts…':'Select Shift...'}</option>
               {shiftsList.map(s => (
-                <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId} ({s.deferredFinancialStatus === 'PENDING' ? 'READINGS CLOSED · FINANCE PENDING' : s.overallClosureStatus === 'PENDING' ? 'FINANCE COMPLETE · RECEIPTS PENDING' : s.overallClosureStatus === 'REVIEW_REQUIRED' ? 'REVIEW REQUIRED' : s.status})</option>
+                <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId} ({s.deferredFinancialStatus === 'PENDING' ? 'READINGS CLOSED · FINANCE PENDING' : s.overallClosureStatus === 'PENDING' ? 'FINANCE COMPLETE · FINAL PENDING' : s.overallClosureStatus === 'REVIEW_REQUIRED' ? 'REVIEW REQUIRED' : s.status})</option>
               ))}
             </select>
 

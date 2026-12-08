@@ -8,6 +8,7 @@ import { PERMISSIONS } from '../../shared/constants';
 import type { DailyFuelSummary, OperationalShift } from '../../shared/types';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
 import { getLocalDateInputValue, getLocalMonthInputValue } from '../../shared/utils/dateUtils';
+import { formatPaiseToMoney } from '../../shared/financialUtils';
 import { formatMilliunits } from '../../shared/precision';
 import { dsrDates, dsrPeriodProducts, dsrProductColumns, dsrProductValues, type DsrPeriod } from '../utils/dsrReport';
 import { consolidateDsr, periodProductCells, periodProductHeaders, periodQuantity, type DsrReportFormat } from '../utils/dsrConsolidated';
@@ -192,6 +193,11 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
         {totals.length?<QuantityTable headers={['Product','Unit','Recorded days','Complete days','Recorded net sales','Coverage']} label="Product-wise net sales" minWidth={720} rows={totals.map(p=>[p.productCode+' — '+p.productName,p.unit,p.recordedDays+'/'+p.totalDays,p.completeDays+'/'+p.totalDays,p.recordedNetMilliunits===null?'Not recorded':formatMilliunits(p.recordedNetMilliunits),p.fullyRecorded?'Complete':'Incomplete subtotal'])}/>:<div className="ops-notice" data-tone="info"><Info size={16}/>No recorded product data for the selected dates.</div>}
       </section>}
 
+      {days.some(d=>d.cng)&&<section className="ops-panel p-4 sm:p-5 space-y-3">
+        <SectionTitle title="CNG sales — separate KG statement" description="Completed CNG shifts only. Pending entries are excluded, not treated as zero. Revenue uses the saved shift price."/>
+        <QuantityTable headers={['Business date','Shift','Supply mode','CNG status','Sales (kg)','Revenue (INR)']} label="CNG sales" minWidth={680} numericFrom={4}
+          rows={days.flatMap(d=>d.shifts.filter(s=>s.cngOperations).map(s=>[d.businessDate,String(s.shiftNumber),s.cngOperations!.supplyMode,s.cngOperations!.status,s.cngOperations!.netSalesKgMilliunits===null?'Not recorded':formatMilliunits(s.cngOperations!.netSalesKgMilliunits),s.cngOperations!.revenuePaise===null?'Not recorded':formatPaiseToMoney(s.cngOperations!.revenuePaise)]))}/>
+      </section>}
       <section className="ops-panel p-4 sm:p-5 space-y-3" aria-label="Day-wise DSR records">
         <SectionTitle title="Day-wise DSR records" description="Expand a recorded date to review its readings and optional export remarks. Consecutive no-entry dates are grouped, not omitted."/>
         <div className="flex flex-wrap gap-2 text-xs text-slate-600"><span className="font-semibold">Operational DSR</span> · <span>Shift closure</span> · <span>Financial reconciliation</span></div>

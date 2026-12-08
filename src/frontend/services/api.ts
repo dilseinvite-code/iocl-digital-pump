@@ -54,7 +54,7 @@ function isCacheableEndpoint(endpoint: string): boolean {
     endpoint.includes('/daily-operations') ||
     endpoint.includes('/fuel/daily-summary') ||
     endpoint.includes('/shifts') ||
-    endpoint.includes('/reports')
+    endpoint.includes('/reports') || endpoint.includes('/cng/')
   ) {
     return false;
   }

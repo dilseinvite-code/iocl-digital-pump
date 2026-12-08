@@ -1,0 +1,111 @@
+import {describe,it,expect,beforeEach,afterEach} from 'vitest';
+import {createLocalD1Database} from '../src/db/localD1';
+import {getDb} from '../src/db';
+import {seedDatabase} from '../src/db/seed';
+import * as schema from '../src/db/schema';
+import app from '../src/worker/app';
+import {validateCngEvidence,cngConfigInput} from '../src/worker/services/cngWorkstreamService';
+import type {CngEvidence} from '../src/shared/cngWorkstream';
+import {eq,and} from 'drizzle-orm';
+import bcrypt from 'bcryptjs';
+import {generateDsrPdf} from '../src/frontend/utils/dsrReportPdf';
+
+const outlet='/api/v1/outlets/ro-1001', day='2026-10-15';
+const meters=[{id:'M1',label:'CNG DU 1 / N1 & N2'},{id:'M2',label:'CNG DU 2 / N1'}];
+const evidence:CngEvidence={readings:[{meterId:'M1',openingKg:'100.500',closingKg:'150.750'},{meterId:'M2',openingKg:'200',closingKg:'225'}],gridIntakeKg:'',openingStockKg:'',closingStockKg:'',receipts:[],notes:''};
+describe('Independent CNG workstream',()=>{
+ let local:ReturnType<typeof createLocalD1Database>,token:string;
+ const call=async(path:string,method='GET',body?:unknown,auth=token)=>{
+  const res=await app.request(path,{method,headers:{Authorization:'Bearer '+auth,Origin:'http://localhost:3000','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)},{DB:local});
+  return {status:res.status,json:await res.json() as any};
+ };
+ const ok=async(path:string,method='GET',body?:unknown,status=200)=>{
+  const r=await call(path,method,body);expect(r.status,JSON.stringify(r.json)).toBe(status);return r.json.data;
+ };
+ beforeEach(async()=>{
+  local=createLocalD1Database(':memory:');const db=getDb(local);await seedDatabase(db);
+  const password=crypto.randomUUID()+'Aa!9',email='cng-'+crypto.randomUUID()+'@example.invalid';
+  await db.update(schema.users).set({email,passwordHash:bcrypt.hashSync(password,4)}).where(eq(schema.users.id,'user-admin'));
+  token=(await call('/api/v1/auth/login','POST',{email,password},'')).json.data.token;
+ });
+ afterEach(()=>local.close());
+ async function mapCng(){
+  await getDb(local).delete(schema.outletProductPrices).where(and(eq(schema.outletProductPrices.outletId,'ro-1001'),eq(schema.outletProductPrices.productId,'prod-cng')));
+  await getDb(local).insert(schema.outletProducts).values({id:'op-test-cng',outletId:'ro-1001',productId:'prod-cng',status:'ACTIVE',createdBy:'user-admin',createdAt:new Date().toISOString()});
+  await ok(outlet+'/product-prices','POST',{productId:'prod-cng',pricePaisePerUnit:'104.00',effectiveFrom:'2026-10-01'},201);
+ }
+ async function open(date=day){return ok(outlet+'/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date},201);}
+ async function fillLiquid(id:string){
+  const ws=(await ok(outlet+'/daily-operations?businessDate='+day)).shifts[0];
+  const tanks=ws.tanks.flatMap((t:any)=>['OPENING','CLOSING'].map(readingType=>({tankId:t.tankId,readingType,source:'MANUAL',productDipMm:'1000.000',waterDipMm:'0.000'})));
+  const nozzles=ws.nozzles.map((n:any)=>({nozzleId:n.nozzleId,openingTotalizer:n.suggestedOpeningTotalizer||'0.000',closingTotalizer:(Number(n.suggestedOpeningTotalizer||'0.000')+100).toFixed(3),testingQuantity:'0.000'}));
+  await ok('/api/v1/shifts/'+id+'/tank-readings/batch','POST',{readings:tanks});
+  await ok('/api/v1/shifts/'+id+'/readings/batch','POST',{readings:nozzles});
+ }
+ it('non-CNG outlet has no workstream and no CNG pending status',async()=>{
+  expect((await ok(outlet+'/cng/configuration')).applicable).toBe(false);
+  const s=await open();
+  expect(s.cngOperations).toBeUndefined();
+  expect(await ok('/api/v1/shifts/'+s.id+'/cng-workstream')).toBeNull();
+  expect((await ok(outlet+'/fuel/daily-summary?businessDate='+day)).cng).toBeUndefined();
+  expect((await call(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters,expectedUpdatedAt:null})).status).toBe(409);
+ });
+ it('attaches only the selected open shift, closes liquid independently, defers gas, uses fixed price and closes finance',async()=>{
+  await mapCng();const s=await open(),base='/api/v1/shifts/'+s.id;
+  expect(s.cngOperations.supplyMode).toBe('LEGACY_MFM');
+  await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters,expectedUpdatedAt:null});
+  expect((await call(base+'/cng-workstream/attach','POST',{confirm:true,outletId:'ro-1001',businessDate:'2026-10-16'})).status).toBe(400);
+  const w=await ok(base+'/cng-workstream/attach','POST',{confirm:true,outletId:'ro-1001',businessDate:day});
+  expect(w.supplyMode).toBe('PIPELINE');expect(w.pricePaisePerUnit).toBe(10400);
+  const draft={...evidence,readings:[evidence.readings[0],{meterId:'M2',openingKg:'200',closingKg:''}]};
+  expect((await call(base+'/cng-workstream','PUT',{revision:0,evidence:draft,finalize:true})).status).toBe(409);
+  const saved=await ok(base+'/cng-workstream','PUT',{revision:0,evidence:draft,finalize:false});
+  expect(saved.status).toBe('PENDING');expect(saved.netSalesKgMilliunits).toBeNull();
+  await fillLiquid(s.id);
+  const closed=await ok(base+'/close-operations','POST',{confirm:true,deferReceipts:true});
+  expect(closed.status).toBe('CLOSED');expect(closed.overallClosureStatus).toBe('PENDING');
+  expect((await call(base+'/finalize-finance','POST',{confirm:true,varianceReason:'Test reviewed'})).status).toBe(409);
+  const next=await open('2026-10-16');expect(next.cngOperations.supplyMode).toBe('PIPELINE');
+  expect((await ok('/api/v1/shifts/'+next.id+'/cng-workstream')).status).toBe('PENDING');
+  expect((await call(base+'/cng-workstream','PUT',{revision:0,evidence,finalize:true})).status).toBe(409);
+  const completed=await ok(base+'/cng-workstream','PUT',{revision:saved.revision,evidence,finalize:true});
+  expect(completed.netSalesKgMilliunits).toBe(75250);expect(completed.writable).toBe(false);
+  expect((await call(base+'/cng-workstream','PUT',{revision:completed.revision,evidence,finalize:true})).status).toBe(409);
+  const dsr=await ok(outlet+'/fuel/daily-summary?businessDate='+day);
+  expect(dsr.cng.netSalesKgMilliunits).toBe(75250);expect(dsr.cng.revenuePaise).toBe(782600);
+  expect(dsr.byProduct.some((p:any)=>p.productCode==='CNG')).toBe(false);
+  const pdf=await generateDsrPdf({outletName:'Local test outlet',roCode:'TEST',days:[dsr],generatedAt:new Date().toISOString(),generatedBy:'Test',periodLabel:'Daily'});
+  expect(new TextDecoder().decode(pdf.slice(0,4))).toBe('%PDF');
+  expect((await ok(outlet+'/cng/daily-summary?businessDate='+day)).totalMfmSalesKgMilliunits).toBe(75250);
+  expect(dsr.missingFields??[]).not.toContain('No opening tank reading');
+  await ok(base+'/finalize-finance','POST',{confirm:true,varianceReason:'Test reviewed'});
+  expect((await ok(base+'/finalize-receipts','POST',{confirm:true})).overallClosureStatus).toBe('CLOSED');
+  expect((await getDb(local).select().from(schema.cngShiftLogs)).length).toBe(0);
+ });
+ it('snapshots cascade setup and lets a scoped CSP manager finalize actual KG evidence',async()=>{
+  await mapCng();const conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'CASCADE',meters,expectedUpdatedAt:null});
+  const s=await open(),base='/api/v1/shifts/'+s.id;
+  expect(s.cngOperations.supplyMode).toBe('CASCADE');
+  const w=await ok(base+'/cng-workstream');
+  await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters:[meters[0]],expectedUpdatedAt:conf.updatedAt});
+  expect((await ok(base+'/cng-workstream')).meters).toEqual(meters);
+  const manager={empCode:'CNG-CSP',name:'Test CSP Manager',email:'cng-manager@example.invalid',phone:'1234567890',password:crypto.randomUUID()+'Aa!9',roleCodes:['CSP_MANAGER'],initialScope:{scopeLevel:'OUTLET',outletId:'ro-1001'}};
+  await ok('/api/v1/users','POST',manager,201);
+  const auth=(await call('/api/v1/auth/login','POST',{email:manager.email,password:manager.password},'')).json.data.token;
+  const cascade={...evidence,openingStockKg:'100',closingStockKg:'49.75',receipts:[{reference:'DEL-1',receivedKg:'25'}]};
+  const result=await call(base+'/cng-workstream','PUT',{revision:w.revision,evidence:cascade,finalize:true},auth);
+  expect(result.status,JSON.stringify(result.json)).toBe(200);
+  expect(result.json.data.status).toBe('COMPLETED');
+  expect(result.json.data.netSalesKgMilliunits).toBe(75250);
+  expect((await call('/api/v1/outlets/ro-1002/cng/configuration','GET',undefined,auth)).status).toBe(403);
+ });
+ it('validates cascade stock in KG and prohibits duplicate meters or receipts',()=>{
+  expect(cngConfigInput.safeParse({supplyMode:'PIPELINE',meters:[meters[0],{id:'m1',label:'different'}],expectedUpdatedAt:null}).success).toBe(false);
+  const cascade={...evidence,openingStockKg:'100',closingStockKg:'49.75',receipts:[{reference:'DEL-1',receivedKg:'25'}]};
+  expect(validateCngEvidence('CASCADE',meters,cascade,true).sales).toBe(75250);
+  expect(()=>validateCngEvidence('PIPELINE',meters,cascade,true)).toThrow();
+  expect(()=>validateCngEvidence('CASCADE',meters,{...cascade,closingStockKg:'48'},true)).toThrow();
+  expect(()=>validateCngEvidence('CASCADE',meters,{...cascade,receipts:[...cascade.receipts,...cascade.receipts]},true)).toThrow();
+  expect(()=>validateCngEvidence('PIPELINE',meters,{...evidence,readings:[evidence.readings[0],evidence.readings[0]]},true)).toThrow();
+ });
+});

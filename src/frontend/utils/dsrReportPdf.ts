@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont, type RGB } from 'pdf-lib';
 import type { DailyFuelSummary } from '../../shared/types';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
+import { formatPaiseToMoney } from '../../shared/financialUtils';
 import { formatMilliunits } from '../../shared/precision';
 import { dsrPeriodProducts, dsrProductColumns } from './dsrReport';
 import { DSR_LOGO_PNG_BASE64 } from './dsrLogoPng';
@@ -231,6 +232,9 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
           weights:[2.1,.55,...products.map(()=>1.25)],numeric:products.map((_,i)=>i+2),rowHeight:14,afterGap:7,keepTogether:true,heading:'Product-wise daily net sales | '+unit.unit});
       }
     }
+    if(report.days.some(d=>d.cng))table({title:'CNG sales - separate KG statement',headers:['Business date','Shift','Supply mode','Status','Sales (kg)','Revenue (INR)'],
+      rows:report.days.flatMap(d=>d.shifts.filter(s=>s.cngOperations).map(s=>({cells:[d.businessDate,String(s.shiftNumber),s.cngOperations!.supplyMode,s.cngOperations!.status,s.cngOperations!.netSalesKgMilliunits===null?'Not recorded':formatMilliunits(s.cngOperations!.netSalesKgMilliunits),s.cngOperations!.revenuePaise===null?'Not recorded':formatPaiseToMoney(s.cngOperations!.revenuePaise)]}))),
+      weights:[1.35,.65,1.3,1.1,1.2,1.3],numeric:[4,5],heading:heading});
     const remarked=report.days.filter(d=>d.dayEntryStatus!=='NO_ENTRY'&&normalizeDsrRemark(report.operatorRemarks?.[d.businessDate]??''));
     if(remarked.length){ensure(35,heading);band('Operator remarks (export only)');for(const day of remarked)operatorRemarks(day,heading,true);}
   }else if(report.days.length>1){
@@ -271,6 +275,9 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
       weights:[1.08,.72,.9,1,1,1,1,.77,1,1,1,1], numeric:[3,4,5,6,7,8,9,10,11],rowHeight:14,afterGap:7,keepTogether:true,heading});
     note('Variance = physical closing minus book closing. Positive (+) is stock excess; negative (-) is stock shortage. These are observed differences, not confirmed financial gains or losses.',heading);
     note('Not recorded means a required reading is missing, not zero. Receipts may use invoiced quantities where measured receipt is unavailable. Totals never combine unlike units.',heading);
+    if([day].some(d=>d.cng))table({title:'CNG sales - separate KG statement',headers:['Business date','Shift','Supply mode','Status','Sales (kg)','Revenue (INR)'],
+      rows:[day].flatMap(d=>d.shifts.filter(s=>s.cngOperations).map(s=>({cells:[d.businessDate,String(s.shiftNumber),s.cngOperations!.supplyMode,s.cngOperations!.status,s.cngOperations!.netSalesKgMilliunits===null?'Not recorded':formatMilliunits(s.cngOperations!.netSalesKgMilliunits),s.cngOperations!.revenuePaise===null?'Not recorded':formatPaiseToMoney(s.cngOperations!.revenuePaise)]}))),
+      weights:[1.35,.65,1.3,1.1,1.2,1.3],numeric:[4,5],heading:heading});
     operatorRemarks(day,heading);
     for(const p of day.byProduct)if(p.missingFields.length)note(p.productCode+': '+p.missingFields.join('; '),heading,amber);
     const tanks=dsrTankPresentation(day);

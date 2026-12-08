@@ -1,3 +1,4 @@
+import { getCngWorkstreamRow } from './cngWorkstreamService';
 import { deferredReceiptsAvailable } from './deferredReceiptAccess';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { AppDatabase } from '../../db';
@@ -104,7 +105,8 @@ export class DeferredShiftFinanceService {
       const revenue = await this.finance.calculateShiftFuelRevenue(shift.id);
       if (revenue.readingCoverage.status !== 'COMPLETE') return rejected('INCOMPLETE_SHIFT_READINGS', 'Complete every nozzle reading or approved unavailability before operational closure.');
       const cng = await this.finance.calculateShiftCngRevenue(shift.id);
-      if (cng.cngApplicable && !cng.cngComplete) return rejected('INCOMPLETE_CNG_DATA', 'Complete CNG MFM readings before operational closure.');
+      // Configured CNG is an independent workstream: the liquid lock must not lock its pending evidence.
+      if (cng.cngApplicable && !cng.cngComplete && !await getCngWorkstreamRow(this.db,shift.id)) return rejected('INCOMPLETE_CNG_DATA', 'Complete CNG MFM readings before operational closure, or ask an authorized administrator to attach the configured CNG workstream.');
       // Check lube revenue is readable; its source writes also require OPEN.
       await this.finance.calculateShiftLubeRevenue(shift.id);
       if (!deferReceipts) {

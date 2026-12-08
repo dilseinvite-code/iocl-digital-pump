@@ -1,3 +1,6 @@
+import { CngConfigurationPanel } from '../components/cng/CngConfigurationPanel';
+import { CngWorkstreamPanel } from '../components/cng/CngWorkstreamPanel';
+import type { CngShiftWorkstream } from '../../shared/cngWorkstream';
 import './operationsModern.css';
 import './dailyOperationsModern.css';
 import './cngCommandCentre.css';
@@ -57,6 +60,12 @@ export const CngOperationsPage: React.FC = () => {
   const [shiftListRevision,setShiftListRevision]=useState(0);
 
   // CNG Shift specific data
+  const [workstream,setWorkstream]=useState<CngShiftWorkstream|null>(null);
+  const [workstreamApiAvailable,setWorkstreamApiAvailable]=useState(true);
+  const [configRefresh,setConfigRefresh]=useState(0);
+  const [attachBusy,setAttachBusy]=useState(false);
+  const canConfigure=hasPermission(PERMISSIONS.NOZZLES_WRITE);
+  const canFinalize=hasPermission(PERMISSIONS.SHIFTS_CLOSE);
   const [cngLog, setCngLog] = useState<CngShiftLog | null>(null);
   const [pressureReadings, setPressureReadings] = useState<CngPressureReading[]>([]);
   const [loadingShiftData, setLoadingShiftData] = useState(false);
@@ -131,6 +140,7 @@ export const CngOperationsPage: React.FC = () => {
   const loadShiftData = async () => {
     if (!selectedShiftId) {
       setSelectedShift(null);
+      setWorkstream(null);
       setCngLog(null);
       setPressureReadings([]);
       return;
@@ -138,20 +148,24 @@ export const CngOperationsPage: React.FC = () => {
 
     const requestShift=selectedShiftId;
     setLoadingShiftData(true);
+    setWorkstream(null);
     setActionError(null);
 
     try {
-      const [shiftRes, logRes, pressureRes] = await Promise.all([
+      const [shiftRes, logRes, pressureRes,workRes] = await Promise.all([
         apiFetch<OperationalShift>(`/api/v1/shifts/${selectedShiftId}`),
         apiFetch<CngShiftLog | null>(`/api/v1/shifts/${selectedShiftId}/cng-log`),
         apiFetch<CngPressureReading[]>(`/api/v1/shifts/${selectedShiftId}/cng-pressure-readings`),
+        apiFetch<CngShiftWorkstream|null>(`/api/v1/shifts/${selectedShiftId}/cng-workstream`),
       ]);
 
       if(shiftChoice.current!==requestShift)return;
-      if (shiftRes.success && shiftRes.data?.id===requestShift && shiftRes.data.outletId===selectedOutletId && logRes.success && pressureRes.success) {
+      if (shiftRes.success && shiftRes.data?.id===requestShift && shiftRes.data.outletId===selectedOutletId && logRes.success && pressureRes.success && (workRes.success||!shiftRes.data.cngOperations||shiftRes.data.cngOperations.supplyMode==='LEGACY_MFM')) {
         setSelectedShift(shiftRes.data);
+        setWorkstreamApiAvailable(workRes.success);
+        setWorkstream(workRes.success&&workRes.data?.shiftId===requestShift&&workRes.data.outletId===selectedOutletId?workRes.data:null);
       } else {
-        setSelectedShift(null);setActionError('Unable to verify shift or load all CNG records. Refresh before entering data.');
+        setWorkstream(null);setSelectedShift(null);setActionError('Unable to verify shift or load all CNG records. Refresh before entering data.');
       }
 
       if (logRes.success) {
@@ -174,7 +188,7 @@ export const CngOperationsPage: React.FC = () => {
 
   useEffect(() => {
     loadShiftData();
-  }, [selectedShiftId]);
+  }, [selectedShiftId,selectedOutletId,configRefresh]);
 
   const reloadPressureReadings = async () => {
     if (!selectedShiftId) return;
@@ -253,10 +267,23 @@ export const CngOperationsPage: React.FC = () => {
     );
   }
 
+  const attachConfiguration=async()=>{
+    if(!selectedShift||selectedShift.status!=='OPEN'||!window.confirm('Attach the current verified meter configuration to '+selectedShift.businessDate+'? Existing MFM evidence will not be replaced.'))return;
+    const id=selectedShift.id;setAttachBusy(true);setActionError(null);
+    try{
+      const r=await apiFetch<CngShiftWorkstream>('/api/v1/shifts/'+id+'/cng-workstream/attach',{method:'POST',body:JSON.stringify({confirm:true,outletId:selectedShift.outletId,businessDate:selectedShift.businessDate})});
+      if(!r.success||!r.data){setActionError(r.error?.message||'Unable to attach configuration.');return;}
+      if(shiftChoice.current===id){setWorkstream(r.data);setConfigRefresh(x=>x+1);setActionSuccess('Configuration attached to the selected open shift.');}
+    }catch{setActionError('Attachment could not be confirmed; refresh before retrying.');}finally{setAttachBusy(false);}
+  };
   const attention = loadingShifts || loadingShiftData
     ? {tone:'info', title:'Loading CNG records', detail:'Retrieving saved records for the selected outlet and shift.'}
     : !selectedShift
     ? {tone:'info', title:'Choose an operational shift', detail:'Select a verified shift to view its saved CNG records.'}
+    : workstream
+    ? {tone:workstream.status==='COMPLETED'?'info':'attention',title:workstream.status==='COMPLETED'?'CNG operations completed':'CNG operations pending',detail:workstream.writable?'Record and finalize actual KG sales. Liquid readings may be closed independently.':'Saved CNG workstream is locked.'}
+    : workstreamApiAvailable&&!selectedShift.cngOperations&&!cngLog
+    ? {tone:'info',title:'CNG not applicable to selected shift',detail:'No CNG product snapshot is present.'}
     : selectedShift.status !== 'OPEN'
     ? {tone:'info', title:'Read-only shift', detail:'Historical shift — CNG records are read-only.'}
     : !canWrite
@@ -273,7 +300,7 @@ export const CngOperationsPage: React.FC = () => {
         <div>
           <p className="dc-eyebrow"><span/> INDIANOIL WORKSPACE / DAILY WORK</p>
           <h1>CNG Operations</h1>
-          <p className="dc-muted">MFM sales, grid intake and compressor pressure monitoring.</p>
+          <p className="dc-muted">Independent CNG sales readings in KG, optional intake, and applicable gas stock.</p>
         </div>
         <button type="button" onClick={handleRefresh}
           disabled={loadingShifts||loadingShiftData||pressureModalOpen||!!deletingPressureId}
@@ -338,7 +365,7 @@ export const CngOperationsPage: React.FC = () => {
                 ) : (
                   <><option value="">Select operational shift</option>{shiftsList.map((s) => (
                     <option key={s.id} value={s.id} className="bg-white text-[#17365D]">
-                      {s.businessDate} • {s.shiftTemplateName || 'Shift'} [{s.status}]
+                      {s.businessDate} • {s.shiftTemplateName || 'Shift'} [{s.cngOperations?.status==='PENDING'?'CNG PENDING':s.status}]
                     </option>
                   ))}</>
                 )}
@@ -408,6 +435,7 @@ export const CngOperationsPage: React.FC = () => {
         </div>
       )}
 
+      {selectedOutletId&&canConfigure&&<CngConfigurationPanel key={selectedOutletId} outletId={selectedOutletId} canWrite={canConfigure} onSaved={()=>setConfigRefresh(x=>x+1)}/>}
       {/* Empty States */}
       {loadingShifts||loadingShiftData?<div role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Loading saved CNG records…</div>:shiftListError?<div role="alert" className="rounded-xl border border-red-200 bg-white p-4 text-sm text-red-800"><p>{shiftListError}</p><button type="button" onClick={()=>setShiftListRevision(v=>v+1)} className="mt-3 rounded-lg bg-[#17365D] px-4 py-2 text-white">Retry</button></div>:outlets.length === 0 ? (
         <div className="py-16 text-center bg-white border border-[#E2E8F0] rounded-2xl space-y-2">
@@ -435,7 +463,9 @@ export const CngOperationsPage: React.FC = () => {
         </div>
       ) : (
         <div className="cng-detail-stack">
-          {/* Section 1: CNG MFM & Grid Intake */}
+          {workstream ? <CngWorkstreamPanel key={workstream.shiftId} workstream={workstream} canWrite={canWrite} canFinalize={canFinalize} onSaved={w=>{if(shiftChoice.current!==w.shiftId)return;setWorkstream(w);setDailySummaryRefreshCounter(x=>x+1);setActionSuccess(w.status==='COMPLETED'?'CNG operations finalized.':'CNG draft saved.');}}/> :
+          selectedShift.cngOperations||cngLog||!workstreamApiAvailable ? <>
+          {workstreamApiAvailable&&canConfigure&&canFinalize&&selectedShift.status==='OPEN'&&!cngLog&&<button type="button" disabled={attachBusy} className="rounded-lg bg-[#17365D] text-white px-4 py-2" onClick={attachConfiguration}>Attach configured CNG meters to this open shift</button>}
           <CngMfmPanel
             shiftId={selectedShift.id}
             shiftStatus={selectedShift.status}
@@ -448,9 +478,10 @@ export const CngOperationsPage: React.FC = () => {
             onError={(msg) => setActionError(msg)}
             onSuccess={(msg) => setActionSuccess(msg)}
           />
+          </> : <p className="rounded-lg bg-white border p-4 text-sm">CNG is not applicable to this shift.</p>}
 
           {/* Section 2: Compressor & Cascade Pressure Monitoring */}
-          <CngPressurePanel
+          {((workstream?.supplyMode==='CASCADE')||(!workstream&&(selectedShift.cngOperations||cngLog||!workstreamApiAvailable))||pressureReadings.length>0)&&<CngPressurePanel
             shiftId={selectedShift.id}
             shiftStatus={selectedShift.status}
             readings={pressureReadings}
@@ -459,14 +490,15 @@ export const CngOperationsPage: React.FC = () => {
             onEditClick={handleEditPressure}
             onDeleteClick={handleDeletePressure}
             deletingId={deletingPressureId}
-          />
+          />}
 
           {/* Section 3: Daily CNG Summary */}
-          {selectedOutletId && selectedShift && (
+          {selectedOutletId && selectedShift && (workstream||selectedShift.cngOperations||cngLog||!workstreamApiAvailable) && (
             <CngDailySummaryPanel
               outletId={selectedOutletId}
               defaultDate={selectedShift.businessDate}
               refreshTrigger={dailySummaryRefreshCounter}
+              independent={!!workstream}
             />
           )}
 

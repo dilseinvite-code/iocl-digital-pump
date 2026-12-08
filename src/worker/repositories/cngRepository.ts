@@ -1,9 +1,10 @@
+import { getCngWorkstreamRow, cngWorkstreamsAvailable } from '../services/cngWorkstreamService';
 import { AppDatabase } from '../../db';
 import * as schema from '../../db/schema';
 import { eq, and, sql, asc } from 'drizzle-orm';
 import { CngShiftLog, CngPressureReading } from '../../shared/types';
 
-export type CngMutationError = 'NOT_FOUND' | 'SHIFT_CLOSED' | 'CNG_NOT_AVAILABLE_AT_OUTLET' | 'UPSERT_FAILED' | 'CREATE_FAILED' | 'UPDATE_FAILED' | 'DELETE_FAILED';
+export type CngMutationError = 'NOT_FOUND' | 'SHIFT_CLOSED' | 'CNG_NOT_AVAILABLE_AT_OUTLET' | 'UPSERT_FAILED' | 'CREATE_FAILED' | 'UPDATE_FAILED' | 'DELETE_FAILED' | 'CNG_USE_CONFIGURED_WORKSTREAM';
 
 export class CngRepository {
   constructor(private db: AppDatabase) {}
@@ -34,8 +35,10 @@ export class CngRepository {
     return (row as unknown as CngShiftLog) || null;
   }
 
+  async findShiftWorkstream(shiftId:string) { return getCngWorkstreamRow(this.db,shiftId); }
   async upsertShiftLog(data: any): Promise<{ success: boolean; log: CngShiftLog | null; error?: CngMutationError }> {
     const { operationalShiftId, outletId } = data;
+    if (await getCngWorkstreamRow(this.db,operationalShiftId)) return {success:false,log:null,error:"CNG_USE_CONFIGURED_WORKSTREAM"};
     
     const result = await this.db.all<{ id: string }>(
       sql`INSERT INTO cng_shift_logs (
@@ -245,7 +248,7 @@ export class CngRepository {
   }
 
   async getDailySummaryRaw(outletId: string, businessDate: string): Promise<any[]> {
-    return this.db
+    const legacy = await this.db
       .select({
         operationalShiftId: schema.cngShiftLogs.operationalShiftId,
         mfmOpeningKgMilliunits: schema.cngShiftLogs.mfmOpeningKgMilliunits,
@@ -262,5 +265,10 @@ export class CngRepository {
           eq(schema.operationalShifts.businessDate, businessDate)
         )
       );
+    if(!await cngWorkstreamsAvailable(this.db))return legacy;
+    const configured=await this.db.all<{operationalShiftId:string;netSalesKgMilliunits:number;gridIntakeKgMilliunits:number|null}>(sql`SELECT w.operational_shift_id AS operationalShiftId,w.net_sales_kg_milliunits AS netSalesKgMilliunits,w.grid_intake_kg_milliunits AS gridIntakeKgMilliunits
+      FROM cng_shift_workstreams w JOIN operational_shifts s ON s.id=w.operational_shift_id
+      WHERE w.status='COMPLETED' AND w.outlet_id=${outletId} AND s.business_date=${businessDate}`);
+    return [...legacy,...configured];
   }
 }

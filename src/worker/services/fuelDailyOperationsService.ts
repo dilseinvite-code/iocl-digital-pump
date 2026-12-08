@@ -1,3 +1,5 @@
+import { cngWorkstreamStatusByShift, includeCngClosure } from './cngWorkstreamService';
+import { checkedMoneyAdd } from '../../shared/financialUtils';
 import { historicalReceiptStates,historicalOverallClosure } from './historicalReceiptAccess';
 import { deferredReceiptsAvailable, deferredReceiptStates, overallDeferredClosure } from './deferredReceiptAccess';
 import { eq, and, inArray, asc } from 'drizzle-orm';
@@ -542,6 +544,10 @@ export class FuelDailyOperationsService {
     }
 
     const shiftIds = shifts.map((s) => s.id);
+    const cngByShift=await cngWorkstreamStatusByShift(db,shiftIds);
+    const finishedCng=[...cngByShift.values()].filter(x=>x.status==='COMPLETED');
+    const cng= cngByShift.size ? {status:(finishedCng.length===cngByShift.size?'COMPLETED':'PENDING') as 'COMPLETED'|'PENDING',expectedShifts:cngByShift.size,completedShifts:finishedCng.length,netSalesKgMilliunits:checkedMoneyAdd(...finishedCng.map(x=>x.netSalesKgMilliunits??0)),revenuePaise:checkedMoneyAdd(...finishedCng.map(x=>x.revenuePaise??0))}:undefined;
+
 
     const [
       productPrices,
@@ -680,6 +686,8 @@ export class FuelDailyOperationsService {
 
     const byProduct: DailyProductSummary[] = [];
     for (const prod of discoveredProducts.values()) {
+      // CNG KG has independent sales evidence; liquid dip reconciliation is not applicable.
+      if(prod.unit==='KG'&&productPrices.some(p=>p.productId===prod.productId&&p.productCategory==='CNG'))continue;
       const prodSummary = this.computeProductDailySummary({
         businessDate,
         productId: prod.productId,
@@ -979,7 +987,8 @@ export class FuelDailyOperationsService {
         reconciliationComplete: sReconComplete && !reconStale && !receiptPending,
         deferredReceiptStatus:receiptState,
         historicalReceiptCorrection:history,
-        overallClosureStatus:history?historicalOverallClosure(history.status,financeStatus):overallDeferredClosure(receiptState,deferredStates?.get(shift.id)),
+        cngOperations:cngByShift.get(shift.id),
+        overallClosureStatus:includeCngClosure(history?historicalOverallClosure(history.status,financeStatus):overallDeferredClosure(receiptState,deferredStates?.get(shift.id)),cngByShift.get(shift.id),shift.status),
         financialReconciliationStatus: financialShiftStatus(shift.status,
           financialEvidence === null || deferredStates === null ? null : financialEvidence.has(shift.id), deferredStates?.get(shift.id)),
         grossSalesMilliunits: sGrossMilli,
@@ -1002,6 +1011,7 @@ export class FuelDailyOperationsService {
       }
     }
 
+    if(cng?.status==='PENDING')globalMissingFields.push('CNG operations pending · complete the CNG workstream separately');
     // Merge product-level missing fields
     for (const prod of byProduct) {
       for (const mf of prod.missingFields) {
@@ -1096,6 +1106,7 @@ export class FuelDailyOperationsService {
       },
       byDispenser,
       byProduct,
+      cng,
       totals: {
         openingStockMilliunits: totalOpeningMilli,
         receiptsMilliunits: totalReceiptsMilli,
@@ -1249,7 +1260,7 @@ export class FuelDailyOperationsService {
         );
 
         return {
-          shift:{...shift,historicalReceiptCorrection:dailySummary.shifts.find(s=>s.id===shift.id)?.historicalReceiptCorrection,deferredReceiptStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.deferredReceiptStatus,overallClosureStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.overallClosureStatus},
+          shift:{...shift,cngOperations:dailySummary.shifts.find(s=>s.id===shift.id)?.cngOperations,historicalReceiptCorrection:dailySummary.shifts.find(s=>s.id===shift.id)?.historicalReceiptCorrection,deferredReceiptStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.deferredReceiptStatus,overallClosureStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.overallClosureStatus},
           shiftTemplateName: shift.shiftTemplateName || `Shift #${(shift as any).shiftNumber || 1}`,
           shiftTemplateCode: shift.shiftTemplateCode || 'SHIFT',
           tanks: tankRows,

@@ -2048,3 +2048,25 @@ export const dealerMasterDraftUploads=sqliteTable('dealer_master_draft_uploads',
   uniqueIndex('uq_dealer_draft_creator_content').on(table.createdBy,table.contentSha256),
   index('idx_dealer_drafts_creator_created').on(table.createdBy,table.createdAt),
 ]);
+
+// Additive 0053: independent CNG workstreams, with physical meter snapshots.
+export const cngOutletConfigurations = sqliteTable('cng_outlet_configurations', {
+  outletId: text('outlet_id').primaryKey().references(() => retailOutlets.id),
+  supplyMode: text('supply_mode', { enum: ['PIPELINE','CASCADE'] }).notNull(),
+  metersJson: text('meters_json').notNull(),
+  updatedBy: text('updated_by').notNull().references(() => users.id),
+  updatedAt: text('updated_at').notNull(),
+});
+export const cngShiftWorkstreams = sqliteTable('cng_shift_workstreams', {
+  operationalShiftId: text('operational_shift_id').primaryKey().references(() => operationalShifts.id),
+  outletId: text('outlet_id').notNull().references(() => retailOutlets.id),
+  supplyMode: text('supply_mode', { enum: ['PIPELINE','CASCADE'] }).notNull(),
+  metersJson: text('meters_json').notNull(),
+  status: text('status', { enum: ['PENDING','COMPLETED'] }).notNull().default('PENDING'),
+  evidenceJson: text('evidence_json'),
+  netSalesKgMilliunits: integer('net_sales_kg_milliunits'),
+  gridIntakeKgMilliunits: integer('grid_intake_kg_milliunits'),
+  revision: integer('revision').notNull().default(0),
+  updatedBy: text('updated_by').notNull().references(() => users.id),
+  updatedAt: text('updated_at').notNull(),
+});

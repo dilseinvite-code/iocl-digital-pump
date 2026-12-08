@@ -186,3 +186,45 @@ cngRoutes.get('/outlets/:outletId/cng/daily-summary', requirePermission(PERMISSI
   const summary = await cngService.getDailySummary(outletId, businessDate);
   return c.json({ success: true, data: summary, error: null });
 });
+
+// New workstream endpoints: same outlet/shift authority, no historical reopening.
+import { cngWorkstreamsAvailable, getCngConfiguration, saveCngConfiguration, cngConfigInput, cngEvidenceInput, attachCngWorkstream, readCngWorkstream, saveCngWorkstream, CngWorkstreamError } from '../services/cngWorkstreamService';
+function cngError(c:AppContext,e:unknown){
+  return c.json({success:false,error:{code:'CNG_WORKSTREAM_REVIEW',message:e instanceof CngWorkstreamError?e.message:'CNG change could not be confirmed. Refresh saved records before retrying.'}},409);
+}
+cngRoutes.get('/outlets/:outletId/cng/configuration',requirePermission(PERMISSIONS.CNG_OPERATIONS_READ) as any,async(c:AppContext)=>{
+  const db=getDb(c.env.DB),outletId=c.req.param('outletId')!;
+  if(!await verifyOutletAuthority(c,outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  const applicable=await new CngRepository(db).isCngAvailableAtOutlet(outletId);
+  return c.json({success:true,data:{available:await cngWorkstreamsAvailable(db),applicable,configuration:applicable?await getCngConfiguration(db,outletId):null},error:null});
+});
+cngRoutes.put('/outlets/:outletId/cng/configuration',requirePermission(PERMISSIONS.NOZZLES_WRITE) as any,async(c:AppContext)=>{
+  const db=getDb(c.env.DB),outletId=c.req.param('outletId')!;
+  if(!await verifyOutletAuthority(c,outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  const input=cngConfigInput.safeParse(await c.req.json().catch(()=>({})));
+  if(!input.success)return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Select the supply mode and enter unique physical meter identifiers and labels.',details:input.error.flatten()}},400);
+  try{return c.json({success:true,data:await saveCngConfiguration(db,outletId,c.var.user!.user.id,input.data),error:null});}catch(e){return cngError(c,e);}
+});
+cngRoutes.get('/shifts/:shiftId/cng-workstream',requirePermission(PERMISSIONS.CNG_OPERATIONS_READ) as any,async(c:AppContext)=>{
+  const db=getDb(c.env.DB),shift=await new PumpRepository(db).findOperationalShiftById(c.req.param('shiftId')!);
+  if(!shift)return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found.'}},404);
+  if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  try{return c.json({success:true,data:await readCngWorkstream(db,shift),error:null});}catch(e){return cngError(c,e);}
+});
+cngRoutes.post('/shifts/:shiftId/cng-workstream/attach',requirePermission(PERMISSIONS.NOZZLES_WRITE) as any,requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,async(c:AppContext)=>{
+  const db=getDb(c.env.DB),shift=await new PumpRepository(db).findOperationalShiftById(c.req.param('shiftId')!);
+  if(!shift)return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found.'}},404);
+  if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  const body=await c.req.json().catch(()=>({}));
+  if(body.confirm!==true||body.outletId!==shift.outletId||body.businessDate!==shift.businessDate)return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Confirm the exact outlet and date before attaching configuration.'}},400);
+  try{await attachCngWorkstream(db,shift,c.var.user!.user.id);return c.json({success:true,data:await readCngWorkstream(db,shift),error:null});}catch(e){return cngError(c,e);}
+});
+cngRoutes.put('/shifts/:shiftId/cng-workstream',requirePermission(PERMISSIONS.CNG_OPERATIONS_WRITE) as any,async(c:AppContext)=>{
+  const db=getDb(c.env.DB),shift=await new PumpRepository(db).findOperationalShiftById(c.req.param('shiftId')!);
+  if(!shift)return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found.'}},404);
+  if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+  const input=cngEvidenceInput.safeParse(await c.req.json().catch(()=>({})));
+  if(!input.success)return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Use valid KG readings with up to three decimals and complete the required fields.',details:input.error.flatten()}},400);
+  if(input.data.finalize&&!c.var.user!.roles.includes('ADMIN')&&!c.var.user!.permissions.includes(PERMISSIONS.SHIFTS_CLOSE))return c.json({success:false,error:{code:'FORBIDDEN',message:'Shift closure permission is required to finalize CNG.'}},403);
+  try{return c.json({success:true,data:await saveCngWorkstream(db,shift,c.var.user!.user.id,input.data),error:null});}catch(e){return cngError(c,e);}
+});

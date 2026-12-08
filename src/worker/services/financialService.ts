@@ -123,7 +123,8 @@ export class FinancialService {
     const shift = await this.pumpRepo.findOperationalShiftById(shiftId);
     if (!shift) throw new Error('SHIFT_NOT_FOUND');
 
-    const cngLog = await this.cngRepo.findShiftLog(shiftId);
+    const workstream = await this.cngRepo.findShiftWorkstream(shiftId);
+    const cngLog = workstream ? (workstream.status==='COMPLETED' ? workstream : null) : await this.cngRepo.findShiftLog(shiftId);
     const priceSnapshots = await this.financialRepo.listShiftProductPrices(shiftId);
     
     // Strict classification: productCategory === 'CNG' && unit === 'KG' && pricePaisePerUnit > 0
@@ -132,7 +133,7 @@ export class FinancialService {
     );
 
     if (validCngSnapshots.length === 0) {
-      if (cngLog) {
+      if (cngLog || workstream) {
         throw new Error('CNG_PRICE_SNAPSHOT_UNAVAILABLE');
       }
       return { cngApplicable: false, cngComplete: true, cngTotalPaise: null, cngTotalStr: null, cngProduct: null };
@@ -142,7 +143,7 @@ export class FinancialService {
     }
 
     const priceSnapshot = validCngSnapshots[0];
-    if (!cngLog) {
+    if (!cngLog || cngLog.netSalesKgMilliunits === null) {
       return { cngApplicable: true, cngComplete: false, cngTotalPaise: null, cngTotalStr: null, cngProduct: null };
     }
 

@@ -1,3 +1,4 @@
+import { CngConfigurationPanel } from '../components/cng/CngConfigurationPanel';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
 import React, { useState, useEffect, useRef } from 'react';
@@ -1600,6 +1601,8 @@ export const PumpInfrastructurePage: React.FC = () => {
         ]}/>
       <p className="text-xs text-[#64748B]">Configure applicable items in this order: mapped products, tanks and calibration, dispensers and nozzles, fuel mapping, then shift templates. Existing configuration validations still apply.</p>
 
+      {/* CNG configuration is outlet-specific, and uses physical meters, not liquid tanks. */}
+      {activeTab==='nozzles'&&selectedOutletId&&hasPermission(PERMISSIONS.CNG_OPERATIONS_READ)&&<CngConfigurationPanel key={selectedOutletId} outletId={selectedOutletId} canWrite={canWriteNozzles}/>}
       {/* TAB CONTENT */}
       {canPublishFuel && selectedOutletId && activeTab==='publicFuel' && <PublicFuelAdmin key={selectedOutletId} outletId={selectedOutletId}/>}
       {canViewForecourt && selectedOutletId && (activeTab==='visualLayout'||activeTab==='visualSetup') && (

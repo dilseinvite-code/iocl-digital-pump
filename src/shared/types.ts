@@ -1,3 +1,4 @@
+import type { CngShiftSummary, CngDailyDsr } from './cngWorkstream';
 import { RoleCode, ScopeLevel, PermissionCode } from './constants';
 
 export * from './constants';
@@ -360,6 +361,7 @@ export interface ShiftTemplate {
 }
 
 export interface OperationalShift {
+  cngOperations?: CngShiftSummary;
   historicalReceiptCorrection?: HistoricalReceiptCorrectionInfo;
   historicalReceiptCorrectionAvailable?: boolean;
   deferredReceiptStatus?: 'PENDING' | 'COMPLETED' | 'REVIEW_REQUIRED';
@@ -2871,6 +2873,7 @@ export interface HistoricalReceiptImpact {
   newReceipts: number;
 }
 export interface DailyShiftSummaryItem {
+  cngOperations?: CngShiftSummary;
   historicalReceiptCorrection?: HistoricalReceiptCorrectionInfo;
   deferredReceiptStatus?: OperationalShift['deferredReceiptStatus'];
   overallClosureStatus?: OperationalShift['overallClosureStatus'];
@@ -2895,6 +2898,7 @@ export interface DailyShiftSummaryItem {
 }
 
 export interface DailyFuelSummary {
+  cng?: CngDailyDsr;
   deferredShiftClosureAvailable?: boolean;
   deferredReceiptClosureAvailable?: boolean;
   // Optional for compatibility during a rolling Worker/frontend release.

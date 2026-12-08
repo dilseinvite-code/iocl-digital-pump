@@ -1,4 +1,5 @@
-import { and, eq, gte, inArray, lte, ne, asc, desc } from 'drizzle-orm';
+import { cngWorkstreamsAvailable } from './cngWorkstreamService';
+import { and, eq, gte, inArray, lte, ne, asc, desc, sql } from 'drizzle-orm';
 import { AppDatabase } from '../../db';
 import * as schema from '../../db/schema';
 import { formatMilliunits } from '../../shared/precision';
@@ -491,6 +492,11 @@ export class DailyOperationsTestDataResetService {
       .orderBy(asc(schema.operationalShifts.businessDate), asc(schema.operationalShifts.startedAt));
 
     const shiftIds = shifts.map((s) => s.id);
+    // Reset backup/restore does not yet cover the new workstream. Protect actual CNG evidence.
+    if(shiftIds.length && await cngWorkstreamsAvailable(db)){
+      const [protectedShift]=await db.all(sql`SELECT w.operational_shift_id FROM cng_shift_workstreams w JOIN operational_shifts s ON s.id=w.operational_shift_id WHERE s.outlet_id=${outletId} AND s.business_date BETWEEN ${fromBusinessDate} AND ${toBusinessDate} LIMIT 1`);
+      if(protectedShift)throw new Error('VALIDATION_ERROR:This range contains a configured CNG workstream. Reset is disabled to preserve CNG evidence.');
+    }
 
     if (shiftIds.length === 0) {
       return {

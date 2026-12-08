@@ -1,3 +1,4 @@
+import { getCngConfigRow, cngWorkstreamsAvailable } from '../services/cngWorkstreamService';
 import { receiptWritable, receiptEntryAllowed } from '../services/deferredReceiptAccess';
 import { AppDatabase } from '../../db';
 import * as schema from '../../db/schema';
@@ -1520,6 +1521,7 @@ export class PumpRepository {
       };
     });
 
+    const cngConfig = cngProduct ? await getCngConfigRow(this.db, data.outletId) : null;
     const nozzleChunks = chunkArray(snapshotRows, SNAPSHOT_INSERT_CHUNK_SIZE);
     const priceChunks = chunkArray(priceSnapshotRows, SNAPSHOT_INSERT_CHUNK_SIZE);
     const tankChunks = chunkArray(tankSnapshotRows, SNAPSHOT_INSERT_CHUNK_SIZE);
@@ -1549,6 +1551,10 @@ export class PumpRepository {
         );
       }
     }
+
+    if (cngConfig) batch.push(this.db.insert(schema.cngShiftWorkstreams).values({
+      operationalShiftId:data.id,outletId:data.outletId,supplyMode:cngConfig.supplyMode,metersJson:cngConfig.metersJson,updatedBy:data.openedByUserId,updatedAt:data.createdAt,
+    }));
 
     console.log('[SHIFT_OPEN_BATCH_PRECHECK]', {
       outletId: data.outletId,
@@ -1843,6 +1849,7 @@ export class PumpRepository {
    */
   async closeEmptyShiftConditional(shiftId: string, closedByUserId: string): Promise<{ success: boolean; shift: OperationalShift | null }> {
     const nowIso = new Date().toISOString();
+    const cngGuard=await cngWorkstreamsAvailable(this.db)?sql`AND NOT EXISTS (SELECT 1 FROM cng_shift_workstreams WHERE operational_shift_id = ${shiftId})`:sql``;
     const result = await this.db.all<{ id: string }>(
       sql`UPDATE operational_shifts
           SET status = 'CLOSED',
@@ -1859,6 +1866,7 @@ export class PumpRepository {
             AND NOT EXISTS (SELECT 1 FROM cash_handover_logs WHERE operational_shift_id = ${shiftId})
             AND NOT EXISTS (SELECT 1 FROM bank_deposits WHERE operational_shift_id = ${shiftId})
             AND NOT EXISTS (SELECT 1 FROM shift_financial_reconciliations WHERE operational_shift_id = ${shiftId})
+            ${cngGuard}
             AND NOT EXISTS (SELECT 1 FROM cng_shift_logs WHERE operational_shift_id = ${shiftId})
             AND NOT EXISTS (SELECT 1 FROM cng_pressure_readings WHERE operational_shift_id = ${shiftId})
             AND NOT EXISTS (SELECT 1 FROM lube_shift_sales WHERE operational_shift_id = ${shiftId})

@@ -7,12 +7,14 @@ interface CngDailySummaryPanelProps {
   outletId: string;
   defaultDate: string;
   refreshTrigger?: number;
+  independent?: boolean;
 }
 
 export const CngDailySummaryPanel: React.FC<CngDailySummaryPanelProps> = ({
   outletId,
   defaultDate,
   refreshTrigger = 0,
+  independent = false,
 }) => {
   const [selectedDate, setSelectedDate] = useState(defaultDate);
   const [summary, setSummary] = useState<CngDailySummary | null>(null);
@@ -68,7 +70,7 @@ export const CngDailySummaryPanel: React.FC<CngDailySummaryPanelProps> = ({
               Daily CNG Summary
             </h2>
             <p>
-              Aggregated 24-hour business date sales and custody transfer reconciliation
+              {independent?'Saved CNG sales subtotal for this business date; pending shifts are excluded.':'Aggregated 24-hour business date sales and custody transfer reconciliation'}
             </p>
           </div>
         </div>
@@ -110,7 +112,7 @@ export const CngDailySummaryPanel: React.FC<CngDailySummaryPanelProps> = ({
         ) : (
           <div className="space-y-4">
             {/* Status banner */}
-            {summary.gridDataComplete ? (
+            {!independent && (summary.gridDataComplete ? (
               <div className="cng-summary-banner p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center gap-2 text-xs text-emerald-400">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span className="font-semibold">Grid Data Complete:</span>
@@ -126,14 +128,14 @@ export const CngDailySummaryPanel: React.FC<CngDailySummaryPanelProps> = ({
                   Grid intake data is incomplete for one or more shifts. Aggregate variance is unconfirmed.
                 </span>
               </div>
-            )}
+            ))}
 
             {/* Aggregated Metrics Cards */}
             <div className="cng-metrics cng-daily-metrics">
               <div className="cng-metric" data-color="blue">
                 <span className="cng-metric-icon"><BarChart3 size={16} aria-hidden="true"/></span>
                 <div className="cng-metric-label">
-                  Total MFM Sales
+                  {independent?'Recorded CNG sales subtotal':'Total finalized / legacy CNG sales'}
                 </div>
                 <div className="cng-metric-value">
                   {summary.totalMfmSalesKg} kg
@@ -141,6 +143,7 @@ export const CngDailySummaryPanel: React.FC<CngDailySummaryPanelProps> = ({
                 <div className="text-[10px] text-slate-500 mt-1">Sum across {summary.shiftCount} shift(s)</div>
               </div>
 
+              {!independent&&<>
               <div className="cng-metric" data-color="cyan">
                 <span className="cng-metric-icon"><BarChart3 size={16} aria-hidden="true"/></span>
                 <div className="cng-metric-label">
@@ -183,6 +186,7 @@ export const CngDailySummaryPanel: React.FC<CngDailySummaryPanelProps> = ({
                 </div>
               </div>
 
+              </>}
               <div className="cng-metric" data-color="purple">
                 <span className="cng-metric-icon"><Calendar size={16} aria-hidden="true"/></span>
                 <div className="cng-metric-label">

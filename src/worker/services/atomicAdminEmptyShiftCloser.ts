@@ -18,6 +18,8 @@ export class AtomicAdminEmptyShiftCloser {
     ipAddress?: string | null;
     userAgent?: string | null;
   }): Promise<boolean> {
+    const hasCng=await this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cng_shift_workstreams'").first();
+    const cngGuard=hasCng?'AND NOT EXISTS (SELECT 1 FROM cng_shift_workstreams WHERE operational_shift_id = operational_shifts.id)':'';
     const timestamp = new Date().toISOString();
     const auditId = `aud-${crypto.randomUUID()}`;
     const newValue = JSON.stringify({
@@ -43,6 +45,7 @@ export class AtomicAdminEmptyShiftCloser {
         AND NOT EXISTS (SELECT 1 FROM cash_handover_logs WHERE operational_shift_id = ?)
         AND NOT EXISTS (SELECT 1 FROM bank_deposits WHERE operational_shift_id = ?)
         AND NOT EXISTS (SELECT 1 FROM shift_financial_reconciliations WHERE operational_shift_id = ?)
+        ${cngGuard}
         AND NOT EXISTS (SELECT 1 FROM cng_shift_logs WHERE operational_shift_id = ?)
         AND NOT EXISTS (SELECT 1 FROM cng_pressure_readings WHERE operational_shift_id = ?)
         AND NOT EXISTS (SELECT 1 FROM lube_shift_sales WHERE operational_shift_id = ?)
