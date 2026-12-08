@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { adminDeletion } from '../services/adminDeletionService';
 import bcrypt from 'bcryptjs';
 import { getDb } from '../../db';
 import * as schema from '../../db/schema';
@@ -541,5 +542,8 @@ users.patch('/:id/permissions/:permissionCode', async (c: AppContext) => {
     error: null,
   });
 });
+
+users.get('/:id/deletion-check', (c: AppContext) => adminDeletion(c,'user',false));
+users.delete('/:id', (c: AppContext) => adminDeletion(c,'user',true));
 
 export default users;

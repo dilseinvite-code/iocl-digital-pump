@@ -1,3 +1,4 @@
+import { AdminDeleteDialog, type AdminDeleteTarget } from '../components/common/AdminDeleteDialog';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -12,6 +13,7 @@ import { Users, UserPlus, Shield, CheckCircle2, XCircle, AlertCircle } from 'luc
 
 export const UsersPage = () => {
   const { hasPermission, userCtx } = useAuth();
+  const [deleteTarget,setDeleteTarget]=useState<AdminDeleteTarget|null>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
@@ -178,6 +180,8 @@ export const UsersPage = () => {
         )}
       </div>
       <WorkspaceCommandContext module="users" />
+      {deleteTarget && userCtx?.isGlobalAdmin && <AdminDeleteDialog key={deleteTarget.endpoint} target={deleteTarget} onClose={()=>setDeleteTarget(null)}
+        onDeleted={()=>{setStatusFeedback({kind:'success',message:deleteTarget.name+' ('+deleteTarget.code+') permanently deleted.'});setDeleteTarget(null);void fetchUsers();}}/>}
 
       {statusFeedback&&<div role={statusFeedback.kind==='error'?'alert':'status'} className={'rounded-xl border bg-white p-3 text-sm '+(statusFeedback.kind==='error'?'border-red-200 text-red-800':'border-emerald-200 text-emerald-800')}>{statusFeedback.message}</div>}
       {/* Search and filters */}
@@ -262,6 +266,8 @@ export const UsersPage = () => {
                             {togglingUserId===u.id?'Updating…':u.status==='ACTIVE'?'Deactivate':'Activate'}
                           </button>
                         )}
+                        {userCtx?.isGlobalAdmin && u.id!==userCtx.user.id && !u.roles?.includes('ADMIN') &&
+                          <button type="button" disabled={!!togglingUserId||loading||creatingUser} onClick={()=>setDeleteTarget({endpoint:'/api/v1/users/'+encodeURIComponent(u.id),name:u.name,code:u.empCode,kind:'user'})} className="ml-1 px-2.5 py-1 rounded border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-semibold">Delete User</button>}
                       </td>
                     </tr>
                   );

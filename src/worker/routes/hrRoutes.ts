@@ -1,4 +1,5 @@
 import { Hono, type Next } from 'hono';
+import { adminDeletion } from '../services/adminDeletionService';
 import { getDb } from '../../db';
 import { HrRepository } from '../repositories/hrRepository';
 import { OutletRepository } from '../repositories/outletRepository';
@@ -402,6 +403,10 @@ hrRoutes.post(
     }
   }
 );
+
+// Permanent employee deletion: exact outlet + ID, global admin only.
+hrRoutes.get('/outlets/:outletId/hr/staff/:id/deletion-check', (c: AppContext) => adminDeletion(c,'employee',false));
+hrRoutes.delete('/outlets/:outletId/hr/staff/:id', (c: AppContext) => adminDeletion(c,'employee',true));
 
 // 7. Get staff profile by ID
 hrRoutes.get(

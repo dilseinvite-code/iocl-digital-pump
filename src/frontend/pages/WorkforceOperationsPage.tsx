@@ -43,6 +43,7 @@ import {
   getHrErrorMessage,
 } from '../components/hr/hrUi';
 import { HrManpowerSummaryPanel } from '../components/hr/HrManpowerSummaryPanel';
+import { AdminDeleteDialog, type AdminDeleteTarget } from '../components/common/AdminDeleteDialog';
 import { HrStaffPanel } from '../components/hr/HrStaffPanel';
 import { HrStaffModal } from '../components/hr/HrStaffModal';
 import { HrStaffDetailPanel } from '../components/hr/HrStaffDetailPanel';
@@ -63,7 +64,8 @@ import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { GroupedWorkspaceNav } from '../components/common/GroupedWorkspaceNav';
 
 export const WorkforceOperationsPage: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, userCtx } = useAuth();
+  const [deleteTarget, setDeleteTarget] = useState<AdminDeleteTarget | null>(null);
 
   // Permission flags
   const canReadHr = hasPermission(PERMISSIONS.HR_READ as PermissionCode);
@@ -84,6 +86,7 @@ export const WorkforceOperationsPage: React.FC = () => {
   // Outlets
   const { activeOutletId, accessibleOutlets: outlets, loading: isLoadingOutlets, setActiveOutletId } = useActiveOutlet();
   const selectedOutletId = activeOutletId || '';
+  useEffect(() => { setDeleteTarget(null); }, [selectedOutletId]);
   const setSelectedOutletId = setActiveOutletId;
 
   // Stale Request Protection Ref
@@ -433,6 +436,7 @@ export const WorkforceOperationsPage: React.FC = () => {
     setSelectedStaffId(null);
     setEditingStaff(null);
     setIsStaffModalOpen(false);
+    setDeleteTarget(null);
 
     setEditingDesignation(null);
     setIsDesignationModalOpen(false);
@@ -672,6 +676,13 @@ export const WorkforceOperationsPage: React.FC = () => {
               : 'lg:col-span-12 space-y-6'
           }
         >
+          {deleteTarget && userCtx?.isGlobalAdmin && <AdminDeleteDialog key={deleteTarget.endpoint} target={deleteTarget}
+            onClose={()=>setDeleteTarget(null)}
+            onDeleted={()=>{
+              showFeedback('success', deleteTarget.name+' ('+deleteTarget.code+') permanently deleted.');
+              setDeleteTarget(null);setSelectedStaffId(null);
+              if(selectedOutletId){void loadHrCoreData(selectedOutletId);void loadFilteredStaff(selectedOutletId,filters.staff);}
+            }}/>}
           {/* TAB 1: STAFF DIRECTORY */}
           {activeTab === 'staff' && (
             <HrStaffPanel
@@ -680,6 +691,10 @@ export const WorkforceOperationsPage: React.FC = () => {
               isLoading={isLoadingStaff}
               canWriteStaff={canWriteStaff}
               canCreateStaff={canCreateStaff}
+              onDeleteStaff={userCtx?.isGlobalAdmin ? staff => {
+                if (staff.outletId !== selectedOutletId) return;
+                setDeleteTarget({endpoint: '/api/v1/outlets/'+encodeURIComponent(staff.outletId)+'/hr/staff/'+encodeURIComponent(staff.id), name:staff.fullName, code:staff.employeeCode, kind:'employee'});
+              } : undefined}
               filters={filters.staff}
               onFilterChange={handleStaffFilterChange}
               onClearFilters={() =>

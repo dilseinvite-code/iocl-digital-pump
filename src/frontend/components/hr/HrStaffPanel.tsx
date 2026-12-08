@@ -18,6 +18,7 @@ import {
   Users,
   AlertTriangle,
   Loader2,
+  Trash2,
 } from 'lucide-react';
 
 export interface HrStaffPanelProps {
@@ -41,6 +42,7 @@ export interface HrStaffPanelProps {
   onViewStaff: (staff: HrStaff) => void;
   onEditStaff: (staff: HrStaff) => void;
   selectedStaffId?: string | null;
+  onDeleteStaff?: (staff: HrStaff) => void;
 }
 
 export const HrStaffPanel: React.FC<HrStaffPanelProps> = ({
@@ -57,6 +59,7 @@ export const HrStaffPanel: React.FC<HrStaffPanelProps> = ({
   onViewStaff,
   onEditStaff,
   selectedStaffId,
+  onDeleteStaff,
 }) => {
   const hasActiveFilters = Boolean(
     filters.search ||
@@ -349,6 +352,7 @@ export const HrStaffPanel: React.FC<HrStaffPanelProps> = ({
                               <Edit className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {onDeleteStaff && <button type="button" onClick={() => onDeleteStaff(staff)} title="Delete Employee" aria-label="Delete Employee" className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"><Trash2 className="w-4 h-4" /></button>}
                         </div>
                       </td>
                     </tr>
@@ -437,6 +441,7 @@ export const HrStaffPanel: React.FC<HrStaffPanelProps> = ({
                           <span>Edit</span>
                         </button>
                       )}
+                      {onDeleteStaff && <button type="button" onClick={() => onDeleteStaff(staff)} className="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-1"><Trash2 className="w-3.5 h-3.5"/><span>Delete</span></button>}
                     </div>
                   </div>
                 </div>

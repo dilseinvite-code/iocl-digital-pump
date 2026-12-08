@@ -1,0 +1,48 @@
+name: Release guarded admin employee and user deletion
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-admin-deletion.yml'
+      - 'scripts/release/release-admin-deletion.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Verify typecheck, full regression and build
+        run: |
+          bun run typecheck
+          bun test --timeout 30000
+          bun run build
+      - name: Apply only guarded 0054 and deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: bun scripts/release/release-admin-deletion.ts
+      - name: Verify production API health and protected deletion endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/hr/staff/release-probe/deletion-check")" = 401 ] &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/users/release-probe/deletion-check")" = 401 ]; then
+              echo 'Worker healthy; admin deletion endpoints protected. No production record deleted.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
