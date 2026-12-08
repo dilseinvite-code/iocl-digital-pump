@@ -1,6 +1,7 @@
 import './operationsModern.css';
 import './dailyOperationsModern.css';
 import './stockCommandCentre.css';
+import './receiptOperator.css';
 import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../services/api';
 import {
@@ -22,9 +23,7 @@ import {
   Calculator,
   Settings2,
   ShieldAlert,
-  XCircle,
   ArrowRight,
-  Link2,
   Check,
   X,
   ArrowLeft,
@@ -43,10 +42,12 @@ import { resolveWorkbenchShift, toWorkbenchSelection } from '../utils/shiftWorkb
 import { useAuth } from '../context/AuthContext';
 import { stockStageOrder, tankDipCoverage, filterStockReceipts, isFinalizedReceipt, stockReconciliationLabel, type ReceiptFilter, type StockStage } from '../utils/stockWorkflow';
 import { PERMISSIONS } from '../../shared/constants';
-import { getLocalDateInputValue, getLocalDateTimeInputValue } from '../../shared/utils/dateUtils';
+import { getLocalDateInputValue } from '../../shared/utils/dateUtils';
 import {consumeWorkspaceSection} from '../components/layout/workspaceTaskCatalog';
 import { receiptShiftStatus, receiptWorkQueue } from '../utils/receiptWorkstream';
 import { outletHierarchy, scopeLabel } from '../utils/commandCentre';
+import { emptyReceivingTank, eligibleReceivingTanks, prepareReceivingTankLines, allocationSummary, fuelLabel, receiptStatusLabel, receiptNextAction, type ReceivingTankDraft } from '../utils/receiptOperatorWorkflow';
+import { formatMilliunits } from '../../shared/precision';
 
 export interface ReceiptLineReadiness {
   lineId: string;
@@ -392,7 +393,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const globalAdmin=!!userCtx?.isGlobalScope&&!!userCtx.roles.includes('ADMIN');
 
   const [actualDipTimes,setActualDipTimes]=useState<Record<string,string>>({});
-  const [additionalLines,setAdditionalLines]=useState<Array<{tankId:string;productId:string;invoiceQuantity:string;density:string|null;invoiceDensity:string|null;temperature:string|null}>>([]);
+  const [tankDrafts, setTankDrafts] = useState<ReceivingTankDraft[]>([emptyReceivingTank()]);
+  const [receiptStep, setReceiptStep] = useState<1|2>(1);
+  const [activeReceiptLineId, setActiveReceiptLineId] = useState('');
+  const [editDip, setEditDip] = useState<string|null>(null);
   const [computeSubmitting, setComputeSubmitting] = useState(false);
 
   // Tank Stock Entry Form State
@@ -417,14 +421,9 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     ttNumber: '',
     invoiceNumber: '',
     invoiceDate: getLocalDateInputValue(),
-    arrivalTime: getLocalDateTimeInputValue(),
-    sealVerified: true,
+    arrivalTime: '',
+    sealVerified: null as boolean | null,
     sealExceptionReason: '',
-    lineTankId: '',
-    invoiceQuantity: '',
-    density: '',
-    invoiceDensity: '',
-    temperature: '',
   });
 
   // Manage Fuel Receipt Modal State
@@ -526,7 +525,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     return {readings,receipts:received};
   };
 
-  const initializeLineForms = (rcpt: FuelReceipt) => {
+  const initializeLineForms = (rcpt: FuelReceipt, preserveDrafts = false) => {
     const nextForms: Record<string, LineDipFormState> = {};
     for (const line of rcpt.lines || []) {
       nextForms[line.id] = {
@@ -543,17 +542,20 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         temperature: line.temperatureStr || '',
       };
     }
-    setLineForms(nextForms);
+    setLineForms(prev => preserveDrafts ? Object.fromEntries(Object.entries(nextForms).map(([id, saved]) => [id, { ...saved, ...prev[id], existingPreReadingId: saved.existingPreReadingId, existingPostReadingId: saved.existingPostReadingId }])) : nextForms);
   };
 
   const openManageReceiptModal = (rcpt: FuelReceipt, openInCancelMode = false) => {
     setManagingReceiptId(rcpt.id);
     setManageModalError(null);
     setManageModalSuccess(null);
-    setSealVerifiedInput(rcpt.sealVerified ?? true);
+    setSealVerifiedInput(rcpt.sealVerified === true);
     setSealExceptionInput(rcpt.sealExceptionReason || '');
     setDecantStartInput('');
     setDecantCompleteInput('');
+    setActualDipTimes({});
+    setEditDip(null);
+    setActiveReceiptLineId((rcpt.lines || []).find(l => !l.preDecantReadingId || !l.postDecantReadingId)?.id || rcpt.lines?.[0]?.id || '');
     setShowCancelSection(openInCancelMode);
     setCancellationReasonInput('');
     initializeLineForms(rcpt);
@@ -594,7 +596,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     line: FuelReceiptTankLine,
     readingType: 'PRE_RECEIPT' | 'POST_RECEIPT'
   ) => {
-    if (!selectedShiftId || manageActionBusy || !receiptWritable(currentShift)) return;
+    if (!selectedShiftId || manageActionBusy || !receiptWritable(currentShift) || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) || !hasPermission(PERMISSIONS.TANK_STOCK_WRITE)) return;
     const lf = lineForms[line.id];
     if (!lf) return;
 
@@ -646,18 +648,20 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
 
       if (!linkRes.success) {
         setManageModalError(
-          linkRes.error?.message ||
-            `Recorded ${readingType} reading (${newReadingId}), but failed to link it to receipt line.`
+          'Dip saved but not linked to this receipt. Use “Use a previously saved reading” to link it, rather than recording it again. '+(linkRes.error?.message||'')
         );
         await loadShiftData(selectedShiftId);
+        updateLineFormField(line.id, readingType === 'PRE_RECEIPT' ? {preProductDipMm:'',existingPreReadingId:newReadingId} : {postProductDipMm:'',existingPostReadingId:newReadingId});
         return;
       }
 
       const refreshed = await loadShiftData(selectedShiftId);
       const updatedReceipt = refreshed.receipts.find(r => r.id === rcpt.id);
       if (updatedReceipt) {
-        initializeLineForms(updatedReceipt);
+        initializeLineForms(updatedReceipt, true);
       }
+      setEditDip(null);
+      updateLineFormField(line.id, readingType === 'PRE_RECEIPT' ? {preProductDipMm:'',preWaterDipMm:'0.000'} : {postProductDipMm:'',postWaterDipMm:'0.000'});
       setManageModalSuccess(
         `Recorded and linked ${readingType} reading (${dipRes.data.netProductVolumeStr} L net) for Tank #${line.tankNumber}.`
       );
@@ -672,7 +676,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     readingType: 'PRE_RECEIPT' | 'POST_RECEIPT',
     readingId: string
   ) => {
-    if (!selectedShiftId || !readingId || manageActionBusy) return;
+    if (!selectedShiftId || !readingId || manageActionBusy || !receiptWritable(currentShift) || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)) return;
 
     setManageActionBusy(true);
     setManageModalError(null);
@@ -697,8 +701,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       const refreshed = await loadShiftData(selectedShiftId);
       const updatedReceipt = refreshed.receipts.find(r => r.id === rcpt.id);
       if (updatedReceipt) {
-        initializeLineForms(updatedReceipt);
+        initializeLineForms(updatedReceipt, true);
       }
+      setEditDip(null);
+      updateLineFormField(line.id, readingType === 'PRE_RECEIPT' ? {preProductDipMm:'',preWaterDipMm:'0.000'} : {postProductDipMm:'',postWaterDipMm:'0.000'});
       setManageModalSuccess(`Linked existing ${readingType} reading to Tank #${line.tankNumber}.`);
     } finally {
       setManageActionBusy(false);
@@ -706,7 +712,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   };
 
   const handleSaveLineQuality = async (rcpt: FuelReceipt, line: FuelReceiptTankLine) => {
-    if (!selectedShiftId || manageActionBusy) return;
+    if (!selectedShiftId || manageActionBusy || !receiptWritable(currentShift) || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)) return;
     const lf = lineForms[line.id];
     if (!lf) return;
 
@@ -732,8 +738,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       const refreshed = await loadShiftData(selectedShiftId);
       const updatedReceipt = refreshed.receipts.find(r => r.id === rcpt.id);
       if (updatedReceipt) {
-        initializeLineForms(updatedReceipt);
+        initializeLineForms(updatedReceipt, true);
       }
+      const savedLine=updatedReceipt?.lines?.find(l=>l.id===line.id);
+      if(savedLine)updateLineFormField(line.id,{density:savedLine.densityStr||'',invoiceDensity:savedLine.invoiceDensityStr||'',temperature:savedLine.temperatureStr||''});
       setManageModalSuccess(`Updated density and temperature parameters for Tank #${line.tankNumber}.`);
     } finally {
       setManageActionBusy(false);
@@ -744,7 +752,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     rcpt: FuelReceipt,
     targetStatus: 'VERIFIED' | 'DECANTED' | 'COMPLETED' | 'CANCELLED'
   ) => {
-    if (!selectedShiftId || manageActionBusy) return;
+    if (!selectedShiftId || manageActionBusy || !receiptWritable(currentShift) || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)) return;
 
     if (targetStatus === 'VERIFIED' && !sealVerifiedInput && !sealExceptionInput.trim()) {
       setManageModalError('A seal exception reason is required when tanker seal is marked as not verified.');
@@ -762,7 +770,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       const readiness = evaluateReceiptCompletionReadiness(
         rcpt,
         tankReadings,
-        decantStartInput ? new Date(decantStartInput).toISOString() : rcpt.decantationStartedAt,
+        rcpt.decantationStartedAt,
         decantCompleteInput ? new Date(decantCompleteInput).toISOString() : null
       );
       if (!readiness.canComplete) {
@@ -792,9 +800,6 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           payload.decantationStartedAt = new Date(decantStartInput).toISOString();
         }
       } else if (targetStatus === 'COMPLETED') {
-        if (decantStartInput.trim()) {
-          payload.decantationStartedAt = new Date(decantStartInput).toISOString();
-        }
         if (decantCompleteInput.trim()) {
           payload.decantationCompletedAt = new Date(decantCompleteInput).toISOString();
         }
@@ -828,7 +833,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           : '';
         setSuccessMsg(`${statusNotice}${suffix}`);
         setManageModalSuccess(`${statusNotice}${suffix}`);
-        setShowCancelSection(false);
+        closeManageReceiptModal();
       } else {
         setManageModalSuccess(statusNotice);
       }
@@ -874,27 +879,33 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     setReceiptModalError(null);
     setErrorMsg(null);
     const activeShift = shifts.find(s => s.id === selectedShiftId);
-    if (!receiptForm.ttNumber && !receiptForm.invoiceNumber && activeShift?.businessDate) {
-      setReceiptForm(prev => ({
-        ...prev,
-        invoiceDate: activeShift.businessDate,
-        ...(activeShift.status==='CLOSED'?{arrivalTime:''}:{}),
-      }));
-    }
-    setAdditionalLines([]);
+    setReceiptForm({ttNumber:'',invoiceNumber:'',invoiceDate:activeShift?.businessDate || getLocalDateInputValue(),arrivalTime:'',sealVerified:null,sealExceptionReason:''});
+    setTankDrafts([emptyReceivingTank()]);
+    setReceiptStep(1);
     setShowReceiptModal(true);
+  };
+
+  const validateReceiptHeader = () => {
+    if (!receiptForm.ttNumber.trim() || !receiptForm.invoiceNumber.trim() || !receiptForm.invoiceDate || !receiptForm.arrivalTime || !Number.isFinite(new Date(receiptForm.arrivalTime).getTime())) return 'Enter the tanker number, invoice number and actual invoice/arrival dates.';
+    if (receiptForm.sealVerified === null) return 'Choose whether the tanker seal was verified on arrival.';
+    if (!receiptForm.sealVerified && !receiptForm.sealExceptionReason.trim()) return 'Enter the reason the tanker seal was not verified.';
+    return null;
+  };
+
+  const changeTankDraft = (index: number, patch: Partial<ReceivingTankDraft>) => {
+    setTankDrafts(prev => prev.map((row,i) => i === index ? {...row,...patch} : row));
+    setReceiptModalError(null);
   };
 
   const handleCreateReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedShiftId || (!receiptForm.lineTankId && !additionalLines.length) || receiptSubmitting || loading || !receiptWritable(currentShift) || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)) return;
-
-    const tank = tankSnapshots.find(t => t.tankId === receiptForm.lineTankId);
-    if (!tank && !additionalLines.length) return;
-    const selectedLine=tank?{tankId:tank.tankId,productId:tank.productId,invoiceQuantity:receiptForm.invoiceQuantity,density:receiptForm.density||null,invoiceDensity:receiptForm.invoiceDensity||null,temperature:receiptForm.temperature||null}:null;
-    const lines=[...additionalLines,...(selectedLine?[selectedLine]:[])];
-    if(new Set(lines.map(l=>l.tankId)).size!==lines.length){setReceiptModalError('Select each receiving tank only once per invoice.');return;}
-    if(lines.some(l=>!l.invoiceQuantity)){setReceiptModalError('Enter invoice quantity for all receiving tanks.');return;}
+    if (!selectedShiftId || receiptSubmitting || loading || !receiptWritable(currentShift) || !hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)) return;
+    const headerError = validateReceiptHeader();
+    if (headerError) {setReceiptModalError(headerError);setReceiptStep(1);return;}
+    if (receiptStep === 1) {setReceiptModalError(null);setReceiptStep(2);return;}
+    const prepared = prepareReceivingTankLines(tankDrafts, tankSnapshots);
+    if (!prepared.ok) {setReceiptModalError(prepared.error);return;}
+    const lines = prepared.lines;
     setReceiptSubmitting(true);
     setReceiptModalError(null);
     setErrorMsg(null);
@@ -907,8 +918,8 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         const latestShift = shiftCheckRes.data;
         setShifts(prev => prev.map(s => (s.id === latestShift.id ? latestShift : s)));
 
-        if (!receiptWritable(latestShift)) {
-          const closedErrMsg = `Operational shift ${latestShift.businessDate} is ${latestShift.status}. Recording fuel receipts on a closed shift is prohibited.`;
+        if (latestShift.id !== selectedShiftId || latestShift.outletId !== selectedOutletId || !receiptWritable(latestShift)) {
+          const closedErrMsg = 'The receiving shift is no longer verified for receipt entry. Refresh and check its status before saving.';
           setReceiptModalError(closedErrMsg);
           setErrorMsg(closedErrMsg);
           if (selectedOutletId) {
@@ -917,13 +928,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           await loadShiftData(selectedShiftId);
           return;
         }
-      } else if (!shiftCheckRes.success && shiftCheckRes.error?.code === 'NOT_FOUND') {
+      } else {
         const notFoundMsg = formatFuelReceiptErrorMessage(shiftCheckRes.error, 'Operational shift not found.');
         setReceiptModalError(notFoundMsg);
         setErrorMsg(notFoundMsg);
-        if (selectedOutletId) {
-          await loadShifts(selectedOutletId);
-        }
         return;
       }
 
@@ -935,7 +943,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           invoiceNumber: receiptForm.invoiceNumber.trim(),
           invoiceDate: receiptForm.invoiceDate,
           arrivalAt: new Date(receiptForm.arrivalTime).toISOString(),
-          sealVerified: receiptForm.sealVerified,
+          sealVerified: receiptForm.sealVerified === true,
           sealExceptionReason: receiptForm.sealVerified ? null : receiptForm.sealExceptionReason.trim(),
           lines,
         }),
@@ -943,30 +951,16 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
 
       if (res.success) {
         setReceiptModalError(null);
-        setSuccessMsg('Fuel receipt created successfully');
+        setSuccessMsg('Tanker receipt saved. Continue with verification and tank readings.');
         setShowReceiptModal(false);
-        setAdditionalLines([]);
-        const activeShift = shifts.find(s => s.id === selectedShiftId);
-        setReceiptForm({
-          ttNumber: '',
-          invoiceNumber: '',
-          invoiceDate: activeShift?.businessDate || getLocalDateInputValue(),
-          arrivalTime: getLocalDateTimeInputValue(),
-          sealVerified: true,
-          sealExceptionReason: '',
-          lineTankId: '',
-          invoiceQuantity: '',
-          density: '',
-          invoiceDensity: '',
-          temperature: '',
-        });
-        await loadShiftData(selectedShiftId);
-        if (selectedOutletId) {
-          await loadShifts(selectedOutletId, selectedShiftId);
-        }
+        setTankDrafts([emptyReceivingTank()]);
+        const refreshed = await loadShiftData(selectedShiftId);
+        if (selectedOutletId) await loadShifts(selectedOutletId, selectedShiftId);
+        const saved = refreshed.receipts.find(r => r.id === res.data?.id && r.operationalShiftId === selectedShiftId && r.outletId === selectedOutletId);
+        if (saved && selectedRef.current === selectedShiftId && mounted.current) openManageReceiptModal(saved);
       } else {
         // Show the actual safe backend error, refresh shift list & shift data, and do NOT clear the form or claim success
-        const safeErr = formatFuelReceiptErrorMessage(res.error, 'Failed to create fuel receipt');
+        const safeErr = res.error?.code==='DUPLICATE_FUEL_RECEIPT_INVOICE' ? 'This invoice already exists at this outlet. Do not create a second receipt. Open the original receiving shift and use Continue Receipt.' : formatFuelReceiptErrorMessage(res.error, 'Failed to create fuel receipt');
         setReceiptModalError(safeErr);
         setErrorMsg(safeErr);
         if (selectedOutletId) {
@@ -1088,12 +1082,13 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     receiptForm.invoiceDate,
     receiptForm.arrivalTime
   );
+  const draftSummary = allocationSummary(tankDrafts, tankSnapshots);
   const managingReceipt = managingReceiptId ? receipts.find(r => r.id === managingReceiptId) || null : null;
   const managingReceiptReadiness = managingReceipt
     ? evaluateReceiptCompletionReadiness(
         managingReceipt,
         tankReadings,
-        decantStartInput ? new Date(decantStartInput).toISOString() : managingReceipt.decantationStartedAt,
+        managingReceipt.status==='VERIFIED'&&decantStartInput ? new Date(decantStartInput).toISOString() : managingReceipt.decantationStartedAt,
         decantCompleteInput ? new Date(decantCompleteInput).toISOString() : null
       )
     : null;
@@ -1421,7 +1416,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-3">
             <div className="dc-detail-title">
               <span className="dc-detail-icon" data-color="green"><Fuel size={20} aria-hidden="true"/></span>
-              <div><h2>Tanker Fuel Deliveries</h2><p>Record multiple deliveries and verify PRE &amp; POST tank dips before final receipt approval.</p></div>
+              <div><h2>Tanker Fuel Deliveries</h2><p>One invoice for one or more tanks. Record before/after dips and complete each delivery.</p></div>
             </div>
             {receiptWritable(currentShift) && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
               <button
@@ -1465,8 +1460,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                     <>
                       <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
                       <span>
-                        Final Receipt Approval Blocked — {shiftReceiptSummary.pendingReceipts.length} Non-Finalised Fuel Receipt
-                        {shiftReceiptSummary.pendingReceipts.length === 1 ? '' : 's'}
+                        {shiftReceiptSummary.pendingReceipts.length} {shiftReceiptSummary.pendingReceipts.length === 1 ? 'delivery' : 'deliveries'} pending
                       </span>
                     </>
                   ) : (
@@ -1481,9 +1475,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                 </div>
                 <p className="text-xs text-[#475569]">
                   {shiftReceiptSummary.shiftCloseBlockedByReceipts
-                    ? `Pending receipts: ${shiftReceiptSummary.pendingReceipts
-                        .map(r => `TT ${r.ttNumber} (Inv ${r.invoiceNumber} — ${r.status})`)
-                        .join(', ')}. Click "Continue Receipt" below to complete decantation dips or cancel undelivered receipts.`
+                    ? 'Open Continue Receipt on the delivery you want to finish. Saved readings remain pending until the receipt is completed.'
                     : 'Shift receipt completeness checks are satisfied. Recompute stock reconciliation to include completed tanker volumes before closing the shift.'}
                 </p>
               </div>
@@ -1535,7 +1527,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                               : 'bg-amber-500/20 text-amber-700 border border-amber-500/30'
                           }`}
                         >
-                          {rcpt.status}
+                          {receiptStatusLabel(rcpt.status)}
                         </span>
                         <span
                           className={`px-2 py-0.5 text-[10px] font-bold rounded font-mono ${
@@ -1574,35 +1566,21 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                           <Settings2 className="w-3.5 h-3.5" />
                           Continue Receipt
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => openManageReceiptModal(rcpt, true)}
-                          className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-800 border border-red-500/30 text-xs font-bold rounded-lg transition-colors flex items-center gap-1"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          Cancel Receipt
-                        </button>
+
                       </div>
                     )}
                   </div>
 
-                  {/* Missing Requirements Hint on Non-finalized Receipt Card */}
-                  {!isFinalized && readiness.missingRequirements.length > 0 && (
-                    <div className="p-2.5 rounded-lg bg-[#F8FAFC]/70 border border-[#E2E8F0] text-[11px] text-[#475569] space-y-1">
-                      <div className="font-bold text-amber-700 uppercase tracking-wider text-[10px]">
-                        Remaining Requirements Before Completion:
-                      </div>
-                      <ul className="list-disc list-inside space-y-0.5 text-[#64748B] font-mono">
-                        {readiness.missingRequirements.map((req, idx) => (
-                          <li key={idx}>{req}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {/* Lines Table */}
-                  <details open={!isFinalized || undefined} className="rounded-lg border border-slate-200">
-                    <summary className="cursor-pointer p-3 text-xs font-semibold text-[#17365D]">Tank quantities, dip readings and quality details ({rcpt.lines?.length||0} lines)</summary>
+                  <div className="receipt-card-summary">
+                    <div><span>Invoice quantity</span><strong>{formatMilliunits((rcpt.lines||[]).reduce((sum,l)=>sum+l.invoiceQuantityMilliunits,0))} L</strong></div>
+                    <div><span>Receiving tanks</span><strong>{rcpt.lines?.length||0}</strong></div>
+                    <div><span>Before / after dips</span><strong>{(rcpt.lines||[]).reduce((sum,l)=>sum+Number(!!tankReadings.find(r=>r.id===l.preDecantReadingId))+Number(!!tankReadings.find(r=>r.id===l.postDecantReadingId)),0)} / {(rcpt.lines?.length||0)*2}</strong></div>
+                  </div>
+                  <div className="receipt-tank-chips">{rcpt.lines?.map(l=><span key={l.id}>Tank {l.tankNumber} · {fuelLabel(l.productCode,l.productName)} · <b>{l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits)} L</b></span>)}</div>
+                  {!isFinalized && <div className="receipt-next"><Clock size={16}/><div><strong>Next: {receiptNextAction(rcpt.status,readiness.allLinesHaveReadings)}</strong><p>{readiness.lineReadiness.filter(l=>l.isLineReady).length} of {rcpt.lines?.length||0} tanks have both valid dips.</p></div></div>}
+                  <details className="rounded-lg border border-slate-200">
+                    <summary className="cursor-pointer p-3 text-sm font-semibold text-[#17365D]">View quantities, readings &amp; quality details</summary>
+                    {!isFinalized&&readiness.missingRequirements.length>0&&<ul className="list-disc list-inside p-3 text-xs text-slate-600">{readiness.missingRequirements.map((req,i)=><li key={i}>{req}</li>)}</ul>}
                   <div className="stock-table-scroll overflow-x-auto" role="region" aria-label="Scrollable stock table" tabIndex={0}>
                     <table className="stock-data-table w-full text-left text-xs text-[#475569] font-mono">
                       <thead className="bg-[#F1F5F9] text-[10px] text-[#64748B] uppercase">
@@ -1828,921 +1806,208 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       {!receiptOnly&&currentShift&&<div className="dc-panel stock-task-footer"><button type="button" disabled={workflowBusy||stageIndex===0} onClick={()=>changeStage(stockStageOrder[stageIndex-1])} className="text-sm font-semibold text-[#17365D] disabled:opacity-40"><ArrowLeft size={14}/> Previous task</button><span className="text-xs text-slate-500">{stageLabels[activeTab]} · {stageIndex+1} of 4</span>{stageIndex<stockStageOrder.length-1?<button type="button" disabled={workflowBusy} onClick={()=>changeStage(stockStageOrder[stageIndex+1])} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Next: {stageLabels[stockStageOrder[stageIndex+1]]} <ArrowRight size={14}/></button>:hasPermission(PERMISSIONS.SHIFTS_READ)?<button type="button" disabled={workflowBusy} onClick={goBackToShift} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Return to shift workbench</button>:<span/>}</div>}
 
       {/* Manage Fuel Receipt Lifecycle & Decantation Modal */}
-      {managingReceipt && managingReceiptReadiness && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="iocl-scroll-panel bg-white border border-[#E2E8F0] rounded-2xl max-w-4xl w-full p-4 sm:p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-black text-[#17365D] flex items-center gap-2">
-                    <Fuel className="w-5 h-5 text-orange-500" />
-                    Manage Fuel Receipt — TT {managingReceipt.ttNumber}
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded text-xs font-extrabold font-mono bg-amber-500/20 text-amber-800 border border-amber-500/30">
-                    {managingReceipt.status}
-                  </span>
-                </div>
-                <p className="text-xs text-[#64748B] font-mono mt-1">
-                  Invoice: {managingReceipt.invoiceNumber} | Date: {managingReceipt.invoiceDate} | Arrived:{' '}
-                  {new Date(managingReceipt.arrivalAt).toLocaleString()}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={closeManageReceiptModal}
-                className="p-1.5 rounded-lg bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#475569]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      {managingReceipt && managingReceiptReadiness && (()=>{
+        const rcpt=managingReceipt;
+        const readiness=managingReceiptReadiness;
+        const lines=rcpt.lines||[];
+        const activeLine=lines.find(l=>l.id===activeReceiptLineId)||lines[0];
+        const canEdit=!!currentShift&&receiptWritable(currentShift)&&!isFinalizedReceipt(rcpt)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE);
+        const canFinalize=canEdit&&(!deferredReceiptPending||hasPermission(PERMISSIONS.SHIFTS_CLOSE)||!!userCtx?.roles.includes('ADMIN'));
+        const ready=readiness.lineReadiness.filter(l=>l.isLineReady).length;
+        const dipDirty=Object.values(lineForms).some(f=>f.preProductDipMm.trim()||f.postProductDipMm.trim());
+        const qualityDirty=lines.some(l=>{const f=lineForms[l.id];return f&&(f.density.trim()!==(l.densityStr||'')||f.invoiceDensity.trim()!==(l.invoiceDensityStr||'')||f.temperature.trim()!==(l.temperatureStr||''));});
+        const canCancel=canFinalize&&!(currentShift?.status==='CLOSED'&&(rcpt.status==='DECANTED'||lines.some(l=>l.postDecantReadingId)));
+        const close=()=>{
+          if(manageActionBusy)return;
+          const unsaved=qualityDirty||Object.values(lineForms).some(f=>f.preProductDipMm||f.postProductDipMm)||(!rcpt.decantationStartedAt&&!!decantStartInput)||(!rcpt.decantationCompletedAt&&!!decantCompleteInput);
+          if(!unsaved||window.confirm('Unsaved fields will be discarded. Saved readings and receipt progress will remain. Close?'))closeManageReceiptModal();
+        };
+        const step=rcpt.status==='ARRIVED'?0:rcpt.status==='VERIFIED'?1:rcpt.status==='DECANTED'?2:3;
+        return <div className="receipt-overlay">
+          <div className="receipt-dialog receipt-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="manage-receipt-title">
+            <header className="receipt-dialog-header">
+              <div className="min-w-0"><p className="receipt-eyebrow">{selectedOutlet?.name} · {currentShift?.businessDate}</p><h3 id="manage-receipt-title">Tanker {rcpt.ttNumber}</h3><p>Invoice {rcpt.invoiceNumber} · {rcpt.invoiceDate} · {receiptStatusLabel(rcpt.status)}</p><p>Arrival: {new Date(rcpt.arrivalAt).toLocaleString()}</p></div>
+              <button type="button" aria-label="Close receipt" disabled={manageActionBusy} className="receipt-quiet" onClick={close}><X size={20}/></button>
+            </header>
+            <div className="receipt-steps receipt-steps-four">
+              {['Verify tanker','Tank readings','Review & complete','Completed'].map((label,i)=><div key={label} data-active={step===i&&rcpt.status!=='CANCELLED'} data-done={step>i&&rcpt.status!=='CANCELLED'}><span>{step>i&&rcpt.status!=='CANCELLED'?<Check size={14}/>:i+1}</span>{label}</div>)}
             </div>
-
-            {/* Lifecycle Stepper */}
-            <div className="bg-[#F8FAFC]/80 border border-[#E2E8F0] rounded-xl p-3.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] mb-2">
-                Authorised Receipt Lifecycle Progression
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
-                {(['ARRIVED', 'VERIFIED', 'DECANTED', 'COMPLETED'] as const).map((step, index) => {
-                  const statusOrder = ['ARRIVED', 'VERIFIED', 'DECANTED', 'COMPLETED'];
-                  const currentIdx = statusOrder.indexOf(managingReceipt.status);
-                  const isDone = currentIdx > index || managingReceipt.status === 'COMPLETED';
-                  const isCurrent = managingReceipt.status === step;
-                  return (
-                    <div
-                      key={step}
-                      className={`p-2.5 rounded-lg border flex items-center justify-between ${
-                        isCurrent
-                          ? 'bg-orange-500/15 border-orange-500/50 text-orange-800 font-bold'
-                          : isDone
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800'
-                          : 'bg-white border-[#E2E8F0] text-[#64748B]'
-                      }`}
-                    >
-                      <span>
-                        {index + 1}. {step}
-                      </span>
-                      {isDone && <Check className="w-3.5 h-3.5 text-emerald-700" />}
-                    </div>
-                  );
-                })}
-              </div>
+            <div className="iocl-scroll-panel receipt-dialog-body space-y-4">
+              {manageModalError&&<div role="alert" className="receipt-alert" data-tone="error">{manageModalError}</div>}
+              {manageModalSuccess&&<div role="status" className="receipt-alert" data-tone="success">{manageModalSuccess}</div>}
+              {!canEdit&&<div className="receipt-alert">Read-only receipt. The saved delivery cannot be edited in this shift or by your role.</div>}
+              {showCancelSection ? <section className="receipt-subpanel space-y-3">
+                <h4 className="receipt-section-title text-red-800">Cancel this receipt?</h4>
+                <p className="receipt-help">Cancellation preserves the audit record and excludes this receipt from stock. Use only for an incorrect or undelivered receipt.</p>
+                {!canCancel?<div className="receipt-alert">Cancellation requires manager authority and is not available for a closed-shift receipt with physical delivery evidence.</div>:<><label className="receipt-field">Reason for cancellation<input value={cancellationReasonInput} onChange={e=>setCancellationReasonInput(e.target.value)} placeholder="Explain the actual reason"/></label><button className="receipt-danger-solid" disabled={manageActionBusy||cancellationReasonInput.trim().length<3} type="button" onClick={()=>handleTransitionReceiptStatus(rcpt,'CANCELLED')}>Confirm cancellation</button></>}
+                <button type="button" className="receipt-secondary" disabled={manageActionBusy} onClick={()=>setShowCancelSection(false)}>Keep receipt</button>
+              </section> : <>
+                <div className="receipt-card-summary">
+                  <div><span>Invoice quantity</span><strong>{formatMilliunits(lines.reduce((sum,l)=>sum+l.invoiceQuantityMilliunits,0))} L</strong></div>
+                  <div><span>Receiving tanks</span><strong>{lines.length}</strong></div>
+                  <div><span>Readings complete</span><strong>{ready} / {lines.length} tanks</strong></div>
+                </div>
+                {rcpt.status==='ARRIVED'&&<section className="receipt-subpanel space-y-3">
+                  <h4 className="receipt-section-title">1. Verify tanker and invoice</h4>
+                  <p className="receipt-help">Check the invoice, tank allocations and actual seal condition against the delivery record.</p>
+                  <div className="receipt-tank-chips">{lines.map(l=><span key={l.id}>Tank {l.tankNumber} · {fuelLabel(l.productCode,l.productName)} · <b>{l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits)} L</b></span>)}</div>
+                  <fieldset disabled={!canEdit||manageActionBusy} className="space-y-2">
+                    <label className="receipt-radio"><input type="checkbox" checked={sealVerifiedInput} onChange={e=>setSealVerifiedInput(e.target.checked)}/> Tanker manifold and lock seals verified intact</label>
+                    {!sealVerifiedInput&&<label className="receipt-field">Seal exception reason<input value={sealExceptionInput} onChange={e=>setSealExceptionInput(e.target.value)} placeholder="Actual exception / authorized reason"/></label>}
+                    <button type="button" className="receipt-primary" disabled={!canEdit||manageActionBusy||(!sealVerifiedInput&&!sealExceptionInput.trim())} onClick={()=>handleTransitionReceiptStatus(rcpt,'VERIFIED')}>Verify &amp; continue <ArrowRight size={16}/></button>
+                  </fieldset>
+                </section>}
+                {(rcpt.status==='VERIFIED'||rcpt.status==='DECANTED')&&<>
+                  <div><h4 className="receipt-section-title">2. Record before &amp; after readings for each receiving tank</h4><p className="receipt-help">Choose a tank. Enter its actual readings and save each one. Continue with the other tanks whenever the readings are available.</p></div>
+                  <div className="receipt-tank-nav" role="group" aria-label="Choose receiving tank">
+                    {lines.map(l=>{const lr=readiness.lineReadiness.find(x=>x.lineId===l.id);return <button key={l.id} type="button" disabled={manageActionBusy} aria-pressed={activeLine?.id===l.id} onClick={()=>{setActiveReceiptLineId(l.id);setEditDip(null);setManageModalError(null);}}><span>Tank {l.tankNumber} · {fuelLabel(l.productCode,l.productName)}</span><strong>{l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits)} L</strong><small data-ready={lr?.isLineReady}>{lr?.isLineReady?'✓ Both dips saved':(Number(!!lr?.preReading)+Number(!!lr?.postReading))+' / 2 dips saved'}</small></button>;})}
+                  </div>
+                  {activeLine&&(()=>{
+                    const line=activeLine;
+                    const lf=lineForms[line.id];
+                    if(!lf)return null;
+                    const renderDip=(readingType:'PRE_RECEIPT'|'POST_RECEIPT')=>{
+                      const pre=readingType==='PRE_RECEIPT';
+                      const linked=tankReadings.find(r=>r.id===(pre?line.preDecantReadingId:line.postDecantReadingId));
+                      const key=line.id+'-'+readingType;
+                      const available=tankReadings.filter(r=>r.readingType===readingType&&r.tankId===line.tankId&&r.productId===line.productId&&r.operationalShiftId===rcpt.operationalShiftId&&r.outletId===rcpt.outletId&&!(pre?linkedPreReadingIds:linkedPostReadingIds).has(r.id));
+                      const existing=pre?lf.existingPreReadingId:lf.existingPostReadingId;
+                      return <section className="receipt-dip space-y-3">
+                        <div className="flex justify-between items-start gap-2"><div><h4 className="receipt-section-title">{pre?'Before unloading':'After unloading'}</h4><p className="receipt-help">{pre?'PRE dip':'POST dip'} · actual tank reading</p></div><span className="receipt-pill" data-ready={!!linked}>{linked?'Saved':'Pending'}</span></div>
+                        {linked&&<div className="receipt-saved"><strong>{linked.productDipMmStr} mm · {linked.netProductVolumeStr} L net</strong><p>Water: {linked.waterDipMmStr} mm · {linked.source}</p><p>{new Date(linked.recordedAt).toLocaleString()}</p></div>}
+                        {canEdit&&linked&&editDip!==key&&<button type="button" className="receipt-secondary" disabled={manageActionBusy} onClick={()=>setEditDip(key)}>Correct / link reading</button>}
+                        {canEdit&&(!linked||editDip===key)&&<>
+                          {hasPermission(PERMISSIONS.TANK_STOCK_WRITE)&&<fieldset disabled={manageActionBusy} className="space-y-3">
+                            <div className="receipt-fields">
+                              <label>Fuel dip (mm)<input inputMode="decimal" placeholder="Actual mm" value={pre?lf.preProductDipMm:lf.postProductDipMm} onChange={e=>updateLineFormField(line.id,pre?{preProductDipMm:e.target.value}:{postProductDipMm:e.target.value})}/></label>
+                              <label>Water dip (mm)<input inputMode="decimal" value={pre?lf.preWaterDipMm:lf.postWaterDipMm} onChange={e=>updateLineFormField(line.id,pre?{preWaterDipMm:e.target.value}:{postWaterDipMm:e.target.value})}/></label>
+                            </div>
+                            <label className="receipt-field">Reading source<select value={pre?lf.preSource:lf.postSource} onChange={e=>updateLineFormField(line.id,pre?{preSource:e.target.value as 'MANUAL'|'ATG'}:{postSource:e.target.value as 'MANUAL'|'ATG'})}><option value="MANUAL">Manual dip</option><option value="ATG">ATG</option></select></label>
+                            {deferredReceiptPending&&<label className="receipt-field">Actual dip date &amp; time<input type="datetime-local" value={actualDipTimes[key]||''} onChange={e=>setActualDipTimes(prev=>({...prev,[key]:e.target.value}))}/></label>}
+                            <p className="receipt-help">Verify actual water measurement, even if zero. Volume is calculated from the saved calibration chart.</p>
+                            <button type="button" className="receipt-primary w-full" disabled={manageActionBusy||!(pre?lf.preProductDipMm:lf.postProductDipMm).trim()||(deferredReceiptPending&&!actualDipTimes[key])} onClick={()=>handleRecordAndLinkDecantDip(rcpt,line,readingType)}><Check size={16}/> Save {pre?'before':'after'} reading</button>
+                          </fieldset>}
+                          {available.length>0&&<details className="receipt-quality"><summary>Use a previously saved reading</summary><label className="receipt-field">Choose saved dip<select value={available.some(r=>r.id===existing)?existing:''} onChange={e=>updateLineFormField(line.id,pre?{existingPreReadingId:e.target.value}:{existingPostReadingId:e.target.value})}><option value="">Select reading</option>{available.map(r=><option key={r.id} value={r.id}>{r.productDipMmStr} mm · {r.netProductVolumeStr} L · {new Date(r.recordedAt).toLocaleString()}</option>)}</select></label><button type="button" className="receipt-secondary" disabled={manageActionBusy||!available.some(r=>r.id===existing)} onClick={()=>handleLinkExistingReading(rcpt,line,readingType,existing)}>Link saved reading</button></details>}
+                        </>}
+                      </section>;
+                    };
+                    const lr=readiness.lineReadiness.find(l=>l.lineId===line.id);
+                    const issue=lr?.issues.filter(s=>!s.includes('Missing PRE_RECEIPT')&&!s.includes('Missing POST_RECEIPT'))||[];
+                    return <section className="receipt-allocation space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="receipt-section-title">Tank {line.tankNumber} · {fuelLabel(line.productCode,line.productName)}</h4><span className="receipt-tank-tag">Invoice: {line.invoiceQuantityStr||formatMilliunits(line.invoiceQuantityMilliunits)} L</span></div>
+                      <div className="receipt-dip-grid">{renderDip('PRE_RECEIPT')}{renderDip('POST_RECEIPT')}</div>
+                      {issue.length>0&&<div className="receipt-alert" data-tone="error">{issue.join(' ')}</div>}
+                      <details className="receipt-quality">
+                        <summary>Density &amp; temperature <span>{line.qualityStatus.replaceAll('_',' ')}</span></summary>
+                        <fieldset disabled={!canEdit||manageActionBusy} className="space-y-3">
+                          <div className="receipt-fields receipt-fields-three"><label>Observed density (kg/m³)<input inputMode="decimal" value={lf.density} onChange={e=>updateLineFormField(line.id,{density:e.target.value})}/></label><label>Invoice density (kg/m³)<input inputMode="decimal" value={lf.invoiceDensity} onChange={e=>updateLineFormField(line.id,{invoiceDensity:e.target.value})}/></label><label>Temperature (°C)<input inputMode="decimal" value={lf.temperature} onChange={e=>updateLineFormField(line.id,{temperature:e.target.value})}/></label></div>
+                          <button type="button" className="receipt-secondary" disabled={!canEdit||manageActionBusy} onClick={()=>handleSaveLineQuality(rcpt,line)}>Save quality details</button>
+                        </fieldset>
+                      </details>
+                      {lines.length>1&&<div className="flex justify-end"><button type="button" disabled={manageActionBusy} className="receipt-secondary" onClick={()=>{const next=lines[(lines.findIndex(l=>l.id===line.id)+1)%lines.length];setActiveReceiptLineId(next.id);setEditDip(null);}}>Next tank <ArrowRight size={16}/></button></div>}
+                    </section>;
+                  })()}
+                  <section className="receipt-subpanel space-y-3">
+                    <h4 className="receipt-section-title">3. Review delivery</h4>
+                    {lines.map(l=>{const lr=readiness.lineReadiness.find(x=>x.lineId===l.id);const measured=lr?.isLineReady&&lr.preReading&&lr.postReading?lr.postReading.netProductVolumeMilliunits-lr.preReading.netProductVolumeMilliunits:null;return <div key={l.id} className="receipt-review-row"><div><b>Tank {l.tankNumber} · {fuelLabel(l.productCode,l.productName)}</b><p className="receipt-help">Invoice {l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits)} L</p></div><div className="text-right"><strong>{measured===null?'Readings pending':formatMilliunits(measured)+' L measured'}</strong>{measured!==null&&<p className="receipt-help">Difference: {formatMilliunits(measured-l.invoiceQuantityMilliunits)} L</p>}<p className="receipt-help">Quality: {l.qualityStatus.replaceAll('_',' ')}</p></div></div>;})}
+                    {!readiness.allLinesHaveReadings&&<div className="receipt-alert">{lines.length-ready} receiving tank(s) still need valid before/after readings.</div>}
+                    {qualityDirty&&<div className="receipt-alert">Save changed density/temperature details before completing the delivery.</div>}
+                    {dipDirty&&<div className="receipt-alert">Save the entered dip readings before completing the delivery.</div>}
+                    {rcpt.status==='VERIFIED'&&<fieldset disabled={!canEdit||manageActionBusy} className="space-y-2">
+                      <label className="receipt-field">Actual unloading start (required)<input type="datetime-local" value={decantStartInput} onChange={e=>setDecantStartInput(e.target.value)}/></label>
+                      <button type="button" className="receipt-primary" disabled={!canEdit||manageActionBusy||!readiness.allLinesHaveReadings||qualityDirty||dipDirty||!decantStartInput} onClick={()=>handleTransitionReceiptStatus(rcpt,'DECANTED')}>Confirm unloading completed <ArrowRight size={16}/></button>
+                    </fieldset>}
+                    {rcpt.status==='DECANTED'&&<fieldset disabled={!canFinalize||manageActionBusy} className="space-y-2">
+                      {rcpt.decantationStartedAt&&<p className="receipt-help">Unloading started: {new Date(rcpt.decantationStartedAt).toLocaleString()}</p>}
+                      <label className="receipt-field">Actual unloading end {deferredReceiptPending?'(required)':'(if omitted, system records current time)'}<input type="datetime-local" value={decantCompleteInput} onChange={e=>setDecantCompleteInput(e.target.value)}/></label>
+                      {!canFinalize&&canEdit&&<p className="receipt-help">Outlet manager must complete a closed-shift receipt.</p>}
+                      <button type="button" className="receipt-primary receipt-green" disabled={!canFinalize||manageActionBusy||!readiness.canComplete||qualityDirty||dipDirty||(deferredReceiptPending&&!decantCompleteInput)} onClick={()=>handleTransitionReceiptStatus(rcpt,'COMPLETED')}><CheckCircle2 size={17}/> Complete fuel receipt</button>
+                      <p className="receipt-help">Shift-level receipt approval and final stock reconciliation remain separate.</p>
+                    </fieldset>}
+                  </section>
+                </>}
+                {canCancel&&<button type="button" className="receipt-danger" disabled={manageActionBusy} onClick={()=>setShowCancelSection(true)}>Cancel incorrect / undelivered receipt</button>}
+              </>}
             </div>
-
-            {manageModalError && (
-              <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-700 text-xs font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{manageModalError}</span>
-              </div>
-            )}
-
-            {manageModalSuccess && (
-              <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-700 text-xs font-semibold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{manageModalSuccess}</span>
-              </div>
-            )}
-
-            {/* Step 1: Tanker Arrival & Seal Verification (ARRIVED -> VERIFIED) */}
-            {managingReceipt.status === 'ARRIVED' && (
-              <div className="bg-[#F8FAFC]/70 border border-cyan-500/30 rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-800">
-                    Step 1: Tanker Seal & Invoice Verification (ARRIVED → VERIFIED)
-                  </h4>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <label className="flex items-center gap-2 text-[#334155] font-semibold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={sealVerifiedInput}
-                      onChange={e => setSealVerifiedInput(e.target.checked)}
-                      className="rounded border-slate-600 text-orange-500 focus:ring-orange-500"
-                    />
-                    Tanker Manifold & Lock Seals Verified Intact
-                  </label>
-                  {!sealVerifiedInput && (
-                    <div>
-                      <label className="block text-[10px] font-bold text-amber-800 uppercase mb-1">
-                        Seal Exception Reason (Required)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Describe seal discrepancy or authorisation..."
-                        value={sealExceptionInput}
-                        onChange={e => setSealExceptionInput(e.target.value)}
-                        className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2 border border-amber-500/40 text-xs"
-                      />
-                    </div>
-                  )}
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={manageActionBusy}
-                    onClick={() => handleTransitionReceiptStatus(managingReceipt, 'VERIFIED')}
-                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-[#17365D] text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    <ArrowRight className="w-3.5 h-3.5" />
-                    Verify Tanker & Seal (Advance to VERIFIED)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Step 2: Decantation Tank Readings (PRE_RECEIPT & POST_RECEIPT) & Quality */}
-            <div className="space-y-4">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#17365D] flex items-center gap-2">
-                <Droplets className="w-4 h-4 text-orange-500" />
-                Tank Line Decantation Dips (PRE_RECEIPT & POST_RECEIPT) & Quality Parameters
-              </h4>
-
-              {(managingReceipt.lines || []).map(line => {
-                const lf = lineForms[line.id] || {
-                  preSource: 'MANUAL',
-                  preProductDipMm: '',
-                  preWaterDipMm: '0.000',
-                  existingPreReadingId: line.preDecantReadingId || '',
-                  postSource: 'MANUAL',
-                  postProductDipMm: '',
-                  postWaterDipMm: '0.000',
-                  existingPostReadingId: line.postDecantReadingId || '',
-                  density: line.densityStr || '',
-                  invoiceDensity: line.invoiceDensityStr || '',
-                  temperature: line.temperatureStr || '',
-                };
-
-                const linkedPre = line.preDecantReadingId
-                  ? tankReadings.find(r => r.id === line.preDecantReadingId) || null
-                  : null;
-                const linkedPost = line.postDecantReadingId
-                  ? tankReadings.find(r => r.id === line.postDecantReadingId) || null
-                  : null;
-
-                const availableUnlinkedPre = tankReadings.filter(
-                  r =>
-                    r.readingType === 'PRE_RECEIPT' &&
-                    r.tankId === line.tankId &&
-                    r.productId === line.productId &&
-                    (!linkedPreReadingIds.has(r.id) || r.id === line.preDecantReadingId)
-                );
-
-                const availableUnlinkedPost = tankReadings.filter(
-                  r =>
-                    r.readingType === 'POST_RECEIPT' &&
-                    r.tankId === line.tankId &&
-                    r.productId === line.productId &&
-                    (!linkedPostReadingIds.has(r.id) || r.id === line.postDecantReadingId)
-                );
-
-                return (
-                  <div
-                    key={line.id}
-                    className="bg-[#F8FAFC]/80 border border-[#E2E8F0] rounded-xl p-4 space-y-4"
-                  >
-                    {/* Line Summary Header */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3 font-mono text-xs">
-                      <div className="font-bold text-[#17365D]">
-                        Tank #{line.tankNumber} ({line.productCode} - {line.productName})
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                        <span className="text-[#475569]">
-                          Invoice Qty: <strong className="text-[#17365D]">{line.invoiceQuantityStr} L</strong>
-                        </span>
-                        <span className="text-[#475569]">
-                          Measured Qty:{' '}
-                          <strong className="text-emerald-700">
-                            {line.measuredReceivedQuantityStr ? `${line.measuredReceivedQuantityStr} L` : 'Pending Dips'}
-                          </strong>
-                        </span>
-                        <span className="text-[#475569]">
-                          Variance:{' '}
-                          <strong className="text-[#B8530D]">
-                            {line.receiptVarianceStr ? `${line.receiptVarianceStr} L` : '-'}
-                          </strong>
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            line.qualityStatus === 'PASS'
-                              ? 'bg-emerald-500/20 text-emerald-700'
-                              : line.qualityStatus === 'OUT_OF_TOLERANCE'
-                              ? 'bg-red-500/20 text-red-700'
-                              : 'bg-[#F1F5F9] text-[#475569]'
-                          }`}
-                        >
-                          Quality: {line.qualityStatus}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* PRE_RECEIPT and POST_RECEIPT Grid */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {/* PRE_RECEIPT Panel */}
-                      <div className="bg-white border border-[#E2E8F0] rounded-lg p-3.5 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-[#B8530D] uppercase font-mono">
-                            1. PRE_RECEIPT Tank Dip
-                          </span>
-                          {linkedPre ? (
-                            <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-800 text-[10px] font-mono font-bold">
-                              LINKED ({linkedPre.netProductVolumeStr} L)
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 text-[10px] font-mono font-bold">
-                              REQUIRED
-                            </span>
-                          )}
-                        </div>
-
-                        {linkedPre && (
-                          <div className="p-2.5 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-mono text-[#475569] space-y-0.5">
-                            <div>
-                              Product Dip: <strong>{linkedPre.productDipMmStr} mm</strong> | Water Dip:{' '}
-                              <strong>{linkedPre.waterDipMmStr} mm</strong>
-                            </div>
-                            <div>
-                              Net Stock: <strong className="text-emerald-700">{linkedPre.netProductVolumeStr} L</strong>{' '}
-                              ({linkedPre.source})
-                            </div>
-                            <div className="text-[#64748B]">
-                              Recorded: {new Date(linkedPre.recordedAt).toLocaleString()}
-                            </div>
-                          </div>
-                        )}
-
-                        {managingReceipt.status !== 'COMPLETED' && managingReceipt.status !== 'CANCELLED' && (
-                          <div className="space-y-2.5 pt-1">
-                            <div className="grid grid-cols-3 gap-2 text-xs">
-                              <div>
-                                <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                                  Source
-                                </label>
-                                <select
-                                  value={lf.preSource}
-                                  onChange={e =>
-                                    updateLineFormField(line.id, { preSource: e.target.value as 'MANUAL' | 'ATG' })
-                                  }
-                                  className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs"
-                                >
-                                  <option value="MANUAL">MANUAL</option>
-                                  <option value="ATG">ATG</option>
-                                </select>
-                              </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                                  Product Dip (mm)
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Actual mm"
-                                  value={lf.preProductDipMm}
-                                  onChange={e => updateLineFormField(line.id, { preProductDipMm: e.target.value })}
-                                  className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs font-mono"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                                  Water Dip (mm)
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="0.000"
-                                  value={lf.preWaterDipMm}
-                                  onChange={e => updateLineFormField(line.id, { preWaterDipMm: e.target.value })}
-                                  className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs font-mono"
-                                />
-                              </div>
-                            </div>
-
-                            {deferredReceiptPending && <label className="block text-xs font-semibold">Actual physical PRE_RECEIPT dip date/time
-                              <input type="datetime-local" value={actualDipTimes[line.id+'-PRE_RECEIPT']||''} onChange={e=>setActualDipTimes(prev=>({...prev,[line.id+'-PRE_RECEIPT']:e.target.value}))} className="w-full rounded border p-2"/>
-                            </label>}
-                            <button
-                              type="button"
-                              disabled={manageActionBusy}
-                              onClick={() => handleRecordAndLinkDecantDip(managingReceipt, line, 'PRE_RECEIPT')}
-                              className="w-full py-2 bg-orange-500/90 hover:bg-orange-500 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
-                            >
-                              Record & Link New PRE_RECEIPT Dip
-                            </button>
-
-                            {availableUnlinkedPre.length > 0 && (
-                              <div className="flex items-center gap-2 pt-1">
-                                <select
-                                  value={lf.existingPreReadingId}
-                                  onChange={e =>
-                                    updateLineFormField(line.id, { existingPreReadingId: e.target.value })
-                                  }
-                                  className="flex-1 bg-[#F1F5F9] text-[#17365D] rounded p-1.5 border border-[#D7E0EA] text-[11px] font-mono"
-                                >
-                                  <option value="">Select existing PRE_RECEIPT reading...</option>
-                                  {availableUnlinkedPre.map(r => (
-                                    <option key={r.id} value={r.id}>
-                                      {r.productDipMmStr} mm → {r.netProductVolumeStr} L (
-                                      {new Date(r.recordedAt).toLocaleTimeString()})
-                                    </option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  disabled={manageActionBusy || !lf.existingPreReadingId}
-                                  onClick={() =>
-                                    handleLinkExistingReading(
-                                      managingReceipt,
-                                      line,
-                                      'PRE_RECEIPT',
-                                      lf.existingPreReadingId
-                                    )
-                                  }
-                                  className="px-2.5 py-1.5 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#334155] border border-[#D7E0EA] rounded text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
-                                >
-                                  <Link2 className="w-3 h-3" />
-                                  Link
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* POST_RECEIPT Panel */}
-                      <div className="bg-white border border-[#E2E8F0] rounded-lg p-3.5 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-[#B8530D] uppercase font-mono">
-                            2. POST_RECEIPT Tank Dip
-                          </span>
-                          {linkedPost ? (
-                            <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-800 text-[10px] font-mono font-bold">
-                              LINKED ({linkedPost.netProductVolumeStr} L)
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 text-[10px] font-mono font-bold">
-                              REQUIRED
-                            </span>
-                          )}
-                        </div>
-
-                        {linkedPost && (
-                          <div className="p-2.5 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-mono text-[#475569] space-y-0.5">
-                            <div>
-                              Product Dip: <strong>{linkedPost.productDipMmStr} mm</strong> | Water Dip:{' '}
-                              <strong>{linkedPost.waterDipMmStr} mm</strong>
-                            </div>
-                            <div>
-                              Net Stock:{' '}
-                              <strong className="text-emerald-700">{linkedPost.netProductVolumeStr} L</strong> (
-                              {linkedPost.source})
-                            </div>
-                            <div className="text-[#64748B]">
-                              Recorded: {new Date(linkedPost.recordedAt).toLocaleString()}
-                            </div>
-                          </div>
-                        )}
-
-                        {managingReceipt.status !== 'COMPLETED' && managingReceipt.status !== 'CANCELLED' && (
-                          <div className="space-y-2.5 pt-1">
-                            <div className="grid grid-cols-3 gap-2 text-xs">
-                              <div>
-                                <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                                  Source
-                                </label>
-                                <select
-                                  value={lf.postSource}
-                                  onChange={e =>
-                                    updateLineFormField(line.id, { postSource: e.target.value as 'MANUAL' | 'ATG' })
-                                  }
-                                  className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs"
-                                >
-                                  <option value="MANUAL">MANUAL</option>
-                                  <option value="ATG">ATG</option>
-                                </select>
-                              </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                                  Product Dip (mm)
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Actual mm"
-                                  value={lf.postProductDipMm}
-                                  onChange={e => updateLineFormField(line.id, { postProductDipMm: e.target.value })}
-                                  className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs font-mono"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                                  Water Dip (mm)
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="0.000"
-                                  value={lf.postWaterDipMm}
-                                  onChange={e => updateLineFormField(line.id, { postWaterDipMm: e.target.value })}
-                                  className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs font-mono"
-                                />
-                              </div>
-                            </div>
-
-                            {deferredReceiptPending && <label className="block text-xs font-semibold">Actual physical POST_RECEIPT dip date/time
-                              <input type="datetime-local" value={actualDipTimes[line.id+'-POST_RECEIPT']||''} onChange={e=>setActualDipTimes(prev=>({...prev,[line.id+'-POST_RECEIPT']:e.target.value}))} className="w-full rounded border p-2"/>
-                            </label>}
-                            <button
-                              type="button"
-                              disabled={manageActionBusy}
-                              onClick={() => handleRecordAndLinkDecantDip(managingReceipt, line, 'POST_RECEIPT')}
-                              className="w-full py-2 bg-orange-500/90 hover:bg-orange-500 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
-                            >
-                              Record & Link New POST_RECEIPT Dip
-                            </button>
-
-                            {availableUnlinkedPost.length > 0 && (
-                              <div className="flex items-center gap-2 pt-1">
-                                <select
-                                  value={lf.existingPostReadingId}
-                                  onChange={e =>
-                                    updateLineFormField(line.id, { existingPostReadingId: e.target.value })
-                                  }
-                                  className="flex-1 bg-[#F1F5F9] text-[#17365D] rounded p-1.5 border border-[#D7E0EA] text-[11px] font-mono"
-                                >
-                                  <option value="">Select existing POST_RECEIPT reading...</option>
-                                  {availableUnlinkedPost.map(r => (
-                                    <option key={r.id} value={r.id}>
-                                      {r.productDipMmStr} mm → {r.netProductVolumeStr} L (
-                                      {new Date(r.recordedAt).toLocaleTimeString()})
-                                    </option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  disabled={manageActionBusy || !lf.existingPostReadingId}
-                                  onClick={() =>
-                                    handleLinkExistingReading(
-                                      managingReceipt,
-                                      line,
-                                      'POST_RECEIPT',
-                                      lf.existingPostReadingId
-                                    )
-                                  }
-                                  className="px-2.5 py-1.5 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#334155] border border-[#D7E0EA] rounded text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
-                                >
-                                  <Link2 className="w-3 h-3" />
-                                  Link
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Density & Temperature Quality Parameters */}
-                    <div className="bg-white border border-[#E2E8F0] rounded-lg p-3 flex flex-col sm:flex-row sm:items-end gap-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1 font-mono text-xs">
-                        <div>
-                          <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                            Observed Density (kg/m³)
-                          </label>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            placeholder="e.g. 745.000"
-                            value={lf.density}
-                            onChange={e => updateLineFormField(line.id, { density: e.target.value })}
-                            className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                            Invoice Density (kg/m³)
-                          </label>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            placeholder="e.g. 744.000"
-                            value={lf.invoiceDensity}
-                            onChange={e => updateLineFormField(line.id, { invoiceDensity: e.target.value })}
-                            className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                            Temperature (°C)
-                          </label>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            placeholder="e.g. 28.500"
-                            value={lf.temperature}
-                            onChange={e => updateLineFormField(line.id, { temperature: e.target.value })}
-                            className="w-full bg-[#F1F5F9] text-[#17365D] rounded p-2 border border-[#D7E0EA] text-xs"
-                          />
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={manageActionBusy}
-                        onClick={() => handleSaveLineQuality(managingReceipt, line)}
-                        className="px-3.5 py-2 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#334155] border border-[#D7E0EA] text-xs font-bold rounded-lg shrink-0 disabled:opacity-50"
-                      >
-                        Save Quality / Density
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Step 3: Transition VERIFIED -> DECANTED */}
-            {managingReceipt.status === 'VERIFIED' && (
-              <div className="bg-[#F8FAFC]/70 border border-blue-500/30 rounded-xl p-4 space-y-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-blue-800">
-                  Step 2: Record Physical Decantation (VERIFIED → DECANTED)
-                </h4>
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                  <div className="text-xs flex-1">
-                    <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                      Decantation Started At (actual physical time; required for late entry)
-                    </label>
-                    <input
-                      type="datetime-local"
-                      value={decantStartInput}
-                      onChange={e => setDecantStartInput(e.target.value)}
-                      className="bg-[#F1F5F9] text-[#17365D] rounded-lg p-2 border border-[#D7E0EA] text-xs font-mono"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={manageActionBusy}
-                    onClick={() => handleTransitionReceiptStatus(managingReceipt, 'DECANTED')}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    <ArrowRight className="w-3.5 h-3.5" />
-                    Mark Tanker Decanted (Advance to DECANTED)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Step 4: Completion Readiness Validation & Transition DECANTED -> COMPLETED */}
-            <div className="bg-[#F8FAFC]/80 border border-[#E2E8F0] rounded-xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                  Final Step: Completion Validation & Finalisation (DECANTED → COMPLETED)
-                </h4>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                    managingReceiptReadiness.canComplete
-                      ? 'bg-emerald-500/20 text-emerald-800'
-                      : 'bg-amber-500/20 text-amber-800'
-                  }`}
-                >
-                  {managingReceiptReadiness.canComplete ? 'READY TO COMPLETE' : 'INCOMPLETE REQUIREMENTS'}
-                </span>
-              </div>
-
-              {managingReceiptReadiness.missingRequirements.length > 0 ? (
-                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-900 space-y-1">
-                  <div className="font-bold text-[11px] uppercase">
-                    Cannot Complete Fuel Receipt Yet — Missing Information:
-                  </div>
-                  <ul className="list-disc list-inside font-mono text-[11px] space-y-0.5">
-                    {managingReceiptReadiness.missingRequirements.map((issue, idx) => (
-                      <li key={idx}>{issue}</li>
-                    ))}
-                  </ul>
-                </div>
-              ) : (
-                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-800 font-mono">
-                  All receiving tank lines have valid PRE_RECEIPT and POST_RECEIPT dip readings and receipt status is DECANTED.
-                </div>
-              )}
-
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-1">
-                <div className="text-xs">
-                  <label className="block text-[10px] font-bold text-[#64748B] uppercase mb-1">
-                    Decantation Completed At (actual physical time; required for late entry)
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={decantCompleteInput}
-                    onChange={e => setDecantCompleteInput(e.target.value)}
-                    className="bg-[#F1F5F9] text-[#17365D] rounded-lg p-2 border border-[#D7E0EA] text-xs font-mono"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={manageActionBusy || !managingReceiptReadiness.canComplete || (deferredReceiptPending&&!hasPermission(PERMISSIONS.SHIFTS_CLOSE))}
-                  onClick={() => handleTransitionReceiptStatus(managingReceipt, 'COMPLETED')}
-                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  Complete Fuel Receipt (Finalise as COMPLETED)
-                </button>
-              </div>
-            </div>
-
-            {/* Authorised Cancellation Section */}
-            <div className="border-t border-[#E2E8F0] pt-4">
-              {!showCancelSection ? (
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-[#64748B]">
-                    Incorrect entry or undelivered tanker? Cancel with an audited reason.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowCancelSection(true)}
-                    className="px-3 py-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-800 border border-red-500/30 text-xs font-bold rounded-lg flex items-center gap-1.5"
-                  >
-                    <ShieldAlert className="w-3.5 h-3.5" />
-                    Authorised Cancellation...
-                  </button>
-                </div>
-              ) : (
-                <div className="bg-red-950/30 border border-red-500/40 rounded-xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-red-800 flex items-center gap-1.5">
-                      <ShieldAlert className="w-4 h-4 text-red-700" />
-                      Authorised Fuel Receipt Cancellation (Preserves Record & Audit Trail)
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() => setShowCancelSection(false)}
-                      className="text-xs text-[#64748B] hover:text-[#334155]"
-                    >
-                      Hide
-                    </button>
-                  </div>
-                  <p className="text-xs text-[#475569]">
-                    Cancelling transitions this receipt to <strong>CANCELLED</strong>, excludes its volume from stock
-                    reconciliation, preserves the historical record, and logs the reason in the audit trail.
-                  </p>
-                  <div>
-                    <label className="block text-[10px] font-bold text-red-800 uppercase mb-1">
-                      Cancellation Audit Reason (Required, min 3 characters)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Duplicate invoice entry / Tanker diverted before decantation"
-                      value={cancellationReasonInput}
-                      onChange={e => setCancellationReasonInput(e.target.value)}
-                      className="w-full bg-white text-[#17365D] rounded-lg p-2.5 border border-red-500/40 text-xs font-mono"
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowCancelSection(false)}
-                      className="px-3 py-1.5 bg-[#F1F5F9] text-[#475569] text-xs font-bold rounded-lg"
-                    >
-                      Keep Receipt Open
-                    </button>
-                    <button
-                      type="button"
-                      disabled={manageActionBusy || cancellationReasonInput.trim().length < 3}
-                      onClick={() => handleTransitionReceiptStatus(managingReceipt, 'CANCELLED')}
-                      className="px-4 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-40"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      Confirm Receipt Cancellation
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <footer className="receipt-dialog-footer"><p className="receipt-help">Saved steps remain pending until completed.</p><button type="button" className="receipt-secondary" disabled={manageActionBusy} onClick={close}>Close &amp; return to receipts</button></footer>
           </div>
-        </div>
-      )}
+        </div>;
+      })()}
 
       {/* Fuel Receipt Creation Modal */}
       {showReceiptModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="iocl-scroll-panel bg-white border border-[#E2E8F0] rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-[#17365D] flex items-center gap-2">
-                <Fuel className="w-5 h-5 text-orange-500" />
-                Record Tanker Fuel Receipt
-              </h3>
-              {currentShift && (
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                    currentShift.status === 'OPEN'
-                      ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/30'
-                      : 'bg-red-500/20 text-red-700 border border-red-500/30'
-                  }`}
-                >
-                  Shift {currentShift.businessDate} ({currentShift.status})
-                </span>
-              )}
+        <div className="receipt-overlay">
+          <div className="receipt-dialog" role="dialog" aria-modal="true" aria-labelledby="new-receipt-title">
+            <header className="receipt-dialog-header">
+              <div className="min-w-0">
+                <p className="receipt-eyebrow">Fuel receipt &amp; decantation</p>
+                <h3 id="new-receipt-title">New tanker receipt</h3>
+                <p>{selectedOutlet?.name} · {currentShift?.businessDate} · {currentShift?.status === 'CLOSED' ? 'Receipt correction / pending work' : 'Open shift'}</p>
+              </div>
+              <button type="button" aria-label="Close new receipt" disabled={receiptSubmitting} className="receipt-quiet" onClick={()=>{if(window.confirm('Discard this unsaved receipt?'))setShowReceiptModal(false);}}><X size={20}/></button>
+            </header>
+            <div className="receipt-steps">
+              <div data-active={receiptStep===1} data-done={receiptStep===2}><span>{receiptStep===2?<Check size={15}/>:1}</span> Tanker &amp; invoice</div>
+              <div data-active={receiptStep===2}><span>2</span> Allocate fuel to tanks</div>
             </div>
-
-            {receiptModalError && (
-              <div
-                role="alert"
-                data-testid="receipt-modal-error"
-                className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-800 text-xs font-semibold flex items-start gap-2"
-              >
-                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                <span>{receiptModalError}</span>
+            <form onSubmit={handleCreateReceipt} className="receipt-dialog-form">
+              <div className="iocl-scroll-panel receipt-dialog-body space-y-4">
+                {receiptModalError && <div role="alert" data-testid="receipt-modal-error" className="receipt-alert" data-tone="error">{receiptModalError}</div>}
+                {receiptDateWarning.hasWarning && receiptDateWarning.warningMessage && <div role="status" data-testid="receipt-date-warning" className="receipt-alert">{receiptDateWarning.warningMessage}</div>}
+                <fieldset disabled={receiptSubmitting} className="space-y-4 min-w-0">
+                  {receiptStep===1 ? <>
+                    <div><h4 className="receipt-section-title">Enter the tanker details once</h4><p className="receipt-help">Use the original invoice and actual tanker arrival details.</p></div>
+                    <div className="receipt-fields">
+                      <label>TT / tanker number<input required value={receiptForm.ttNumber} placeholder="e.g. PB29AJ7443" onChange={e=>setReceiptForm(prev=>({...prev,ttNumber:e.target.value}))}/></label>
+                      <label>Invoice number<input required value={receiptForm.invoiceNumber} placeholder="e.g. 19914781" onChange={e=>setReceiptForm(prev=>({...prev,invoiceNumber:e.target.value}))}/></label>
+                      <label>Invoice date<input type="date" required value={receiptForm.invoiceDate} onChange={e=>setReceiptForm(prev=>({...prev,invoiceDate:e.target.value}))}/></label>
+                      <label>Actual arrival date &amp; time<input type="datetime-local" required value={receiptForm.arrivalTime} onChange={e=>setReceiptForm(prev=>({...prev,arrivalTime:e.target.value}))}/></label>
+                    </div>
+                    <section className="receipt-subpanel space-y-2">
+                      <h4 className="receipt-section-title">Was the tanker seal verified intact?</h4>
+                      <div className="flex flex-wrap gap-4 text-sm">
+                        <label className="receipt-radio"><input type="radio" name="arrival-seal" checked={receiptForm.sealVerified===true} onChange={()=>setReceiptForm(prev=>({...prev,sealVerified:true,sealExceptionReason:''}))}/> Yes, verified</label>
+                        <label className="receipt-radio"><input type="radio" name="arrival-seal" checked={receiptForm.sealVerified===false} onChange={()=>setReceiptForm(prev=>({...prev,sealVerified:false}))}/> No / exception</label>
+                      </div>
+                      {receiptForm.sealVerified===false&&<label className="receipt-field">Seal exception reason<input required value={receiptForm.sealExceptionReason} onChange={e=>setReceiptForm(prev=>({...prev,sealExceptionReason:e.target.value}))}/></label>}
+                    </section>
+                  </> : <>
+                    <div className="receipt-subpanel flex flex-wrap items-center justify-between gap-2"><div><strong>{receiptForm.ttNumber}</strong><p className="receipt-help">Invoice {receiptForm.invoiceNumber} · {receiptForm.invoiceDate}</p></div><button type="button" className="receipt-secondary" onClick={()=>setReceiptStep(1)}>Edit details</button></div>
+                    <div><h4 className="receipt-section-title">Which tanks received fuel?</h4><p className="receipt-help">Add one row per receiving tank. The same invoice and tanker number apply to every row. Enter each tank's share of the invoice, not the full invoice quantity again.</p></div>
+                    {tankDrafts.map((row,i)=>{
+                      const tank=tankSnapshots.find(t=>t.tankId===row.tankId);
+                      return <section key={i} className="receipt-allocation space-y-3">
+                        <div className="flex items-center justify-between gap-2"><h4 className="receipt-section-title">Receiving tank {i+1}</h4>{tankDrafts.length>1&&<button type="button" className="receipt-danger" onClick={()=>{setTankDrafts(prev=>prev.filter((_,n)=>n!==i));setReceiptModalError(null);}}>Remove</button>}</div>
+                        <div className="receipt-fields">
+                          <label>Tank<select required value={row.tankId} onChange={e=>changeTankDraft(i,{tankId:e.target.value,invoiceQuantity:'',density:'',invoiceDensity:'',temperature:''})}>
+                            <option value="">Select receiving tank</option>
+                            {eligibleReceivingTanks(tankSnapshots,tankDrafts,i).map(t=><option key={t.tankId} value={t.tankId}>Tank {t.tankNumber} · {fuelLabel(t.productCode,t.productName)}</option>)}
+                          </select></label>
+                          <label>Quantity allocated (L)<input required inputMode="decimal" placeholder="e.g. 8000" value={row.invoiceQuantity} onChange={e=>changeTankDraft(i,{invoiceQuantity:e.target.value})}/></label>
+                        </div>
+                        {tank&&<div className="receipt-tank-tag"><Fuel size={15}/> {fuelLabel(tank.productCode,tank.productName)} · Tank {tank.tankNumber}{tank.capacityLitresStr ? ' · '+tank.capacityLitresStr+' L capacity':''}</div>}
+                        <details open={!!row.density||!!row.invoiceDensity||!!row.temperature||undefined} className="receipt-quality">
+                          <summary>Density &amp; temperature <span>Enter now or during verification</span></summary>
+                          <div className="receipt-fields receipt-fields-three">
+                            <label>Observed density (kg/m³)<input inputMode="decimal" value={row.density} placeholder="Actual density" onChange={e=>changeTankDraft(i,{density:e.target.value})}/></label>
+                            <label>Invoice density (kg/m³)<input inputMode="decimal" value={row.invoiceDensity} placeholder="Invoice density" onChange={e=>changeTankDraft(i,{invoiceDensity:e.target.value})}/></label>
+                            <label>Temperature (°C)<input inputMode="decimal" value={row.temperature} placeholder="Actual °C" onChange={e=>changeTankDraft(i,{temperature:e.target.value})}/></label>
+                          </div>
+                        </details>
+                      </section>;
+                    })}
+                    <button type="button" className="receipt-secondary w-full" disabled={!tankDrafts.every(r=>r.tankId)||!eligibleReceivingTanks(tankSnapshots,tankDrafts,-1).length} onClick={()=>setTankDrafts(prev=>[...prev,emptyReceivingTank()])}><Plus size={18}/> Add another receiving tank</button>
+                    <div className="receipt-total">
+                      <div><span>Total allocated on this invoice</span><strong>{draftSummary.total} L</strong><small>{tankDrafts.filter(r=>r.tankId).length} tank(s) · compare with original invoice</small></div>
+                      <div className="space-y-1">{draftSummary.products.map(p=><div key={p.label} className="text-sm">{p.label}: <b>{p.quantity} L</b></div>)}</div>
+                    </div>
+                  </>}
+                </fieldset>
               </div>
-            )}
-
-            {receiptDateWarning.hasWarning && receiptDateWarning.warningMessage && (
-              <div
-                role="status"
-                data-testid="receipt-date-warning"
-                className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-900 text-xs flex items-start gap-2"
-              >
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <span>{receiptDateWarning.warningMessage}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateReceipt} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">TT Number</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. PB29AJ7443"
-                    value={receiptForm.ttNumber}
-                    onChange={e => setReceiptForm({ ...receiptForm, ttNumber: e.target.value })}
-                    required
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">Invoice Number</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 19914781"
-                    value={receiptForm.invoiceNumber}
-                    onChange={e => setReceiptForm({ ...receiptForm, invoiceNumber: e.target.value })}
-                    required
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">Invoice Date</label>
-                  <input
-                    type="date"
-                    value={receiptForm.invoiceDate}
-                    onChange={e => setReceiptForm({ ...receiptForm, invoiceDate: e.target.value })}
-                    required
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">Arrival Time</label>
-                  <input
-                    type="datetime-local"
-                    value={receiptForm.arrivalTime}
-                    onChange={e => setReceiptForm({ ...receiptForm, arrivalTime: e.target.value })}
-                    required
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-[#64748B] uppercase mb-1">Receiving Tank</label>
-                <select
-                  value={receiptForm.lineTankId}
-                  onChange={e => setReceiptForm({ ...receiptForm, lineTankId: e.target.value })}
-                  required={!additionalLines.length}
-                  className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                >
-                  <option value="">Select Tank</option>
-                  {tankSnapshots.map(t => (
-                    <option key={t.tankId} value={t.tankId}>
-                      Tank #{t.tankNumber} ({t.productCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 font-mono">
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">Invoice Qty (L)</label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="e.g. 12000.000"
-                    value={receiptForm.invoiceQuantity}
-                    onChange={e => setReceiptForm({ ...receiptForm, invoiceQuantity: e.target.value })}
-                    required={!additionalLines.length}
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">Observed Density</label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="e.g. 745.200"
-                    value={receiptForm.density}
-                    onChange={e => setReceiptForm({ ...receiptForm, density: e.target.value })}
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 font-mono">
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">Invoice Density</label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="e.g. 744.000"
-                    value={receiptForm.invoiceDensity}
-                    onChange={e => setReceiptForm({ ...receiptForm, invoiceDensity: e.target.value })}
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#64748B] uppercase mb-1">Temperature (°C)</label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="e.g. 29.500"
-                    value={receiptForm.temperature}
-                    onChange={e => setReceiptForm({ ...receiptForm, temperature: e.target.value })}
-                    className="w-full bg-[#F1F5F9] text-[#17365D] rounded-lg p-2.5 border border-[#D7E0EA] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-lg border p-3 space-y-2">
-                <p className="font-semibold">Receiving tanks on this invoice</p>
-                {additionalLines.map((line,i)=><div key={line.tankId} className="flex justify-between text-sm"><span>{tankSnapshots.find(t=>t.tankId===line.tankId)?.tankName||line.tankId} · {line.invoiceQuantity} L</span><button type="button" onClick={()=>setAdditionalLines(prev=>prev.filter((_,n)=>n!==i))} className="text-red-700 underline">Remove</button></div>)}
-                <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={()=>{
-                  const tank=tankSnapshots.find(t=>t.tankId===receiptForm.lineTankId);
-                  if(!tank||!receiptForm.invoiceQuantity||additionalLines.some(l=>l.tankId===tank.tankId)){setReceiptModalError('Choose a new tank and enter invoice quantity first.');return;}
-                  setAdditionalLines(prev=>[...prev,{tankId:tank.tankId,productId:tank.productId,invoiceQuantity:receiptForm.invoiceQuantity,density:receiptForm.density||null,invoiceDensity:receiptForm.invoiceDensity||null,temperature:receiptForm.temperature||null}]);
-                  setReceiptForm(prev=>({...prev,lineTankId:'',invoiceQuantity:'',density:'',invoiceDensity:'',temperature:''}));setReceiptModalError(null);
-                }}>+ Add tank to invoice</button>
-                <p className="text-xs text-slate-500">Add multiple tanks here. A selected tank with quantity is included when saving.</p>
-              </div>
-              <div className="p-2.5 bg-[#F1F5F9] border border-[#D7E0EA]/70 rounded-lg space-y-2">
-                <label className="flex items-center gap-2 text-xs text-[#334155] font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={receiptForm.sealVerified}
-                    onChange={e =>
-                      setReceiptForm({
-                        ...receiptForm,
-                        sealVerified: e.target.checked,
-                        sealExceptionReason: e.target.checked ? '' : receiptForm.sealExceptionReason,
-                      })
-                    }
-                    className="rounded border-slate-600 text-orange-500 focus:ring-orange-500"
-                  />
-                  <span>Tanker Seal Verified Intact on Arrival</span>
-                </label>
-
-                {!receiptForm.sealVerified && (
-                  <div>
-                    <label className="block font-bold text-amber-800 uppercase mb-1 text-[10px]">
-                      Seal Exception Reason (Required when seal not verified)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Describe seal discrepancy or exception approval..."
-                      value={receiptForm.sealExceptionReason}
-                      onChange={e => setReceiptForm({ ...receiptForm, sealExceptionReason: e.target.value })}
-                      required={!receiptForm.sealVerified}
-                      className="w-full bg-white text-[#17365D] rounded-lg p-2 border border-amber-500/40 focus:outline-none"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-3 border-t border-[#E2E8F0] flex justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={receiptSubmitting}
-                  onClick={() => {
-                    setReceiptModalError(null);
-                    setShowReceiptModal(false);
-                  }}
-                  className="px-4 py-2 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#475569] font-bold rounded-lg disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={receiptSubmitting}
-                  className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-lg shadow-lg shadow-orange-500/20 disabled:opacity-50"
-                >
-                  {receiptSubmitting ? 'Saving...' : 'Save Receipt Header'}
-                </button>
-              </div>
+              <footer className="receipt-dialog-footer">
+                <button type="button" className="receipt-secondary" disabled={receiptSubmitting} onClick={()=>receiptStep===2?setReceiptStep(1):window.confirm('Discard this unsaved receipt?')&&setShowReceiptModal(false)}>{receiptStep===2?'Back':'Cancel'}</button>
+                <button type="submit" className="receipt-primary" disabled={receiptSubmitting||!currentShift||!receiptWritable(currentShift)}>{receiptSubmitting?'Saving...':receiptStep===1?'Next: allocate fuel':'Save receipt & continue'}<ArrowRight size={16}/></button>
+              </footer>
             </form>
           </div>
         </div>
