@@ -208,10 +208,13 @@ async function main(){
         }
       }
       if(cngUi){
+        // Legacy MFM fixture: the independent CNG endpoints exist, but no new-mode snapshot has been attached.
+        if(path==='/api/v1/outlets/fixture-b/cng/configuration')return route.fulfill({json:ok({available:true,applicable:true,configuration:null})});
         if(path==='/api/v1/outlets/fixture-b/shifts')return route.fulfill({json:ok([dsrShift,historical])});
         for(const shift of [dsrShift,historical]){
           const prefix='/api/v1/shifts/'+shift.id, closed=shift.status==='CLOSED';
-          if(path===prefix)return route.fulfill({json:ok(shift)});
+          if(path===prefix)return route.fulfill({json:ok({...shift,cngOperations:{status:closed?'COMPLETED':'PENDING',supplyMode:'LEGACY_MFM',netSalesKgMilliunits:closed?750500:null,revenuePaise:null}})});
+          if(path===prefix+'/cng-workstream')return route.fulfill({json:ok(null)});
           if(path===prefix+'/cng-log')return route.fulfill({json:ok(closed?{
             id:'fixture-cng-log',operationalShiftId:shift.id,outletId:shift.outletId,
             mfmOpeningKg:'10500.000',mfmClosingKg:'11250.500',netSalesKg:'750.500',
