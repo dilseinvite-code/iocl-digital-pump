@@ -1146,7 +1146,10 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     const inputBlocks = pageSource.match(/<input\b[\s\S]*?\/>/g) || [];
     const selectBlocks = pageSource.match(/<select\b[\s\S]*?>\s*\{/g) || [];
     const controlBlocks = [...inputBlocks, ...selectBlocks];
-    expect(controlBlocks.length).toBe(11);
+    // One select was intentionally replaced by explicit accessible shift choice buttons.
+    expect(controlBlocks.length).toBe(10);
+    expect(pageSource).toContain('aria-label="Choose shift to open"');
+    expect(pageSource).toContain('disabled={navigationBusy || !canOpen}');
 
     for (const block of controlBlocks) {
       expect(block).toContain('text-slate-900');

@@ -162,6 +162,7 @@
 .daily-command .dc-shift-choice[data-state=overlap] small {color:#934308;}
 .daily-command .dc-shift-choice[aria-pressed=true] {background:#fff4e7;border-color:#fb923c;box-shadow:0 0 0 2px #fb923c66;}
 .daily-command .dc-shift-choice:hover:not(:disabled) {border-color:#fb923c;}
+.daily-command .dc-shift-choice:focus-visible {outline:3px solid #fbbf24;outline-offset:2px;}
 .daily-command .dc-shift-choice:disabled {cursor:not-allowed;opacity:.8;}
 .daily-command .dc-shift-open-action {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;}
 .daily-command .dc-shift-open-action>span {flex:1;min-width:130px;font-size:11px;color:#dfebf8;}

@@ -1787,12 +1787,14 @@ describe('Controlled Reset of Pre-Go-Live Daily Operations Test Data (COCO 22 â€
     expect(panelSource).toContain('Data Reset Successfully â€” 0 Records Remaining');
     expect(panelSource).toContain('No Data to Delete');
 
-    // 9. Verify DailyOperationsPage.tsx control blocks invariant (must stay 11)
+    // 9. Verify DailyOperationsPage still has its normal data-entry controls and explicit shift choices.
     const dailyOpsSource = fs.readFileSync('./src/frontend/pages/DailyOperationsPage.tsx', 'utf8');
     const inputBlocks = dailyOpsSource.match(/<input\b[\s\S]*?\/>/g) || [];
     const selectBlocks = dailyOpsSource.match(/<select\b[\s\S]*?>\s*\{/g) || [];
     const controlBlocks = [...inputBlocks, ...selectBlocks];
-    expect(controlBlocks.length).toBe(11);
+    // One select was intentionally replaced by explicit accessible shift choice buttons.
+    expect(controlBlocks.length).toBe(10);
+    expect(dailyOpsSource).toContain('aria-label="Choose shift to open"');
   });
 });
 
