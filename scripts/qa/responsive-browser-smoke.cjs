@@ -50,7 +50,9 @@ const workbenchDay=date=>({...dsrDay,businessDate:date,shifts:[{...dsrDay.shifts
   deferredShiftClosureAvailable:true,totals:detailTotals,byProduct:[dsrProduct,detailHsd],byDispenser:detailDispensers,
   completion:{...dsrDay.completion,expectedTanks:1,openingTankReadings:1,closingTankReadings:1,expectedNozzles:3,nozzleMeterReadings:3,unavailableNozzles:0,pendingReceipts:0}});
 const workbenchBootstrap=date=>({outletId:'fixture-b',outletName:outlets[1].name,businessDate:date,
-  shiftTemplates:[{id:dsrShift.shiftTemplateId,code:'GENERAL',name:'General Shift',startTime:'06:00',endTime:'06:00'}],
+  shiftTemplates:[{id:dsrShift.shiftTemplateId,code:'GENERAL',name:'General Shift',startTime:'09:00',endTime:'18:00'},
+    {id:'fixture-shift-4',code:'SHIFT_4',name:'General Shift',startTime:'09:00',endTime:'17:30'},
+    {id:'fixture-evening',code:'EVENING',name:'Evening Shift',startTime:'18:00',endTime:'22:00'}],
   shifts:[{shift:{...dsrShift,businessDate:date},shiftTemplateName:'General Shift',shiftTemplateCode:'GENERAL',tanks:[],nozzles:detailEntries,receipts:[],reconciliations:[]}],
   dailySummary:workbenchDay(date)});
 const emptyWorkbenchDay=date=>({...workbenchDay(date),outletId:'fixture-a',outletName:outlets[0].name,status:'NOT_STARTED',
@@ -545,6 +547,37 @@ async function main(){
       await capture('daily-no-shift-progress',page.getByRole('region',{name:'Daily operations progress'}));
       await capture('daily-admin-collapsed',admin);
       await checkViewport(390,844);await page.evaluate(()=>window.scrollTo(0,0));await capture('daily-no-shift-mobile');
+      // Explicit shift choices: same-name schedules are distinguishable; recorded
+      // templates cannot open again. Overlap confirmation must precede any write.
+      const openShiftButton=page.getByRole('button',{name:'Open Shift',exact:true});
+      const openingGroup=page.getByRole('group',{name:'Choose shift to open'});
+      assert.equal(await openShiftButton.isDisabled(),true,'Must explicitly select a template');
+      await openingGroup.getByRole('button',{name:/SHIFT_4/}).click();
+      assert.equal(await openShiftButton.isEnabled(),true);
+      await page.locator('#daily-outlet').selectOption('fixture-b');
+      await dailyPath.getByText(outlets[1].name+' · '+outlets[1].roCode,{exact:true}).waitFor();
+      await openingGroup.getByRole('button',{name:/GENERAL · 09:00/}).waitFor();
+      assert.equal(await openingGroup.getByRole('button',{name:/GENERAL · 09:00/}).isDisabled(),true);
+      assert.equal(await openShiftButton.isDisabled(),true,'Outlet change must clear template selection');
+      let openRequests=[];
+      const openFixture='**/api/v1/outlets/fixture-b/shifts/open';
+      await page.route(openFixture,async route=>{
+        openRequests.push(route.request().postDataJSON());
+        return route.fulfill({json:ok({id:'fixture-new-shift'})});
+      });
+      await openingGroup.getByRole('button',{name:/SHIFT_4/}).click();
+      await page.getByRole('alert').filter({hasText:'This schedule overlaps'}).waitFor();
+      page.once('dialog',async dialog=>{assert.match(dialog.message(),/Warning: SHIFT_4/);await dialog.dismiss()});
+      await openShiftButton.click();
+      assert.equal(openRequests.length,0,'Dismissing overlap warning submitted a shift');
+      await openingGroup.getByRole('button',{name:/EVENING/}).click();
+      await openShiftButton.click();
+      await page.getByText('Evening Shift (EVENING) opened with active tank and nozzle snapshots.',{exact:true}).waitFor();
+      assert.equal(openRequests.length,1);
+      assert.equal(openRequests[0].shiftTemplateId,'fixture-evening');
+      await page.unroute(openFixture);
+      await page.locator('#daily-outlet').selectOption('fixture-a');
+      await page.getByRole('heading',{name:'Start daily operations',exact:true}).waitFor();
       // Stock command centre: all four tasks, saved quantities and shift guards.
       stockUi=true;
       auth.permissions.push('tank_stock.write','fuel_receipts.read','fuel_receipts.write','stock_reconciliation.read','shifts.close');

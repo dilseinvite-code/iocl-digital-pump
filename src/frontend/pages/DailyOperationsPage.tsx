@@ -29,6 +29,7 @@ import { operationalShiftClosure } from '../utils/dsrReportLayout';
 import { parseMilliunits, formatMilliunits } from '../../shared/precision';
 import { displayDsrProductMetric, displayDsrTotalMetric, displayNozzleMeterMetric, getTankSaveErrorGuidance } from '../utils/dailyReadingPresentation';
 import { receiptWorkstream } from '../utils/receiptWorkstream';
+import { shiftOpeningChoices } from '../utils/shiftOpeningChoices';
 import { getShiftCloseErrorGuidance } from '../utils/shiftCloseFeedback';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
 import {
@@ -328,6 +329,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   // Open Shift form state
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [openingShift, setOpeningShift] = useState<boolean>(false);
+  const openingShiftRef = useRef(false);
   const [newShiftNotes, setNewShiftNotes] = useState('');
   const [unavailableNozzle, setUnavailableNozzle] = useState<DailyOperationsNozzleEntryRow | null>(null);
   const [unavailableReason, setUnavailableReason] = useState('');
@@ -400,9 +402,8 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         setDailySummary(data.dailySummary);
         hydrateDraftsFromWorkspaces(data.shifts);
 
-        if (data.shiftTemplates.length > 0 && !data.shiftTemplates.some(t=>t.id===selectedTemplateId)) {
-          setSelectedTemplateId(data.shiftTemplates[0].id);
-        }
+        // Never automatically choose a template for a new shift.
+        setSelectedTemplateId(prev => shiftOpeningChoices(data.shiftTemplates, data.shifts).some(c => c.template.id === prev && c.canOpen) ? prev : '');
 
         const requested = initialSelection.current?.outletId === outletId && initialSelection.current.businessDate === date ? initialSelection.current : null;
         const preferred = preserveActiveShift && activeShiftId
@@ -419,7 +420,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         if(current()) setLoading(false);
       }
     },
-    [activeShiftId, hydrateDraftsFromWorkspaces, selectedTemplateId, remember]
+    [activeShiftId, hydrateDraftsFromWorkspaces, remember]
   );
 
   // Background revalidation of summary only (no full page reload)
@@ -437,6 +438,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   }, [selectedOutletId, businessDate]);
 
   useEffect(() => {
+    setSelectedTemplateId('');
     if (selectedOutletId && businessDate) {
       loadBootstrap(selectedOutletId, businessDate, false);
     }
@@ -474,31 +476,47 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     !activeWorkspace ||
     activeWorkspace.shift.status !== 'OPEN';
 
+  const verifiedOpeningWorkspace = bootstrap?.outletId === selectedOutletId && bootstrap.businessDate === businessDate ? bootstrap : null;
+  const openingChoices = verifiedOpeningWorkspace ? shiftOpeningChoices(verifiedOpeningWorkspace.shiftTemplates, verifiedOpeningWorkspace.shifts) : [];
+  const selectedOpeningChoice = openingChoices.find(c => c.template.id === selectedTemplateId && c.canOpen);
+  const activeReadingShift = verifiedOpeningWorkspace?.shifts.find(ws => ws.shift.status === 'OPEN' || ws.shift.status === 'CLOSING');
+
   const handleOpenShift = async () => {
-    if (!selectedOutletId || !selectedTemplateId || !businessDate) return;
+    if (!canOpenShift || !selectedOutletId || !businessDate || !selectedOpeningChoice || navigationBusy || openingShiftRef.current) return;
+    const { template, overlaps } = selectedOpeningChoice;
+    if (overlaps.length && !window.confirm(
+      `Warning: ${template.code} — ${template.name} (${template.startTime}–${template.endTime}) overlaps recorded shift(s) on ${businessDate}: ${overlaps.map(ws=>ws.shiftTemplateCode+' — '+ws.shiftTemplateName).join(', ')}. Open only if this is an actual separate shift, not a duplicate or a correction. Continue?`
+    )) return;
+    openingShiftRef.current = true;
     setOpeningShift(true);
     setPageError(null);
     setActionSuccess(null);
-
-    const res = await apiFetch(`/api/v1/outlets/${selectedOutletId}/shifts/open`, {
-      method: 'POST',
-      body: JSON.stringify({
-        shiftTemplateId: selectedTemplateId,
-        businessDate,
-        notes: newShiftNotes.trim() || null,
-      }),
-    });
-
-    setOpeningShift(false);
-    if (!res.success) {
-      setPageError(res.error?.message || 'Failed to open shift');
-      return;
+    const outletId = selectedOutletId, date = businessDate;
+    try {
+      const res = await apiFetch(`/api/v1/outlets/${outletId}/shifts/open`, {
+        method: 'POST',
+        body: JSON.stringify({
+          shiftTemplateId: template.id,
+          businessDate: date,
+          notes: newShiftNotes.trim() || null,
+        }),
+      });
+      if (!mounted.current || scopeRef.current.outletId !== outletId || scopeRef.current.date !== date) return;
+      if (!res.success) {
+        setPageError(res.error?.message || 'Failed to open shift');
+        return;
+      }
+      setNewShiftNotes('');
+      setSelectedTemplateId('');
+      setActionSuccess(`${template.name} (${template.code}) opened with active tank and nozzle snapshots.`);
+      initialSelection.current = null;
+      await loadBootstrap(outletId, date, false);
+    } catch (err: any) {
+      if (mounted.current && scopeRef.current.outletId === outletId && scopeRef.current.date === date) setPageError(err.message || 'Failed to open shift');
+    } finally {
+      openingShiftRef.current = false;
+      if (mounted.current) setOpeningShift(false);
     }
-
-    setNewShiftNotes('');
-    setActionSuccess('Operational shift opened with active tank and nozzle snapshots.');
-    initialSelection.current=null;
-    await loadBootstrap(selectedOutletId, businessDate, false);
   };
 
   // The old Shift Operations screen allowed operators to mark a nozzle unavailable.
@@ -1393,22 +1411,32 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                   </div>
                   <div className="dc-hero-art" aria-hidden="true"><Fuel size={68} strokeWidth={1.4}/></div>
                 </div>
-                {canOpenShift && bootstrap && bootstrap.shiftTemplates.length > 0 ? (
+                {canOpenShift && verifiedOpeningWorkspace && openingChoices.length > 0 ? (
                   <div className="dc-shift-form">
-                    <label htmlFor="daily-shift-template">Open a new shift</label>
-                    <div className="dc-shift-form-row">
-                      <select id="daily-shift-template" aria-label="Shift template"
-                        value={selectedTemplateId}
-                        onChange={(e) => setSelectedTemplateId(e.target.value)}
-                        className="bg-white text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
-                      >
-                        {bootstrap.shiftTemplates.map((tpl) => (
-                          <option key={tpl.id} value={tpl.id}>
-                            {tpl.code} — {tpl.name} ({tpl.startTime}–{tpl.endTime})
-                          </option>
-                        ))}
-                      </select>
-                      <button type="button" onClick={handleOpenShift} disabled={openingShift} className="dc-primary-action">
+                    <h3 className="dc-shift-choice-title">{verifiedOpeningWorkspace.shifts.length ? 'Open a different shift' : 'Open a new shift'}</h3>
+                    <p className="dc-shift-choice-guidance">{activeReadingShift
+                      ? 'Close the active daily readings first. Receipt approval and finance remain separate.'
+                      : 'Choose the actual shift for this business date. Recorded shifts cannot be opened again.'}</p>
+                    <div role="group" aria-label="Choose shift to open" className="dc-shift-choice-grid">
+                      {openingChoices.map(({template, existing, overlaps, canOpen}) => (
+                        <button type="button" key={template.id}
+                          aria-pressed={selectedOpeningChoice?.template.id === template.id}
+                          disabled={navigationBusy || !canOpen}
+                          className="dc-shift-choice"
+                          data-state={existing ? 'recorded' : overlaps.length ? 'overlap' : 'available'}
+                          onClick={() => setSelectedTemplateId(template.id)}>
+                          <strong>{template.name}</strong>
+                          <span>{template.code} · {template.startTime}–{template.endTime}</span>
+                          <small>{existing ? (existing.shift.status === 'OPEN' || existing.shift.status === 'CLOSING' ? 'Already open' : 'Already recorded')
+                            : activeReadingShift ? 'Waiting for readings closure'
+                            : overlaps.length ? 'Overlapping recorded shift' : 'Available to open'}</small>
+                        </button>
+                      ))}
+                    </div>
+                    {selectedOpeningChoice?.overlaps.length ? <p role="alert" className="dc-shift-overlap-warning"><AlertTriangle size={15} aria-hidden="true"/> This schedule overlaps {selectedOpeningChoice.overlaps.map(ws=>ws.shiftTemplateCode+' — '+ws.shiftTemplateName).join(', ')}. Confirm only if it is a separate actual shift.</p> : null}
+                    <div className="dc-shift-open-action">
+                      <span>{selectedOpeningChoice ? `Selected: ${selectedOpeningChoice.template.code} · ${selectedOpeningChoice.template.name}` : 'Select a shift above to continue.'}</span>
+                      <button type="button" onClick={handleOpenShift} disabled={navigationBusy || !selectedOpeningChoice} className="dc-primary-action">
                         <Plus size={17} aria-hidden="true"/>{openingShift ? 'Opening...' : 'Open Shift'}
                       </button>
                     </div>
@@ -1557,7 +1585,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                       }`}
                     >
                       <span>
-                        Shift #{idx + 1}: {ws.shiftTemplateName}
+                        Shift #{idx + 1}: {ws.shiftTemplateName} · {ws.shiftTemplateCode}
                       </span>
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${

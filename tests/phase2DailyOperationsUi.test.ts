@@ -29,7 +29,11 @@ describe('Phase 2 Modern Enterprise Light: Daily Operations & DSR', () => {
     expect(source).toContain('selectedOutlet?.id===selectedOutletId');
     expect(source).toContain('Daily figures apply only to the selected retail outlet.');
     expect(source).toContain('hasPermission(PERMISSIONS.SHIFTS_OPEN)');
-    expect(source).toContain('canOpenShift && bootstrap && bootstrap.shiftTemplates.length > 0');
+    expect(source).toContain('canOpenShift && verifiedOpeningWorkspace && openingChoices.length > 0');
+    expect(source).toContain('aria-label="Choose shift to open"');
+    expect(source).toContain('disabled={navigationBusy || !selectedOpeningChoice}');
+    expect(source).toContain('template.startTime}–{template.endTime}');
+    expect(styling).toContain('.dc-shift-choice:focus-visible');
     expect(source).toContain('className="dc-shift-notes"');
     expect(source).toContain('value={newShiftNotes}');
     expect(source).toContain('{isGlobalAdmin && <details className="dc-admin-tools">');
