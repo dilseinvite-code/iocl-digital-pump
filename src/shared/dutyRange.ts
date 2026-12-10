@@ -2,6 +2,39 @@ import { z } from 'zod';
 import { CreateHrRosterAssignmentSchema } from './validators';
 
 export const dutyTypes = ['Fuel Dispensing','Air Pump / Air Tower','Housekeeping & Cleaning','Security / Marshal','Cash Counter','Supervision','Office & Accounts','Other Duties'] as const;
+export type DutyType = typeof dutyTypes[number];
+
+const designationDuty: Readonly<Record<string,DutyType>> = {
+  CUSTOMER_ATTENDANT: 'Fuel Dispensing',
+  FUEL_ATTENDANT: 'Fuel Dispensing',
+  NOZZLE_OPERATOR: 'Fuel Dispensing',
+  AIR_TOWER_CUSTOMER_ATTENDANT: 'Air Pump / Air Tower',
+  AIR_TOWER_ATTENDANT: 'Air Pump / Air Tower',
+  AIR_PUMP_ATTENDANT: 'Air Pump / Air Tower',
+  HOUSEKEEPING: 'Housekeeping & Cleaning',
+  HOUSE_KEEPING: 'Housekeeping & Cleaning',
+  CLEANING_STAFF: 'Housekeeping & Cleaning',
+  CLEANER: 'Housekeeping & Cleaning',
+  SECURITY_MARSHAL: 'Security / Marshal',
+  SECURITY: 'Security / Marshal',
+  SECURITY_GUARD: 'Security / Marshal',
+  MARSHAL: 'Security / Marshal',
+  CASHIER: 'Cash Counter',
+  SHIFT_SUPERVISOR: 'Supervision',
+  FORECOURT_SHIFT_SUPERVISOR: 'Supervision',
+  COCO_MANAGER: 'Supervision',
+  PUMP_MANAGER: 'Supervision',
+  ACCOUNTANT: 'Office & Accounts',
+  OFFICE_STAFF: 'Office & Accounts',
+};
+export function getSuggestedDuty(designation?:{designationCode?:string|null;designationName?:string|null}):DutyType {
+  const normalize=(value?:string|null)=>(value||'').trim().toUpperCase().replace(/[^A-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+  for(const key of [normalize(designation?.designationCode),normalize(designation?.designationName)]){
+    if(Object.prototype.hasOwnProperty.call(designationDuty,key))return designationDuty[key];
+  }
+  return 'Other Duties';
+}
+
 export const dutyRangeSchema=CreateHrRosterAssignmentSchema.omit({rosterDate:true}).extend({
   fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

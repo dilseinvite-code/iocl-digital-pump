@@ -6,7 +6,7 @@ import {
   HrRosterStatus,
   Nozzle,
 } from '../../../shared/types';
-import { dutyTypes,dutyDates } from '../../../shared/dutyRange';
+import { dutyTypes,dutyDates,getSuggestedDuty } from '../../../shared/dutyRange';
 import { apiFetch } from '../../services/api';
 import {
   canSubmitHrRoster,
@@ -218,7 +218,17 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
             </label>
             <select
               value={staffId}
-              onChange={e => setStaffId(e.target.value)}
+              onChange={e => {
+                const id=e.target.value;
+                setStaffId(id);
+                if(!isEdit){
+                  const selected=eligibleStaff.find(s=>s.id===id);
+                  setDutyType(getSuggestedDuty(selected));
+                  setNozzleIds([]);
+                  setDutyLocation('');
+                  setError(null);
+                }
+              }}
               disabled={!canReadShiftTemplates}
               className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 disabled:opacity-50"
               required
@@ -273,8 +283,9 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
           </div>
 
           {!isEdit&&<div className="space-y-3">
-            <label className="block text-xs font-semibold text-slate-300">Duty Type<select value={dutyType} onChange={e=>{setDutyType(e.target.value as typeof dutyTypes[number]);setNozzleIds([]);setDutyLocation('');}} className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs">{dutyTypes.filter(x=>x!=='Fuel Dispensing'||canAssignNozzles).map(x=><option key={x}>{x}</option>)}</select></label>
-            {dutyType==='Fuel Dispensing'?<div><p className="text-xs font-semibold text-slate-300 mb-2">Select one or more nozzles (max 12)</p>{nozzleError&&<p role="alert" className="text-rose-400 text-xs">{nozzleError}</p>}<div className="grid grid-cols-2 gap-2 max-h-36 overflow-auto">{nozzles.map(n=><label key={n.id} className="flex items-center gap-2 rounded-lg border border-slate-700 p-2 text-xs text-white"><input type="checkbox" checked={nozzleIds.includes(n.id)} onChange={e=>setNozzleIds(old=>e.target.checked?[...old,n.id]:old.filter(id=>id!==n.id))}/>DU {n.dispenserNumber||'—'} / N{n.nozzleNumber} · {n.productCode||'Fuel'}</label>)}</div></div>:<label className="block text-xs font-semibold text-slate-300">Duty station / area<input required value={dutyLocation} maxLength={300} onChange={e=>setDutyLocation(e.target.value)} placeholder={dutyType==='Housekeeping & Cleaning'?'e.g. Toilets, office, forecourt':dutyType==='Air Pump / Air Tower'?'e.g. Air Pump 1':'Enter duty location'} className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs"/></label>}
+            <label className="block text-xs font-semibold text-slate-300">Duty Type<select value={dutyType} onChange={e=>{setDutyType(e.target.value as typeof dutyTypes[number]);setNozzleIds([]);setDutyLocation('');}} className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs">{dutyTypes.map(x=><option key={x} disabled={x==='Fuel Dispensing'&&!canAssignNozzles}>{x}</option>)}</select></label>
+            {staffId&&<p className="text-xs text-slate-400">Suggested from employee designation. You can change the duty type if required.</p>}
+            {dutyType==='Fuel Dispensing'&&!canAssignNozzles?<p role="alert" className="text-xs text-amber-400">Fuel dispensing requires nozzle assignment and read permissions. Ask an authorized user to assign fuel duty, or select a different duty if appropriate.</p>:dutyType==='Fuel Dispensing'?<div><p className="text-xs font-semibold text-slate-300 mb-2">Select one or more nozzles (max 12)</p>{nozzleError&&<p role="alert" className="text-rose-400 text-xs">{nozzleError}</p>}{!nozzleError&&nozzles.length===0&&<p className="text-xs text-slate-400">No active nozzles available yet. Check outlet configuration or reload the form.</p>}<div className="grid grid-cols-2 gap-2 max-h-36 overflow-auto">{nozzles.map(n=><label key={n.id} className="flex items-center gap-2 rounded-lg border border-slate-700 p-2 text-xs text-white"><input type="checkbox" checked={nozzleIds.includes(n.id)} onChange={e=>setNozzleIds(old=>e.target.checked?[...old,n.id]:old.filter(id=>id!==n.id))}/>DU {n.dispenserNumber||'—'} / N{n.nozzleNumber} · {n.productCode||'Fuel'}</label>)}</div></div>:<label className="block text-xs font-semibold text-slate-300">Duty station / area<input required value={dutyLocation} maxLength={300} onChange={e=>setDutyLocation(e.target.value)} placeholder={dutyType==='Housekeeping & Cleaning'?'e.g. Toilets, office, forecourt':dutyType==='Air Pump / Air Tower'?'e.g. Air Pump 1':'Enter duty location'} className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs"/></label>}
             <p className="text-xs font-semibold text-slate-300">Weekly off (optional)</p><div className="flex flex-wrap gap-2">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=><label key={d} className="flex items-center gap-1 text-xs text-slate-300"><input type="checkbox" checked={excludedWeekdays.includes(i)} onChange={e=>setExcludedWeekdays(old=>e.target.checked?[...old,i]:old.filter(x=>x!==i))}/>{d}</label>)}</div>
             <label className="block text-xs text-slate-300">Other excluded dates (optional)<input value={excludedDates} onChange={e=>setExcludedDates(e.target.value)} placeholder="YYYY-MM-DD, YYYY-MM-DD" className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs"/></label>
             <p className="text-xs text-slate-300">{rangeError||rangeDays.length+' duty days · '+nozzleIds.length+' selected nozzles. Existing duties and approved leave are protected.'}</p>
