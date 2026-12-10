@@ -20,7 +20,7 @@ export async function createDutyRange(c:AppContext,outletId:string,raw:unknown) 
   const validNozzles=await stmt("SELECT n.id,d.dispenser_number,n.nozzle_number FROM nozzles n JOIN dispensers d ON d.id=n.dispenser_id AND d.outlet_id=n.outlet_id WHERE n.outlet_id=? AND n.status='ACTIVE' AND d.status='ACTIVE' AND n.id IN (SELECT value FROM json_each(?))",outletId,JSON.stringify(p.nozzleIds)).all<{id:string;dispenser_number:number;nozzle_number:number}>();
   if(validNozzles.results.length!==p.nozzleIds.length)throw new HrError('HR_NOZZLE_NOT_ACTIVE','Select active nozzles at this outlet.',409);
   const nozzleLabels=validNozzles.results.map(n=>'DU '+n.dispenser_number+' / N'+n.nozzle_number).join(', ');
-  const notes=['Duty: '+p.dutyType,'Location: '+(p.nozzleIds.length?nozzleLabels:p.dutyLocation),p.notes?.trim()].filter(Boolean).join('\n');
+  const notes=['Duty: '+p.dutyType,'Location: '+(p.nozzleIds.length?nozzleLabels:p.dutyLocation),'Planned period: '+p.fromDate+' to '+p.toDate,p.notes?.trim()].filter(Boolean).join('\n');
   const now=new Date().toISOString(), batch:D1PreparedStatement[]=[],ids:string[]=[];
   // Preflight uses range queries, avoiding a D1 network call per day.
   const dayJson=JSON.stringify(days);

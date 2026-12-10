@@ -37,7 +37,7 @@ jobs:
           [ -n "$CLOUDFLARE_API_TOKEN" ]
           [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]
           jq -e '.name=="iocl-digital-pump-manager" and .vars.ENVIRONMENT=="production" and (.d1_databases|length)==1 and .d1_databases[0].database_id=="305f76c6-c940-443f-86a9-33c309a55578"' wrangler.jsonc >/dev/null
-          for statement in 'SELECT id,outlet_id,staff_id,roster_date,shift_template_id,status,notes FROM hr_roster_assignments LIMIT 0' 'SELECT id,roster_assignment_id,nozzle_id,assignment_date,shift_template_id,status FROM hr_nozzle_assignments LIMIT 0' 'SELECT staff_id,from_date,to_date,status FROM hr_leave_requests LIMIT 0' 'SELECT id,status FROM global_shift_templates LIMIT 0' 'SELECT id,status FROM hr_staff LIMIT 0'; do
+          for statement in 'SELECT id,outlet_id,staff_id,roster_date,shift_template_id,status,notes FROM hr_roster_assignments LIMIT 0' 'SELECT id,roster_assignment_id,nozzle_id,assignment_date,shift_template_id,status FROM hr_nozzle_assignments LIMIT 0' 'SELECT staff_id,from_date,to_date,status FROM hr_leave_requests LIMIT 0' 'SELECT id,status FROM global_shift_templates LIMIT 0' 'SELECT id,outlet_id,employment_status FROM hr_staff LIMIT 0'; do
             ./node_modules/.bin/wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$statement" --yes --json | jq -e '.[0].success==true' >/dev/null
           done
           [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]
