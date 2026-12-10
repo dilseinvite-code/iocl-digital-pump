@@ -306,6 +306,7 @@ export const HrRosterPanel: React.FC<HrRosterPanelProps> = ({
                       {/* Shift */}
                       <td className="py-3.5 px-4 font-semibold text-white">
                         {r.shiftTemplateName || r.shiftTemplateCode || 'Shift'}
+                        {r.notes?.startsWith('Duty: ')&&<div className="mt-1 text-xs whitespace-pre-line font-normal text-slate-400">{r.notes}</div>}
                       </td>
 
                       {/* Shift Timings */}
@@ -405,6 +406,7 @@ export const HrRosterPanel: React.FC<HrRosterPanelProps> = ({
                     </div>
                   </div>
 
+                  {r.notes?.startsWith("Duty: ")&&<p className="text-xs whitespace-pre-line text-slate-400">{r.notes}</p>}
                   <div className="flex items-center justify-end gap-2 pt-1">
                     <button
                       onClick={() => onViewRoster(r)}
