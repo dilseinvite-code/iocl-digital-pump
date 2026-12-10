@@ -929,6 +929,8 @@ export const WorkforceOperationsPage: React.FC = () => {
         shiftTemplates={shiftTemplates}
         canReadShiftTemplates={canReadShiftTemplates}
         existingRosterList={rosterList}
+        canAssignNozzles={canWriteNozzleAssignment && canReadNozzles}
+        onRangeSuccess={days=>{showFeedback('success',days+' duty days saved successfully.');setRosterDetailRefreshKey(k=>k+1);setNozzleAssignmentRefreshKey(k=>k+1);if(selectedOutletId)void loadFilteredRoster(selectedOutletId,filters.roster);}}
         onClose={() => setIsRosterModalOpen(false)}
         onSuccess={handleRosterSaved}
       />

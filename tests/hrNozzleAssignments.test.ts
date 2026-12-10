@@ -171,6 +171,21 @@ describe('Phase 5B Comprehensive Nozzle Assignments Suite', () => {
     return { staffId, shiftId, rosterId, nozzId };
   }
 
+  it('creates inclusive duty ranges and rejects duplicate dates atomically',async()=>{
+    const cookie=await loginAs('admin@iocl.in');
+    const {staffId,shiftId,nozzId}=await setupNozzleAndRoster(getDb(localD1),OUTLET_1_ID);
+    const payload={staffId,shiftTemplateId:shiftId,fromDate:'2099-01-01',toDate:'2099-01-03',dutyType:'Fuel Dispensing',nozzleIds:[nozzId],excludedDates:['2099-01-02']};
+    const create=(body:any)=>app.request('/api/v1/outlets/'+OUTLET_1_ID+'/hr/roster/range',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,Origin:'http://localhost:3000'},body:JSON.stringify(body)},env);
+    expect((await create(payload)).status).toBe(201);
+    const count=await localD1.prepare("SELECT COUNT(*) n FROM hr_nozzle_assignments WHERE staff_id=? AND assignment_date BETWEEN '2099-01-01' AND '2099-01-03'").bind(staffId).first();
+    expect(count.n).toBe(2);
+    expect((await create({...payload,fromDate:'2098-12-31'})).status).toBe(409);
+    expect(await localD1.prepare("SELECT id FROM hr_roster_assignments WHERE staff_id=? AND roster_date='2098-12-31'").bind(staffId).first()).toBeNull();
+    const nonfuel=await create({...payload,fromDate:'2099-02-01',toDate:'2099-02-02',excludedDates:[],dutyType:'Housekeeping & Cleaning',dutyLocation:'Toilets and forecourt',nozzleIds:[]});
+    expect(nonfuel.status).toBe(201);
+    expect((await localD1.prepare("SELECT notes FROM hr_roster_assignments WHERE staff_id=? AND roster_date='2099-02-01'").bind(staffId).first()).notes).toContain('Toilets and forecourt');
+  });
+
   it('should successfully create nozzle assignment, prevent duplicate assignment, handle repeated cancellation', async () => {
     const cookie = await loginAs('dealer.parkstreet@iocl.in');
     const db = getDb(localD1);

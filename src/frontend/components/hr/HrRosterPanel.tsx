@@ -68,6 +68,16 @@ export const HrRosterPanel: React.FC<HrRosterPanelProps> = ({
   onCancelRoster,
   selectedRosterId,
 }) => {
+  const dutyRanges=React.useMemo(()=>{
+    const grouped=new Map<string,{staff:string;shift:string;description:string;dates:string[]}>();
+    for(const r of rosterList){
+      if(r.status!=='SCHEDULED'||!r.notes?.startsWith('Duty: '))continue;
+      const key=JSON.stringify([r.staffId,r.shiftTemplateId,r.notes]);
+      const group=grouped.get(key)||{staff:r.staffName||r.employeeCode||r.staffId,shift:r.shiftTemplateName||r.shiftTemplateCode||'Shift',description:r.notes.split('\n').slice(0,2).join(' · '),dates:[]};
+      group.dates.push(r.rosterDate);grouped.set(key,group);
+    }
+    return [...grouped.values()].map(g=>({...g,dates:[...new Set(g.dates)].sort()})).sort((a,b)=>a.dates[0].localeCompare(b.dates[0]));
+  },[rosterList]);
   const hasActiveFilters = Boolean(
     filters.staffId ||
       filters.designationId ||
@@ -79,6 +89,11 @@ export const HrRosterPanel: React.FC<HrRosterPanelProps> = ({
 
   return (
     <div className="space-y-4">
+      {!isLoading&&dutyRanges.length>0&&<section className="rounded-xl border border-slate-300 bg-white text-[#17365D] p-4 space-y-2" aria-label="Duty range summary">
+        <h3 className="font-bold text-sm text-[#17365D]">Duty Range Summary</h3>
+        <p className="text-xs text-slate-600">First and last scheduled dates within current filters. Duty days exclude gaps. Duty locations reflect the saved plan; see daily nozzle assignments for current allocations.</p>
+        <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-xs text-[#17365D]"><thead className="bg-slate-100"><tr>{['Employee','From Date','To Date','Shift','Planned Duty','Days'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{dutyRanges.map((g,i)=><tr key={i} className="border-b border-slate-200"><td className="p-2 font-semibold">{g.staff}</td><td className="p-2">{formatDisplayDate(g.dates[0])}</td><td className="p-2">{formatDisplayDate(g.dates[g.dates.length-1])}</td><td className="p-2">{g.shift}</td><td className="p-2">{g.description}</td><td className="p-2">{g.dates.length}</td></tr>)}</tbody></table></div>
+      </section>}
       {/* Control Bar: Filters & Assign Shift */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -306,6 +321,7 @@ export const HrRosterPanel: React.FC<HrRosterPanelProps> = ({
                       {/* Shift */}
                       <td className="py-3.5 px-4 font-semibold text-white">
                         {r.shiftTemplateName || r.shiftTemplateCode || 'Shift'}
+                        {r.notes?.startsWith('Duty: ')&&<div className="mt-1 text-xs whitespace-pre-line font-normal text-slate-400">{r.notes}</div>}
                       </td>
 
                       {/* Shift Timings */}
@@ -405,6 +421,7 @@ export const HrRosterPanel: React.FC<HrRosterPanelProps> = ({
                     </div>
                   </div>
 
+                  {r.notes?.startsWith("Duty: ")&&<p className="text-xs whitespace-pre-line text-slate-400">{r.notes}</p>}
                   <div className="flex items-center justify-end gap-2 pt-1">
                     <button
                       onClick={() => onViewRoster(r)}

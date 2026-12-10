@@ -1,4 +1,5 @@
 import { Hono, type Next } from 'hono';
+import { createDutyRange } from '../services/dutyRangeService';
 import { adminDeletion } from '../services/adminDeletionService';
 import { getDb } from '../../db';
 import { HrRepository } from '../repositories/hrRepository';
@@ -622,6 +623,15 @@ hrRoutes.post(
     }
   }
 );
+
+// Atomic date-range duty scheduling, with existing per-day attendance links.
+hrRoutes.post('/outlets/:outletId/hr/roster/range',requirePermission(PERMISSIONS.HR_ROSTER_WRITE) as any,async(c:AppContext)=>{
+  const outletId=c.req.param('outletId')!;
+  const {outletRepo}=getServices(c);
+  if(!(await verifyOutletAuthority(c,outletId,outletRepo)))return c.json({success:false,data:null,error:{code:'FORBIDDEN',message:'No authority over this outlet'}},403);
+  try{return c.json({success:true,data:await createDutyRange(c,outletId,await c.req.json()),error:null},201);}
+  catch(err){return handleHrError(c,err);}
+});
 
 // 15. Get roster assignment by ID
 hrRoutes.get(

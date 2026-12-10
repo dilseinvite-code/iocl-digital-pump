@@ -4,7 +4,9 @@ import {
   HrStaff,
   ShiftTemplate,
   HrRosterStatus,
+  Nozzle,
 } from '../../../shared/types';
+import { dutyTypes,dutyDates } from '../../../shared/dutyRange';
 import { apiFetch } from '../../services/api';
 import {
   canSubmitHrRoster,
@@ -33,6 +35,8 @@ export interface HrRosterModalProps {
   existingRosterList?: HrRosterAssignment[];
   onClose: () => void;
   onSuccess: (saved: HrRosterAssignment) => void;
+  canAssignNozzles?: boolean;
+  onRangeSuccess?: (days:number)=>void;
 }
 
 export const HrRosterModal: React.FC<HrRosterModalProps> = ({
@@ -46,9 +50,20 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
   existingRosterList = [],
   onClose,
   onSuccess,
+  canAssignNozzles=false,
+  onRangeSuccess,
 }) => {
   const isEdit = mode === 'edit' && !!roster;
 
+  const [toDate,setToDate]=useState('');
+  const [dutyType,setDutyType]=useState<typeof dutyTypes[number]>('Other Duties');
+  const [dutyLocation,setDutyLocation]=useState('');
+  const [nozzles,setNozzles]=useState<Nozzle[]>([]);
+  const [nozzleIds,setNozzleIds]=useState<string[]>([]);
+  const [excludedWeekdays,setExcludedWeekdays]=useState<number[]>([]);
+  const [excludedDates,setExcludedDates]=useState('');
+  const [nozzleError,setNozzleError]=useState('');
+  useEffect(()=>{if(!isOpen||isEdit||!canAssignNozzles)return;let live=true;setNozzles([]);setNozzleError('');apiFetch<Nozzle[]>('/api/v1/outlets/'+outletId+'/nozzles').then(r=>{if(live){if(r.success&&r.data)setNozzles(r.data.filter(n=>n.status==='ACTIVE'));else setNozzleError('Could not load nozzles.');}}).catch(()=>{if(live)setNozzleError('Could not load nozzles.');});return()=>{live=false;};},[isOpen,isEdit,canAssignNozzles,outletId]);
   const [staffId, setStaffId] = useState('');
   const [rosterDate, setRosterDate] = useState('');
   const [shiftTemplateId, setShiftTemplateId] = useState('');
@@ -69,7 +84,8 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
         setNotes(roster.notes || '');
       } else {
         setStaffId('');
-        setRosterDate(new Date().toISOString().slice(0, 10));
+        const today=new Date(Date.now()+19800000).toISOString().slice(0,10);
+        setRosterDate(today);setToDate(today);setDutyType('Other Duties');setDutyLocation('');setNozzleIds([]);setExcludedWeekdays([]);setExcludedDates('');
         setShiftTemplateId('');
         setStatus('SCHEDULED');
         setNotes('');
@@ -99,8 +115,10 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
       r => r.staffId === staffId && r.rosterDate.slice(0, 10) === rosterDate && (!isEdit || r.id !== roster?.id)
     );
 
+  let rangeDays:string[]=[];let rangeError='';const exceptions=excludedDates.split(',').map(x=>x.trim()).filter(Boolean);
+  if(!isEdit){try{rangeDays=dutyDates(rosterDate,toDate,excludedWeekdays,exceptions);}catch(e){rangeError=(e as Error).message;}}
   const canSubmit =
-    canReadShiftTemplates &&
+    canReadShiftTemplates && (isEdit || (!rangeError && (dutyType==='Fuel Dispensing'?canAssignNozzles&&nozzleIds.length>0&&nozzleIds.length<=12:!!dutyLocation.trim()))) &&
     canSubmitHrRoster(
       { staffId, rosterDate, shiftTemplateId, status },
       isEdit
@@ -136,28 +154,9 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
           setError(getHrErrorMessage(res.error));
         }
       } else {
-        // POST /api/v1/outlets/:outletId/hr/roster
-        const payload: any = {
-          staffId,
-          rosterDate,
-          shiftTemplateId,
-          notes: notes.trim() ? notes.trim() : null,
-        };
-
-        const res = await apiFetch<HrRosterAssignment>(
-          `/api/v1/outlets/${outletId}/hr/roster`,
-          {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          }
-        );
-
-        if (res.success && res.data) {
-          onSuccess(res.data);
-          onClose();
-        } else {
-          setError(getHrErrorMessage(res.error));
-        }
+        const res=await apiFetch<{createdDays:number}>('/api/v1/outlets/'+outletId+'/hr/roster/range',{method:'POST',body:JSON.stringify({staffId,fromDate:rosterDate,toDate,shiftTemplateId,dutyType,dutyLocation:dutyLocation.trim(),nozzleIds:dutyType==='Fuel Dispensing'?nozzleIds:[],excludedWeekdays,excludedDates:exceptions,notes:notes.trim()||null})});
+        if(res.success&&res.data){onRangeSuccess?.(res.data.createdDays);onClose();}
+        else setError(getHrErrorMessage(res.error));
       }
     } catch (err: any) {
       setError(getHrErrorMessage(err));
@@ -168,7 +167,7 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden my-8">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto my-8">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/50">
           <div className="flex items-center gap-3">
@@ -238,18 +237,19 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
             {/* Roster Date */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Roster Date <span className="text-rose-400">*</span>
+                {isEdit?'Roster Date':'From Date'} <span className="text-rose-400">*</span>
               </label>
               <input
                 type="date"
                 value={rosterDate}
-                onChange={e => setRosterDate(e.target.value)}
+                onChange={e => {setRosterDate(e.target.value);if(!isEdit&&toDate<e.target.value)setToDate(e.target.value);}}
                 disabled={!canReadShiftTemplates}
                 className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 disabled:opacity-50 font-mono"
                 required
               />
             </div>
 
+            {!isEdit&&<div><label className="block text-xs font-semibold text-slate-300 mb-1">To Date *</label><input type="date" value={toDate} min={rosterDate} onChange={e=>setToDate(e.target.value)} required className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs"/></div>}
             {/* Shift Template */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -272,6 +272,13 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
             </div>
           </div>
 
+          {!isEdit&&<div className="space-y-3">
+            <label className="block text-xs font-semibold text-slate-300">Duty Type<select value={dutyType} onChange={e=>{setDutyType(e.target.value as typeof dutyTypes[number]);setNozzleIds([]);setDutyLocation('');}} className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs">{dutyTypes.filter(x=>x!=='Fuel Dispensing'||canAssignNozzles).map(x=><option key={x}>{x}</option>)}</select></label>
+            {dutyType==='Fuel Dispensing'?<div><p className="text-xs font-semibold text-slate-300 mb-2">Select one or more nozzles (max 12)</p>{nozzleError&&<p role="alert" className="text-rose-400 text-xs">{nozzleError}</p>}<div className="grid grid-cols-2 gap-2 max-h-36 overflow-auto">{nozzles.map(n=><label key={n.id} className="flex items-center gap-2 rounded-lg border border-slate-700 p-2 text-xs text-white"><input type="checkbox" checked={nozzleIds.includes(n.id)} onChange={e=>setNozzleIds(old=>e.target.checked?[...old,n.id]:old.filter(id=>id!==n.id))}/>DU {n.dispenserNumber||'—'} / N{n.nozzleNumber} · {n.productCode||'Fuel'}</label>)}</div></div>:<label className="block text-xs font-semibold text-slate-300">Duty station / area<input required value={dutyLocation} maxLength={300} onChange={e=>setDutyLocation(e.target.value)} placeholder={dutyType==='Housekeeping & Cleaning'?'e.g. Toilets, office, forecourt':dutyType==='Air Pump / Air Tower'?'e.g. Air Pump 1':'Enter duty location'} className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs"/></label>}
+            <p className="text-xs font-semibold text-slate-300">Weekly off (optional)</p><div className="flex flex-wrap gap-2">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=><label key={d} className="flex items-center gap-1 text-xs text-slate-300"><input type="checkbox" checked={excludedWeekdays.includes(i)} onChange={e=>setExcludedWeekdays(old=>e.target.checked?[...old,i]:old.filter(x=>x!==i))}/>{d}</label>)}</div>
+            <label className="block text-xs text-slate-300">Other excluded dates (optional)<input value={excludedDates} onChange={e=>setExcludedDates(e.target.value)} placeholder="YYYY-MM-DD, YYYY-MM-DD" className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs"/></label>
+            <p className="text-xs text-slate-300">{rangeError||rangeDays.length+' duty days · '+nozzleIds.length+' selected nozzles. Existing duties and approved leave are protected.'}</p>
+          </div>}
           {/* Potential collision warning */}
           {hasPotentialConflict && (
             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400 flex items-center gap-2">
@@ -331,7 +338,7 @@ export const HrRosterModal: React.FC<HrRosterModalProps> = ({
               className="px-5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-bold shadow-lg shadow-orange-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-2"
             >
               {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>{isEdit ? 'Update Assignment' : 'Assign Shift'}</span>
+              <span>{isEdit ? 'Update Assignment' : 'Save Duty Range'}</span>
             </button>
           </div>
         </form>
