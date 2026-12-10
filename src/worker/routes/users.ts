@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { adminPasswordReset } from '../services/adminPasswordReset';
 import { adminDeletion } from '../services/adminDeletionService';
 import bcrypt from 'bcryptjs';
 import { getDb } from '../../db';
@@ -545,5 +546,7 @@ users.patch('/:id/permissions/:permissionCode', async (c: AppContext) => {
 
 users.get('/:id/deletion-check', (c: AppContext) => adminDeletion(c,'user',false));
 users.delete('/:id', (c: AppContext) => adminDeletion(c,'user',true));
+
+users.patch('/:id/reset-password', adminPasswordReset);
 
 export default users;

@@ -1,3 +1,4 @@
+import { AdminPasswordResetDialog } from '../components/common/AdminPasswordResetDialog';
 import { AdminDeleteDialog, type AdminDeleteTarget } from '../components/common/AdminDeleteDialog';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
@@ -13,6 +14,7 @@ import { Users, UserPlus, Shield, CheckCircle2, XCircle, AlertCircle } from 'luc
 
 export const UsersPage = () => {
   const { hasPermission, userCtx } = useAuth();
+  const [resetTarget,setResetTarget]=useState<{id:string;name:string;email:string;updatedAt:string}|null>(null);
   const [deleteTarget,setDeleteTarget]=useState<AdminDeleteTarget|null>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -180,6 +182,7 @@ export const UsersPage = () => {
         )}
       </div>
       <WorkspaceCommandContext module="users" />
+      {resetTarget && userCtx?.isGlobalAdmin && <AdminPasswordResetDialog target={resetTarget} onClose={()=>setResetTarget(null)} onReset={()=>{setStatusFeedback({kind:'success',message:resetTarget.name+' — password reset successfully.'});setResetTarget(null);void fetchUsers();}}/>}
       {deleteTarget && userCtx?.isGlobalAdmin && <AdminDeleteDialog key={deleteTarget.endpoint} target={deleteTarget} onClose={()=>setDeleteTarget(null)}
         onDeleted={()=>{setStatusFeedback({kind:'success',message:deleteTarget.name+' ('+deleteTarget.code+') permanently deleted.'});setDeleteTarget(null);void fetchUsers();}}/>}
 
@@ -266,6 +269,7 @@ export const UsersPage = () => {
                             {togglingUserId===u.id?'Updating…':u.status==='ACTIVE'?'Deactivate':'Activate'}
                           </button>
                         )}
+                        {userCtx?.isGlobalAdmin && u.id!==userCtx.user.id && !u.roles?.includes('ADMIN') && <button type="button" disabled={!!togglingUserId||loading||creatingUser} onClick={()=>setResetTarget(u)} className="ml-1 px-2.5 py-1 rounded border border-blue-200 text-blue-800 text-[11px] font-semibold">Reset Password</button>}
                         {userCtx?.isGlobalAdmin && u.id!==userCtx.user.id && !u.roles?.includes('ADMIN') &&
                           <button type="button" disabled={!!togglingUserId||loading||creatingUser} onClick={()=>setDeleteTarget({endpoint:'/api/v1/users/'+encodeURIComponent(u.id),name:u.name,code:u.empCode,kind:'user'})} className="ml-1 px-2.5 py-1 rounded border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-semibold">Delete User</button>}
                       </td>

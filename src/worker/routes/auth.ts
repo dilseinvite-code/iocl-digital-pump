@@ -170,6 +170,13 @@ auth.post('/login', async (c) => {
     userAgent,
   });
 
+  // Prevent an in-flight old-password login from surviving an administrator reset.
+  const currentCredential = await userRepo.findPasswordHashByEmail(email);
+  if (!currentCredential || currentCredential.passwordHash !== authUser.passwordHash) {
+    await sessionRepo.revokeSession(tokenHash, new Date().toISOString());
+    return c.json({success:false,data:null,error:{code:'INVALID_CREDENTIALS',message:'Invalid email or password.'}},401);
+  }
+
   // Audit Log
   await auditRepo.logAction({
     id: `aud-${crypto.randomUUID()}`,

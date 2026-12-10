@@ -49,6 +49,25 @@ describe('Development Login & Authentication Regression Suite', () => {
     } catch (e) {}
   });
 
+  it('admin reset revokes sessions, protects admin accounts and preserves user identity', async () => {
+    const login=async(email:string,password:string)=>app.fetch(new Request('http://localhost:3000/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3000'},body:JSON.stringify({email,password})}),envDev);
+    const admin=await (await login('admin@iocl.in','Password@123')).json() as any;
+    const dealer=await (await login('dealer.parkstreet@iocl.in','Password@123')).json() as any;
+    const user=dealer.data.user;
+    const password='TestResetPassword!2026';
+    const reset=(token:string,id:string,updatedAt:string)=>app.fetch(new Request('http://localhost:3000/api/v1/users/'+id+'/reset-password',{method:'PATCH',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,Origin:'http://localhost:3000'},body:JSON.stringify({password,confirmPassword:password,expectedUpdatedAt:updatedAt})}),envDev);
+    expect((await reset(dealer.data.token,user.id,user.updatedAt)).status).toBe(403);
+    expect((await reset(admin.data.token,admin.data.user.id,admin.data.user.updatedAt)).status).toBe(403);
+    expect((await reset(admin.data.token,user.id,user.updatedAt)).status).toBe(200);
+    expect((await app.fetch(new Request('http://localhost:3000/api/v1/auth/me',{headers:{Authorization:'Bearer '+dealer.data.token}}),envDev)).status).toBe(401);
+    expect((await login(user.email,'Password@123')).status).toBe(401);
+    const next=await (await login(user.email,password)).json() as any;
+    expect(next.data.user.id).toBe(user.id);
+    expect(next.data.roles).toEqual(dealer.data.roles);
+    const audit=await localD1.prepare("SELECT new_value_json FROM audit_logs WHERE action='USER_PASSWORD_RESET' AND entity_id=?").bind(user.id).first();
+    expect(audit.new_value_json).toBe('{}');
+  });
+
   // 1. development login returns Set-Cookie without Secure on HTTP
   it('1. development login returns Set-Cookie without Secure on HTTP', async () => {
     const res = await app.fetch(
