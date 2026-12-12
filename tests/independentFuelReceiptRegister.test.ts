@@ -68,6 +68,35 @@ describe('Independent fuel receipt document register',()=>{
    expect((await getDb(db).select().from(schema.fuelReceipts)).length).toBe(1);
    expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
  });
+ it('continues December original pending receipts independently with evidence, original ID and no stock posting',async()=>{
+   const date='2026-12-01';
+   const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date});
+   expect(opened.status,await opened.clone().text()).toBe(201);
+   const shift=(await opened.json() as any).data;
+   const created=await req('/api/v1/shifts/'+shift.id+'/fuel-receipts','POST',{ttNumber:'TT-DEC',invoiceNumber:'DEC-001',invoiceDate:date,arrivalAt:date+'T06:30:00+05:30',sealVerified:true,lines:[{tankId:'tank-ro1-1',productId:'prod-ms',invoiceQuantity:'1000.000'}]});
+   expect(created.status,await created.clone().text()).toBe(201);
+   const old=(await created.json() as any).data;
+   const oldStatus='/api/v1/fuel-receipts/'+old.id+'/status';
+   expect((await req(oldStatus,'PATCH',{status:'VERIFIED'})).status).toBe(200);
+   const pre=await req('/api/v1/shifts/'+shift.id+'/tank-readings','POST',{tankId:'tank-ro1-1',readingType:'PRE_RECEIPT',source:'MANUAL',productDipMm:'500.000',waterDipMm:'0.000'});
+   expect(pre.status,await pre.clone().text()).toBe(201);
+   const preRow=(await pre.json() as any).data;
+   expect((await req('/api/v1/fuel-receipt-lines/'+old.lines[0].id,'PATCH',{preDecantReadingId:preRow.id,density:'740',invoiceDensity:'740',temperature:'25'})).status).toBe(200);
+   const source=base+'/original/'+old.id;
+   const detail=await req(source);expect(detail.status,await detail.clone().text()).toBe(200);
+   expect((await detail.json() as any).data.readings[0].preId).toBe(preRow.id);
+   const denied=await req('/api/v1/outlets/ro-1002/independent-fuel-receipts/original/'+old.id+'/continue','POST',{});expect(denied.status).toBe(404);
+   const imported=await req(source+'/continue','POST',{});expect(imported.status,await imported.clone().text()).toBe(201);
+   const record=(await imported.json() as any).data;
+   expect(record.id).toBe('ifr-legacy-'+old.id);expect(record.payload.lines[0]).toMatchObject({preDip:'500.000',preWater:'0.000',receivedQty:'',allocations:[]});
+   const again=await req(source+'/continue','POST',{});expect(again.status).toBe(200);expect((await again.json() as any).data.id).toBe(record.id);
+   const listing=await req(base+'?from='+date+'&to='+date);const list=(await listing.json() as any).data;
+   expect(list.legacyReceipts).toHaveLength(0);expect(list.records).toHaveLength(1);
+   expect((await req(oldStatus,'PATCH',{status:'CANCELLED',cancellationReason:'Old workflow attempt'})).status).toBe(409);
+   const edit=await req(base+'/'+record.id,'PATCH',{payload:{...record.payload,remarks:'Verified documentary details'},expectedRevision:1,reason:'Continue receipt independently'});expect(edit.status,await edit.clone().text()).toBe(200);
+   const originals=await getDb(db).select().from(schema.fuelReceipts);expect(originals).toHaveLength(1);expect(originals[0].status).toBe('VERIFIED');
+   expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
+ });
  it('rejects future and reversed timestamps, duplicate dates and invalid water dip',()=>{
    const now=Date.parse('2026-10-17T00:00:00Z');
    const valid=data();expect(independentReceiptSchema.safeParse(valid).success).toBe(true);expect(independentReceiptError(valid,true,now)).toBeNull();

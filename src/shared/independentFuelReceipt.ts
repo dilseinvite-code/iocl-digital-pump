@@ -45,3 +45,12 @@ export type LegacyFuelReceiptSummary={
   invoiceDate:string;arrivalAt:string;status:'ARRIVED'|'VERIFIED'|'DECANTED'|'COMPLETED'|'CANCELLED';
   tankCount:number;invoiceQuantityMilliunits:number;measuredReceivedQuantityMilliunits:number|null;
 };
+
+export const INDEPENDENT_RECEIPT_CUTOVER='2026-12-01';
+export const originalIndependentId=(id:string)=>'ifr-legacy-'+id;
+export const originalReceiptId=(id:string)=>id.startsWith('ifr-legacy-')?id.slice('ifr-legacy-'.length):null;
+export type OriginalReceiptEvidence={
+  originalId:string;outletId:string;businessDate:string;status:LegacyFuelReceiptSummary['status'];
+  payload:IndependentReceiptInput;tanks:ReceiptTankOption[];
+  readings:Array<{tankId:string;preId:string|null;postId:string|null;preRecordedAt:string|null;postRecordedAt:string|null;measuredReceivedQuantityMilliunits:number|null;qualityStatus:string}>;
+};
