@@ -1284,7 +1284,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   };
   const statusCards=summary&&receiptStatus ? [
     {label:'Daily readings',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed daily readings are locked.',icon:Lock,color:'indigo',testId:'daily-readings-status'},
-    {label:'Fuel Receipt & Decantation',status:receiptStatus.status,description:receiptStatus.description,icon:Fuel,color:'cyan',testId:'receipt-workstream-status'},
+    ...(!independentWorkflow?[{label:'Fuel Receipt & Decantation',status:receiptStatus.status,description:receiptStatus.description,icon:Fuel,color:'cyan',testId:'receipt-workstream-status'}]:[]),
     ...(summary.cng?[{label:'CNG Operations',status:summary.cng.status,description:summary.cng.completedShifts+'/'+summary.cng.expectedShifts+' shifts finalized · sales in KG',icon:Gauge,color:'orange',testId:'cng-workstream-status'}]:[]),
     {label:'Financial reconciliation',status:workflowStatus?dsrStatusLabel(workflowStatus.financial):'STATUS UNAVAILABLE',description:'Collections and accounts are tracked separately.',icon:Wallet,color:'green',testId:'financial-reconciliation-status'},
     {label:'Overall shift closure',status:receiptStatus.overall,description:independentWorkflow?'Daily readings, finance and applicable CNG determine shift closure. Receipt and DSR stock review are separate.':'All applicable daily readings, CNG (where available), receipts and finance must be complete. Historical shifts retain their saved closure.',icon:Lock,color:'indigo',testId:'overall-shift-status'},
@@ -1472,7 +1472,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
           </div>
 
           <section aria-label="Independent DSR and financial reconciliation" className="dc-status-section">
-            <div className="dc-section-heading"><div><span className="dc-eyebrow"><span/> BUSINESS-DAY OVERVIEW</span><h2>Independent workstreams &amp; final closure</h2><p>Daily readings, fuel delivery approval, applicable CNG operations and finance are separate operations. The DSR remains available for review.</p></div></div>
+            <div className="dc-section-heading"><div><span className="dc-eyebrow"><span/> BUSINESS-DAY OVERVIEW</span><h2>Independent workstreams &amp; final closure</h2><p>{independentWorkflow?'Review daily readings, applicable CNG, finance and shift closure. The DSR remains available separately.':'Daily readings, fuel delivery approval, applicable CNG operations and finance are separate operations. The DSR remains available for review.'}</p></div></div>
             <div className="dc-status-grid">
               {statusCards.map(({label,status,description,icon:Icon,color,testId})=><div key={label} data-testid={testId==='operational-dsr-status'?'daily-overall-status':undefined} className="dc-status-card" data-color={color}>
                 <span className="dc-card-icon"><Icon size={21} aria-hidden="true"/></span>

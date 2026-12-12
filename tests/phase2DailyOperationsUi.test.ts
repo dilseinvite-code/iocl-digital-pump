@@ -43,6 +43,14 @@ describe('Phase 2 Modern Enterprise Light: Daily Operations & DSR', () => {
     for(const cls of ['dc-status-card','dc-progress-tile','dc-task-tile','dc-context-controls'])expect(styling).toContain(cls);
   });
 
+  it('omits the entire receipt status card on independent-workflow dates while preserving historical access', () => {
+    expect(source).toContain("...(!independentWorkflow?[{label:'Fuel Receipt & Decantation'");
+    expect(source).toContain("testId:'receipt-workstream-status'}]:[])");
+    expect(source).toContain("navigate('independent-fuel-receipts')");
+    expect(source).toContain("testId:'overall-shift-status'");
+    expect(source).toContain("testId:'operational-dsr-status'");
+  });
+
   it('keeps all missing-data warning details available and collapsible', () => {
     expect(source).toContain('<details open className="group rounded-xl');
     expect(source).toContain('shiftWarnings.map((mf, i)');
