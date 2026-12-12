@@ -15,6 +15,7 @@ import { AuditPage } from './frontend/pages/AuditPage';
 import { DocumentsPage } from './frontend/pages/DocumentsPage';
 import { ProductsPage } from './frontend/pages/ProductsPage';
 import { PumpInfrastructurePage } from './frontend/pages/PumpInfrastructurePage';
+import { IndependentFuelReceiptPage } from './frontend/pages/IndependentFuelReceiptPage';
 import { StockOperationsPage } from './frontend/pages/StockOperationsPage';
 import { CngOperationsPage } from './frontend/pages/CngOperationsPage';
 import { FinancialOperationsPage } from './frontend/pages/FinancialOperationsPage';
@@ -45,6 +46,7 @@ const ROUTE_TAB_MAP: Record<string, string> = {
   '/payroll': 'payroll',
   '/stock': 'stock-ops',
   '/fuel-receipts': 'fuel-receipts',
+  '/independent-fuel-receipts': 'independent-fuel-receipts',
   '/cng': 'cng-ops',
   '/lube': 'lube-ops',
   '/equipment': 'equipment-ops',
@@ -127,6 +129,7 @@ function MainAppContent() {
       payroll: PERMISSIONS.PAYROLL_READ,
       'stock-ops': PERMISSIONS.TANK_STOCK_READ,
       'fuel-receipts': PERMISSIONS.TANK_STOCK_READ,
+      'independent-fuel-receipts': PERMISSIONS.FUEL_RECEIPTS_READ,
       'cng-ops': PERMISSIONS.CNG_OPERATIONS_READ,
       'lube-ops': PERMISSIONS.LUBE_OPERATIONS_READ,
       'equipment-ops': PERMISSIONS.EQUIPMENT_READ,
@@ -183,6 +186,7 @@ function MainAppContent() {
         {activeTab === 'hr-workforce' && <WorkforceOperationsPage />}
         {activeTab === 'payroll' && <PayrollPage />}
         {activeTab === 'stock-ops' && <OutletScopedPage><StockOperationsPage /></OutletScopedPage>}
+        {activeTab === 'independent-fuel-receipts' && <OutletScopedPage><IndependentFuelReceiptPage /></OutletScopedPage>}
         {activeTab === 'fuel-receipts' && <OutletScopedPage><StockOperationsPage receiptOnly /></OutletScopedPage>}
         {activeTab === 'cng-ops' && <OutletScopedPage><CngOperationsPage /></OutletScopedPage>}
         {activeTab === 'lube-ops' && <OutletScopedPage><LubeOperationsPage /></OutletScopedPage>}

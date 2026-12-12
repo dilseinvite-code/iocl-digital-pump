@@ -67,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   },[mobileOpen]);
   const navigationGroups = [
     { id: 'overview', label: 'Home', ids: ['dashboard'] },
-    { id: 'operations', label: 'Daily Work', ids: ['date-progress', 'daily-ops', 'fuel-receipts', 'stock-ops', 'cng-ops', 'lube-ops'] },
+    { id: 'operations', label: 'Daily Work', ids: ['date-progress', 'daily-ops', 'independent-fuel-receipts', 'fuel-receipts', 'stock-ops', 'cng-ops', 'lube-ops'] },
     { id: 'finance', label: 'Finance & Reports', ids: ['financials', 'dsr-reports', 'reports'] },
     { id: 'compliance', label: 'Compliance & Outlet Support', ids: ['documents', 'equipment-ops', 'utilities-ops', 'hr-workforce', 'payroll', 'municipal-taxes', 'nfr-ops'] },
     { id: 'setup', label: 'Outlet Setup', ids: ['outlets', 'products', 'pump-infra'] },
@@ -120,9 +120,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Users,
       perm: PERMISSIONS.HR_READ,
     },
+    {id: 'independent-fuel-receipts', label: 'Independent Fuel Receipt Register', icon: Fuel, perm: PERMISSIONS.FUEL_RECEIPTS_READ},
     {
       id: 'fuel-receipts',
-      label: 'Fuel Receipt & Decantation',
+      label: 'Fuel Receipt & Decantation (Shift-linked)',
       icon: Fuel,
       perm: PERMISSIONS.TANK_STOCK_READ,
     },
@@ -235,6 +236,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     dashboard: 'executive dashboard home daily work desk',
     'daily-ops': 'daily operations dsr tank dips nozzle readings shift closing',
     'stock-ops': 'tank dips stock reconciliation opening closing',
+    'independent-fuel-receipts': 'independent tanker invoice pdf register incoming cross date',
     'fuel-receipts': 'stock decantation fuel receipt tanker pending approvals',
     'financials': 'financials sales revenue cash bank credit payment price',
     'dsr-reports': 'daily sales report pdf historical week month date',
