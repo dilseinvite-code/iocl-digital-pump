@@ -106,6 +106,15 @@ describe('Independent fuel receipt document register',()=>{
    expect((await req(shiftBase+'/readings/batch','POST',{readings:nozzles})).status).toBe(200);
    const closed=await req(shiftBase+'/close-operations','POST',{confirm:true,deferReceipts:false});expect(closed.status,await closed.clone().text()).toBe(200);
    expect((await closed.json() as any).data.deferredReceiptStatus).toBe('PENDING');
+   // Add a second petrol tank after daily readings are closed. Independent receipt
+   // documentation does not require a new shift or new operational snapshot.
+   const [template]=await getDb(db).select().from(schema.tanks).where(eq(schema.tanks.id,'tank-ro1-1'));
+   await getDb(db).insert(schema.tanks).values({...template,id:'tank-ro1-split-test',tankNumber:99,name:'Second petrol receiving tank'});
+   const split={...record.payload,lines:[{...record.payload.lines[0],invoiceQty:'600'},{...emptyIndependentLine(),tankId:'tank-ro1-split-test',invoiceQty:'400'}]};
+   const allocation=await req(base+'/'+record.id,'PATCH',{payload:split,expectedRevision:2,reason:'Correct tank-wise invoice allocation'});
+   expect(allocation.status,await allocation.clone().text()).toBe(200);
+   const savedAllocation=(await allocation.json() as any).data;
+   expect(savedAllocation.payload.lines).toHaveLength(2);expect(savedAllocation.payload.lines[0].preDip).toBe('500.000');
    const originals=await getDb(db).select().from(schema.fuelReceipts);expect(originals).toHaveLength(1);expect(originals[0].status).toBe('VERIFIED');
    expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
  });
