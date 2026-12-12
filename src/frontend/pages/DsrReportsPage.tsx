@@ -249,6 +249,7 @@ export const DsrReportsPage: React.FC = () => {
   const canRead=hasPermission(PERMISSIONS.REPORTS_READ)&&hasPermission(PERMISSIONS.SHIFTS_READ);
   if(!canRead)return <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm">DSR Reports requires Reports Read and Shifts Read permissions.</div>;
   return <div className="ops-clarity space-y-5 pb-8">
+    {hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&<section className="ops-panel p-3 text-sm"><strong>Independent incoming fuel documents (pre-cutover)</strong><p className="text-slate-600">Reviewed receipt documents are not included in these official shift-linked totals. Open the independent register for date-wise incoming evidence and existing DSR outgoing sales.</p><a href="/independent-fuel-receipts" className="font-semibold underline">Open independent receipt register</a></section>}
     <header className="ops-hero p-5 sm:p-7">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0 max-w-2xl">

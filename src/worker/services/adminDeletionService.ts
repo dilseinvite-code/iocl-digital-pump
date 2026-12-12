@@ -12,7 +12,7 @@ const labels: Record<string,string> = {
   hr_nozzle_assignments: 'Nozzle assignments', hr_leave_requests: 'Leave requests',
   hr_uniform_issues: 'Uniform issues', payroll_records: 'Payroll records',
   forecourt_staff_contacts: 'Forecourt contact record', audit_logs: 'Audit history',
-  idempotency_keys: 'Recorded system activity',
+  idempotency_keys: 'Recorded system activity', independent_fuel_receipts: 'Independent fuel receipt history',
 };
 const label = (table: string) => labels[table] || table.replaceAll('_', ' ');
 const quote = (identifier: string) => '"' + identifier.replaceAll('"', '""') + '"';

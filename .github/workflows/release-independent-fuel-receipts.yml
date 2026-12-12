@@ -1,0 +1,53 @@
+name: Release independent fuel receipt register
+# Approved additive 0055 only. Never write existing operational data.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-independent-fuel-receipts.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    name: Verify additive 0055 and deploy production Worker
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install reviewed dependencies
+        run: bun install --frozen-lockfile
+      - name: Validate typecheck, receipt document and regression suite
+        run: |
+          bun run typecheck
+          bun test --timeout 15000
+          bun run build
+      - name: Guarded production migration and Worker deployment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node scripts/release/release-independent-fuel-receipts.mjs
+      - name: Verify production health and protected receipt document endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/independent-fuel-receipts")" = 401 ]; then
+              echo 'Production Worker health and protected receipt document route verified.'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Production health or protected receipt document route verification did not pass.'
+          exit 1
+      - name: Report verified release
+        if: success()
+        run: echo 'Additive 0055 applied and verified, protected row counts unchanged, Worker deployed and smoke checked.' >> "$GITHUB_STEP_SUMMARY"
