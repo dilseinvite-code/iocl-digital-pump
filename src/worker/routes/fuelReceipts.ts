@@ -332,6 +332,71 @@ fuelReceipts.get('/fuel-receipts/:id', requirePermission(PERMISSIONS.FUEL_RECEIP
   return c.json({ success: true, data: receipt, error: null });
 });
 
+// Edit pending receipts in place; never overwrite linked physical evidence.
+fuelReceipts.patch('/fuel-receipts/:id/details', requirePermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) as any, async (c: AppContext) => {
+  const fail=(status:400|403|404|409|500,code:string,message:string)=>c.json({success:false,data:null,error:{code,message}},status);
+  const id=c.req.param('id')!;
+  const db=getDb(c.env.DB),pumpRepo=new PumpRepository(db),outletRepo=new OutletRepository(db);
+  const old=await pumpRepo.findFuelReceiptById(id);
+  if(!old)return fail(404,'NOT_FOUND','Fuel receipt not found.');
+  if(!await verifyOutletAuthority(c,old.outletId,outletRepo))return fail(403,'FORBIDDEN','No authority over this outlet.');
+  const shift=await pumpRepo.findOperationalShiftById(old.operationalShiftId);
+  if(!shift||!await receiptEntryAllowed(db,shift))return fail(409,'SHIFT_CLOSED','Receipt workstream is not open or pending.');
+  const body=await c.req.json().catch(()=>null);
+  const parsed=FuelReceiptCreateSchema.safeParse(body);
+  if(!parsed.success||typeof body?.reason!=='string'||body.reason.trim().length<5||body.reason.trim().length>500||typeof body.expectedUpdatedAt!=='string'||!Array.isArray(body.expectedLines))return fail(400,'VALIDATION_ERROR','Check receipt fields and correction reason (5–500 characters).');
+  const input=parsed.data,oldLines=old.lines||[];
+  const evidence=oldLines.some(l=>!!l.preDecantReadingId);
+  if(!['ARRIVED','VERIFIED'].includes(old.status)||old.decantationStartedAt||old.decantationCompletedAt||oldLines.some(l=>l.postDecantReadingId||l.measuredReceivedQuantityMilliunits!=null))return fail(409,'RECEIPT_EDIT_LOCKED','Unloading evidence or final status exists. Authorized review is required.');
+  if(old.updatedAt!==body.expectedUpdatedAt||JSON.stringify(oldLines.map(l=>[l.id,l.updatedAt]).sort())!==JSON.stringify(body.expectedLines.slice().sort()))return fail(409,'STALE_RECORD','Receipt changed. Close and reopen Edit Receipt.');
+  if(!input.ttNumber||!input.invoiceNumber||!Number.isFinite(Date.parse(input.arrivalAt))||Date.parse(input.arrivalAt)>Date.now()||new Set(input.lines.map(l=>l.tankId)).size!==input.lines.length)return fail(400,'VALIDATION_ERROR','Check tanker, invoice, arrival and unique receiving tanks.');
+  if(!Number.isFinite(Date.parse(input.invoiceDate+'T00:00:00Z'))||new Date(input.invoiceDate+'T00:00:00Z').toISOString().slice(0,10)!==input.invoiceDate)return fail(400,'VALIDATION_ERROR','Enter a valid invoice date.');
+  const template=await pumpRepo.findShiftTemplateById(shift.shiftTemplateId);
+  if(!template||!physicalTimeInReceivingShift(shift.businessDate,template.startTime,template.endTime,input.arrivalAt))return fail(400,'ARRIVAL_OUTSIDE_SHIFT','Actual tanker arrival must be within the receiving shift.');
+  if(evidence&&(Date.parse(input.arrivalAt)!==Date.parse(old.arrivalAt)||input.sealVerified!==old.sealVerified||(input.sealExceptionReason||'')!==(old.sealExceptionReason||'')||input.lines.length!==oldLines.length||input.lines.some(l=>!oldLines.some(o=>o.tankId===l.tankId&&o.productId===l.productId))))return fail(409,'PHYSICAL_EVIDENCE_LOCKED','PRE dip exists. Correct tanker/invoice and quantities only; arrival, seal, tank mapping and saved dips remain unchanged.');
+  const snapshots=await pumpRepo.listShiftTankSnapshots(shift.id);
+  const next=[];
+  const now=new Date().toISOString(),auditId='aud-'+crypto.randomUUID();
+  for(const line of input.lines){
+    const tank=snapshots.find(s=>s.tankId===line.tankId&&s.productId===line.productId&&s.productUnit==='LITRE');
+    const quantity=parseMilliunits(line.invoiceQuantity);
+    if(!tank||!Number.isSafeInteger(quantity)||quantity<=0)return fail(400,'INVALID_TANK','Choose valid receiving tanks and positive quantities.');
+    const prev=oldLines.find(l=>l.tankId===line.tankId);
+    const density=line.density?parseMilliunits(line.density):null,invDensity=line.invoiceDensity?parseMilliunits(line.invoiceDensity):null,temp=line.temperature?parseMilliunits(line.temperature):null;
+    if(evidence&&(!prev||density!==(prev.densityMilliunits??null)||invDensity!==(prev.invoiceDensityMilliunits??null)||temp!==(prev.temperatureMilliunits??null)))return fail(409,'PHYSICAL_EVIDENCE_LOCKED','Use existing quality and dip correction controls when PRE readings exist.');
+    const q=!evidence&&density!==null&&invDensity!==null?await QualityToleranceService.evaluateDensityQuality(db,old.outletId,line.productId,density,invDensity):null;
+    next.push({id:evidence?prev!.id:'frtl-'+crypto.randomUUID(),tankId:line.tankId,productId:line.productId,quantity,density,invDensity,temp,quality:q?.qualityStatus||'NOT_EVALUATED',variance:q?.densityVarianceMilliunits??null,toleranceId:q?.appliedToleranceSettingId??null,tolerance:q?.appliedToleranceMilliunits??null});
+  }
+  // An audit gate, checked inside the atomic D1 batch, prevents stale edits.
+  const raw=c.env.DB;
+  const hasTable=async(name:string)=>!!await raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(name).first();
+  const normal=await hasTable('deferred_shift_receipts')?"EXISTS(SELECT 1 FROM deferred_shift_receipts d WHERE d.operational_shift_id=os.id AND d.outlet_id=os.outlet_id AND d.receipt_status='PENDING')":"0";
+  const historical=await hasTable('historical_receipt_corrections')?"EXISTS(SELECT 1 FROM historical_receipt_corrections h WHERE h.operational_shift_id=os.id AND h.outlet_id=os.outlet_id AND h.status='PENDING')":"0";
+  const guard="fr.id=? AND fr.outlet_id=? AND fr.operational_shift_id=? AND fr.updated_at=? AND fr.status=? AND fr.decantation_started_at IS NULL AND fr.decantation_completed_at IS NULL AND EXISTS(SELECT 1 FROM operational_shifts os WHERE os.id=fr.operational_shift_id AND os.outlet_id=fr.outlet_id AND (os.status='OPEN' OR (os.status='CLOSED' AND ("+normal+" OR "+historical+")))) AND (SELECT COUNT(*) FROM fuel_receipt_tank_lines l WHERE l.fuel_receipt_id=fr.id)=? AND NOT EXISTS(SELECT 1 FROM fuel_receipt_tank_lines l WHERE l.fuel_receipt_id=fr.id AND (l.post_decant_reading_id IS NOT NULL OR l.measured_received_quantity_milliunits IS NOT NULL OR NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE json_extract(j.value,'$[0]')=l.id AND json_extract(j.value,'$[1]')=l.updated_at AND json_extract(j.value,'$[2]') IS l.pre_decant_reading_id)))";
+  const versions=JSON.stringify(oldLines.map(l=>[l.id,l.updatedAt,l.preDecantReadingId??null]));
+  const stmt=(sql:string,...args:any[])=>raw.prepare(sql).bind(...args);
+  const gate="EXISTS(SELECT 1 FROM audit_logs WHERE id=?)";
+  const batch:D1PreparedStatement[]=[
+    stmt("INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,old_value_json,new_value_json,ip_address,user_agent,created_at) SELECT ?,?,'FUEL_RECEIPT_EDIT','FUEL_RECEIPT',fr.id,?,?,?,?,? FROM fuel_receipts fr WHERE "+guard+" RETURNING id",auditId,c.var.user!.user.id,JSON.stringify(old),JSON.stringify({reason:body.reason.trim(),...input,preservedPreReadings:evidence,status:evidence?old.status:'ARRIVED'}),c.req.header('cf-connecting-ip')||null,c.req.header('user-agent')||null,now,id,old.outletId,shift.id,old.updatedAt,old.status,oldLines.length,versions),
+    stmt("UPDATE fuel_receipts SET tt_number=?,invoice_number=?,invoice_date=?,arrival_at=?,seal_verified=?,seal_exception_reason=?,status=?,updated_at=? WHERE id=? AND "+gate+" RETURNING id",input.ttNumber,input.invoiceNumber,input.invoiceDate,evidence?old.arrivalAt:new Date(input.arrivalAt).toISOString(),input.sealVerified?1:0,input.sealVerified?null:input.sealExceptionReason||null,evidence?old.status:'ARRIVED',now,id,auditId)
+  ];
+  if(evidence){
+    for(const l of next)batch.push(stmt("UPDATE fuel_receipt_tank_lines SET invoice_quantity_milliunits=?,updated_at=? WHERE id=? AND fuel_receipt_id=? AND "+gate,l.quantity,now,l.id,id,auditId));
+  }else{
+    batch.push(stmt("DELETE FROM fuel_receipt_tank_lines WHERE fuel_receipt_id=? AND "+gate,id,auditId));
+    for(const l of next)batch.push(stmt("INSERT INTO fuel_receipt_tank_lines(id,fuel_receipt_id,tank_id,product_id,invoice_quantity_milliunits,density_milliunits,invoice_density_milliunits,temperature_milliunits,quality_status,density_variance_milliunits,applied_tolerance_setting_id,applied_density_tolerance_milliunits,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+gate,l.id,id,l.tankId,l.productId,l.quantity,l.density,l.invDensity,l.temp,l.quality,l.variance,l.toleranceId,l.tolerance,now,now,auditId));
+  }
+  try{
+    const result=await raw.batch(batch);
+    if(result[0].results.length!==1||result[1].results.length!==1)return fail(409,'STALE_RECORD','Receipt or shift changed. Refresh and retry.');
+    const saved=await pumpRepo.findFuelReceiptById(id);
+    if(!saved)return fail(500,'EDIT_UNVERIFIED','Save could not be verified. Refresh before retrying.');
+    return c.json({success:true,data:saved,error:null});
+  }catch{
+    return fail(409,'RECEIPT_EDIT_CONFLICT','Correction not confirmed. Check duplicate invoice number or changed records and refresh.');
+  }
+});
+
 // PATCH /api/v1/fuel-receipts/:id/status - Update receipt status & decantation timestamps
 fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) as any, async (c: AppContext) => {
   const id = c.req.param('id');

@@ -42,11 +42,11 @@ import { resolveWorkbenchShift, toWorkbenchSelection } from '../utils/shiftWorkb
 import { useAuth } from '../context/AuthContext';
 import { stockStageOrder, tankDipCoverage, filterStockReceipts, isFinalizedReceipt, stockReconciliationLabel, type ReceiptFilter, type StockStage } from '../utils/stockWorkflow';
 import { PERMISSIONS } from '../../shared/constants';
-import { getLocalDateInputValue } from '../../shared/utils/dateUtils';
+import { getLocalDateInputValue, getLocalDateTimeInputValue } from '../../shared/utils/dateUtils';
 import {consumeWorkspaceSection} from '../components/layout/workspaceTaskCatalog';
 import { receiptShiftStatus, receiptWorkQueue } from '../utils/receiptWorkstream';
 import { outletHierarchy, scopeLabel } from '../utils/commandCentre';
-import { emptyReceivingTank, eligibleReceivingTanks, prepareReceivingTankLines, allocationSummary, fuelLabel, receiptStatusLabel, receiptNextAction, type ReceivingTankDraft } from '../utils/receiptOperatorWorkflow';
+import { emptyReceivingTank, eligibleReceivingTanks, prepareReceivingTankLines, allocationSummary, fuelLabel, receiptStatusLabel, receiptNextAction, canEditReceiptDetails, type ReceivingTankDraft } from '../utils/receiptOperatorWorkflow';
 import { formatMilliunits } from '../../shared/precision';
 
 export interface ReceiptLineReadiness {
@@ -394,6 +394,9 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
 
   const [actualDipTimes,setActualDipTimes]=useState<Record<string,string>>({});
   const [tankDrafts, setTankDrafts] = useState<ReceivingTankDraft[]>([emptyReceivingTank()]);
+  const [editingReceipt,setEditingReceipt]=useState<FuelReceipt|null>(null);
+  const [editReason,setEditReason]=useState('');
+  const preservePre=!!editingReceipt?.lines?.some(l=>l.preDecantReadingId);
   const [receiptStep, setReceiptStep] = useState<1|2>(1);
   const [activeReceiptLineId, setActiveReceiptLineId] = useState('');
   const [editDip, setEditDip] = useState<string|null>(null);
@@ -876,6 +879,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   };
 
   const openCreateReceiptModal = () => {
+    setEditingReceipt(null);setEditReason('');
     setReceiptModalError(null);
     setErrorMsg(null);
     const activeShift = shifts.find(s => s.id === selectedShiftId);
@@ -885,6 +889,13 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     setShowReceiptModal(true);
   };
 
+  const openEditReceipt=(receipt:FuelReceipt)=>{
+    if(!canEditReceiptDetails(receipt)||!receiptWritable(currentShift)||!hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE))return;
+    setEditingReceipt(receipt);setEditReason('');setReceiptModalError(null);
+    setReceiptForm({ttNumber:receipt.ttNumber,invoiceNumber:receipt.invoiceNumber,invoiceDate:receipt.invoiceDate,arrivalTime:getLocalDateTimeInputValue(new Date(receipt.arrivalAt)),sealVerified:receipt.sealVerified,sealExceptionReason:receipt.sealExceptionReason||''});
+    setTankDrafts((receipt.lines||[]).map(l=>({tankId:l.tankId,invoiceQuantity:l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits),density:l.densityStr||'',invoiceDensity:l.invoiceDensityStr||'',temperature:l.temperatureStr||''})));
+    setReceiptStep(1);setShowReceiptModal(true);
+  };
   const validateReceiptHeader = () => {
     if (!receiptForm.ttNumber.trim() || !receiptForm.invoiceNumber.trim() || !receiptForm.invoiceDate || !receiptForm.arrivalTime || !Number.isFinite(new Date(receiptForm.arrivalTime).getTime())) return 'Enter the tanker number, invoice number and actual invoice/arrival dates.';
     if (receiptForm.sealVerified === null) return 'Choose whether the tanker seal was verified on arrival.';
@@ -903,6 +914,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     const headerError = validateReceiptHeader();
     if (headerError) {setReceiptModalError(headerError);setReceiptStep(1);return;}
     if (receiptStep === 1) {setReceiptModalError(null);setReceiptStep(2);return;}
+    if(editingReceipt&&editReason.trim().length<5){setReceiptModalError('Enter a correction reason (at least 5 characters).');return;}
     const prepared = prepareReceivingTankLines(tankDrafts, tankSnapshots);
     if (!prepared.ok) {setReceiptModalError(prepared.error);return;}
     const lines = prepared.lines;
@@ -936,22 +948,24 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       }
 
       // 2. Submit new fuel receipt to the verified OPEN shift
-      const res = await apiFetch<FuelReceipt>(`/api/v1/shifts/${selectedShiftId}/fuel-receipts`, {
-        method: 'POST',
+      const res = await apiFetch<FuelReceipt>(editingReceipt?'/api/v1/fuel-receipts/'+editingReceipt.id+'/details':`/api/v1/shifts/${selectedShiftId}/fuel-receipts`, {
+        method: editingReceipt?'PATCH':'POST',
         body: JSON.stringify({
           ttNumber: receiptForm.ttNumber.trim(),
           invoiceNumber: receiptForm.invoiceNumber.trim(),
           invoiceDate: receiptForm.invoiceDate,
-          arrivalAt: new Date(receiptForm.arrivalTime).toISOString(),
+          arrivalAt: preservePre&&editingReceipt?editingReceipt.arrivalAt:new Date(receiptForm.arrivalTime).toISOString(),
           sealVerified: receiptForm.sealVerified === true,
           sealExceptionReason: receiptForm.sealVerified ? null : receiptForm.sealExceptionReason.trim(),
           lines,
+          ...(editingReceipt?{reason:editReason.trim(),expectedUpdatedAt:editingReceipt.updatedAt,expectedLines:(editingReceipt.lines||[]).map(l=>[l.id,l.updatedAt])}:{}),
         }),
       });
 
       if (res.success) {
         setReceiptModalError(null);
-        setSuccessMsg('Tanker receipt saved. Continue with verification and tank readings.');
+        setSuccessMsg(editingReceipt?'Receipt correction saved with audit history. Review and continue.':'Tanker receipt saved. Continue with verification and tank readings.');
+        setEditingReceipt(null);
         setShowReceiptModal(false);
         setTankDrafts([emptyReceivingTank()]);
         const refreshed = await loadShiftData(selectedShiftId);
@@ -1566,6 +1580,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                           <Settings2 className="w-3.5 h-3.5" />
                           Continue Receipt
                         </button>
+                        {canEditReceiptDetails(rcpt)&&<button type="button" className="receipt-secondary" onClick={()=>openEditReceipt(rcpt)}>Edit Receipt</button>}
 
                       </div>
                     )}
@@ -1941,7 +1956,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
             <header className="receipt-dialog-header">
               <div className="min-w-0">
                 <p className="receipt-eyebrow">Fuel receipt &amp; decantation</p>
-                <h3 id="new-receipt-title">New tanker receipt</h3>
+                <h3 id="new-receipt-title">{editingReceipt?'Edit tanker receipt':'New tanker receipt'}</h3>
                 <p>{selectedOutlet?.name} · {currentShift?.businessDate} · {currentShift?.status === 'CLOSED' ? 'Receipt correction / pending work' : 'Open shift'}</p>
               </div>
               <button type="button" aria-label="Close new receipt" disabled={receiptSubmitting} className="receipt-quiet" onClick={()=>{if(window.confirm('Discard this unsaved receipt?'))setShowReceiptModal(false);}}><X size={20}/></button>
@@ -1961,15 +1976,15 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                       <label>TT / tanker number<input required value={receiptForm.ttNumber} placeholder="e.g. PB29AJ7443" onChange={e=>setReceiptForm(prev=>({...prev,ttNumber:e.target.value}))}/></label>
                       <label>Invoice number<input required value={receiptForm.invoiceNumber} placeholder="e.g. 19914781" onChange={e=>setReceiptForm(prev=>({...prev,invoiceNumber:e.target.value}))}/></label>
                       <label>Invoice date<input type="date" required value={receiptForm.invoiceDate} onChange={e=>setReceiptForm(prev=>({...prev,invoiceDate:e.target.value}))}/></label>
-                      <label>Actual arrival date &amp; time<input type="datetime-local" required value={receiptForm.arrivalTime} onChange={e=>setReceiptForm(prev=>({...prev,arrivalTime:e.target.value}))}/></label>
+                      <label>Actual arrival date &amp; time<input type="datetime-local" disabled={preservePre} required value={receiptForm.arrivalTime} onChange={e=>setReceiptForm(prev=>({...prev,arrivalTime:e.target.value}))}/></label>
                     </div>
                     <section className="receipt-subpanel space-y-2">
                       <h4 className="receipt-section-title">Was the tanker seal verified intact?</h4>
                       <div className="flex flex-wrap gap-4 text-sm">
-                        <label className="receipt-radio"><input type="radio" name="arrival-seal" checked={receiptForm.sealVerified===true} onChange={()=>setReceiptForm(prev=>({...prev,sealVerified:true,sealExceptionReason:''}))}/> Yes, verified</label>
-                        <label className="receipt-radio"><input type="radio" name="arrival-seal" checked={receiptForm.sealVerified===false} onChange={()=>setReceiptForm(prev=>({...prev,sealVerified:false}))}/> No / exception</label>
+                        <label className="receipt-radio"><input type="radio" name="arrival-seal" disabled={preservePre} checked={receiptForm.sealVerified===true} onChange={()=>setReceiptForm(prev=>({...prev,sealVerified:true,sealExceptionReason:''}))}/> Yes, verified</label>
+                        <label className="receipt-radio"><input type="radio" name="arrival-seal" disabled={preservePre} checked={receiptForm.sealVerified===false} onChange={()=>setReceiptForm(prev=>({...prev,sealVerified:false}))}/> No / exception</label>
                       </div>
-                      {receiptForm.sealVerified===false&&<label className="receipt-field">Seal exception reason<input required value={receiptForm.sealExceptionReason} onChange={e=>setReceiptForm(prev=>({...prev,sealExceptionReason:e.target.value}))}/></label>}
+                      {receiptForm.sealVerified===false&&<label className="receipt-field">Seal exception reason<input disabled={preservePre} required value={receiptForm.sealExceptionReason} onChange={e=>setReceiptForm(prev=>({...prev,sealExceptionReason:e.target.value}))}/></label>}
                     </section>
                   </> : <>
                     <div className="receipt-subpanel flex flex-wrap items-center justify-between gap-2"><div><strong>{receiptForm.ttNumber}</strong><p className="receipt-help">Invoice {receiptForm.invoiceNumber} · {receiptForm.invoiceDate}</p></div><button type="button" className="receipt-secondary" onClick={()=>setReceiptStep(1)}>Edit details</button></div>
@@ -1977,9 +1992,9 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                     {tankDrafts.map((row,i)=>{
                       const tank=tankSnapshots.find(t=>t.tankId===row.tankId);
                       return <section key={i} className="receipt-allocation space-y-3">
-                        <div className="flex items-center justify-between gap-2"><h4 className="receipt-section-title">Receiving tank {i+1}</h4>{tankDrafts.length>1&&<button type="button" className="receipt-danger" onClick={()=>{setTankDrafts(prev=>prev.filter((_,n)=>n!==i));setReceiptModalError(null);}}>Remove</button>}</div>
+                        <div className="flex items-center justify-between gap-2"><h4 className="receipt-section-title">Receiving tank {i+1}</h4>{!preservePre&&tankDrafts.length>1&&<button type="button" className="receipt-danger" onClick={()=>{setTankDrafts(prev=>prev.filter((_,n)=>n!==i));setReceiptModalError(null);}}>Remove</button>}</div>
                         <div className="receipt-fields">
-                          <label>Tank<select required value={row.tankId} onChange={e=>changeTankDraft(i,{tankId:e.target.value,invoiceQuantity:'',density:'',invoiceDensity:'',temperature:''})}>
+                          <label>Tank<select disabled={preservePre} required value={row.tankId} onChange={e=>changeTankDraft(i,{tankId:e.target.value,invoiceQuantity:'',density:'',invoiceDensity:'',temperature:''})}>
                             <option value="">Select receiving tank</option>
                             {eligibleReceivingTanks(tankSnapshots,tankDrafts,i).map(t=><option key={t.tankId} value={t.tankId}>Tank {t.tankNumber} · {fuelLabel(t.productCode,t.productName)}</option>)}
                           </select></label>
@@ -1989,14 +2004,15 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                         <details open={!!row.density||!!row.invoiceDensity||!!row.temperature||undefined} className="receipt-quality">
                           <summary>Density &amp; temperature <span>Enter now or during verification</span></summary>
                           <div className="receipt-fields receipt-fields-three">
-                            <label>Observed density (kg/m³)<input inputMode="decimal" value={row.density} placeholder="Actual density" onChange={e=>changeTankDraft(i,{density:e.target.value})}/></label>
-                            <label>Invoice density (kg/m³)<input inputMode="decimal" value={row.invoiceDensity} placeholder="Invoice density" onChange={e=>changeTankDraft(i,{invoiceDensity:e.target.value})}/></label>
-                            <label>Temperature (°C)<input inputMode="decimal" value={row.temperature} placeholder="Actual °C" onChange={e=>changeTankDraft(i,{temperature:e.target.value})}/></label>
+                            <label>Observed density (kg/m³)<input inputMode="decimal" disabled={preservePre} value={row.density} placeholder="Actual density" onChange={e=>changeTankDraft(i,{density:e.target.value})}/></label>
+                            <label>Invoice density (kg/m³)<input inputMode="decimal" disabled={preservePre} value={row.invoiceDensity} placeholder="Invoice density" onChange={e=>changeTankDraft(i,{invoiceDensity:e.target.value})}/></label>
+                            <label>Temperature (°C)<input inputMode="decimal" disabled={preservePre} value={row.temperature} placeholder="Actual °C" onChange={e=>changeTankDraft(i,{temperature:e.target.value})}/></label>
                           </div>
                         </details>
                       </section>;
                     })}
-                    <button type="button" className="receipt-secondary w-full" disabled={!tankDrafts.every(r=>r.tankId)||!eligibleReceivingTanks(tankSnapshots,tankDrafts,-1).length} onClick={()=>setTankDrafts(prev=>[...prev,emptyReceivingTank()])}><Plus size={18}/> Add another receiving tank</button>
+                    <button type="button" className="receipt-secondary w-full" disabled={preservePre||!tankDrafts.every(r=>r.tankId)||!eligibleReceivingTanks(tankSnapshots,tankDrafts,-1).length} onClick={()=>setTankDrafts(prev=>[...prev,emptyReceivingTank()])}><Plus size={18}/> Add another receiving tank</button>
+                    {editingReceipt&&<div className="receipt-subpanel space-y-2"><p className="receipt-help">{preservePre?"Saved PRE dips, tank mapping, arrival, seal and quality are protected. Correct invoice details and allocation quantities only.":"Changes reset tanker verification; verify the receipt again after saving."}</p><label className="receipt-field">Correction reason *<textarea required minLength={5} maxLength={500} value={editReason} onChange={e=>setEditReason(e.target.value)} placeholder="Explain the entry mistake"/></label></div>}
                     <div className="receipt-total">
                       <div><span>Total allocated on this invoice</span><strong>{draftSummary.total} L</strong><small>{tankDrafts.filter(r=>r.tankId).length} tank(s) · compare with original invoice</small></div>
                       <div className="space-y-1">{draftSummary.products.map(p=><div key={p.label} className="text-sm">{p.label}: <b>{p.quantity} L</b></div>)}</div>
@@ -2006,7 +2022,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
               </div>
               <footer className="receipt-dialog-footer">
                 <button type="button" className="receipt-secondary" disabled={receiptSubmitting} onClick={()=>receiptStep===2?setReceiptStep(1):window.confirm('Discard this unsaved receipt?')&&setShowReceiptModal(false)}>{receiptStep===2?'Back':'Cancel'}</button>
-                <button type="submit" className="receipt-primary" disabled={receiptSubmitting||!currentShift||!receiptWritable(currentShift)}>{receiptSubmitting?'Saving...':receiptStep===1?'Next: allocate fuel':'Save receipt & continue'}<ArrowRight size={16}/></button>
+                <button type="submit" className="receipt-primary" disabled={receiptSubmitting||!currentShift||!receiptWritable(currentShift)}>{receiptSubmitting?'Saving...':receiptStep===1?'Next: allocate fuel':editingReceipt?'Save Changes':'Save receipt & continue'}<ArrowRight size={16}/></button>
               </footer>
             </form>
           </div>

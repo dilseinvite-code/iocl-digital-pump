@@ -108,6 +108,21 @@ describe('Fuel Receipt Creation — False SHIFT_CLOSED Regression & Multi-Receip
     return json.data.id as string;
   }
 
+  it('edits a pending receipt in place, audits the correction and rejects stale edits',async()=>{
+    const {cookie}=await loginAs('dealer.parkstreet@iocl.in');
+    const shiftId=await openShift(cookie,'2026-11-02');
+    const call=(path:string,method:string,body:any)=>app.fetch(new Request('http://localhost/api/v1'+path,{method,headers:{'Content-Type':'application/json',Cookie:cookie,Origin:'http://localhost:3000'},body:JSON.stringify(body)}),env);
+    const payload={ttNumber:'PB01EDIT',invoiceNumber:'EDIT-1',invoiceDate:'2026-11-02',arrivalAt:'2026-11-02T02:00:00Z',sealVerified:true,lines:[{tankId:'tank-ro1-1',productId:'prod-ms',invoiceQuantity:'1000.000'}]};
+    const made=await call('/shifts/'+shiftId+'/fuel-receipts','POST',payload);expect(made.status).toBe(201);
+    const old=(await made.json() as any).data;
+    const edit={...payload,invoiceNumber:'EDIT-2',lines:[{...payload.lines[0],invoiceQuantity:'1200.000'}],reason:'Invoice typing error',expectedUpdatedAt:old.updatedAt,expectedLines:old.lines.map((l:any)=>[l.id,l.updatedAt])};
+    const result=await call('/fuel-receipts/'+old.id+'/details','PATCH',edit);expect(result.status).toBe(200);
+    const saved=(await result.json() as any).data;
+    expect(saved.id).toBe(old.id);expect(saved.invoiceNumber).toBe('EDIT-2');expect(saved.lines[0].invoiceQuantityMilliunits).toBe(1200000);
+    const audit=await localD1.prepare("SELECT id FROM audit_logs WHERE action='FUEL_RECEIPT_EDIT' AND entity_id=?").bind(old.id).first();expect(audit).not.toBeNull();
+    expect((await call('/fuel-receipts/'+old.id+'/details','PATCH',edit)).status).toBe(409);
+  });
+
   it('1. allows multiple distinct tanker receipts within one OPEN shift while previous receipts are ARRIVED or VERIFIED, and binds only D1-safe primitive parameters', async () => {
     const { cookie } = await loginAs('dealer.parkstreet@iocl.in');
     const shiftId = await openShift(cookie, '2026-11-02');

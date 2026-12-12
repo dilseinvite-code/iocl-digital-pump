@@ -75,3 +75,5 @@ export function receiptNextAction(status: FuelReceipt['status'], ready: boolean)
   if (status === 'DECANTED') return ready ? 'Review & complete receipt' : 'Finish tank readings';
   return 'View saved details';
 }
+
+export function canEditReceiptDetails(r:FuelReceipt){return ['ARRIVED','VERIFIED'].includes(r.status)&&!r.decantationStartedAt&&!r.decantationCompletedAt&&!(r.lines||[]).some(l=>l.postDecantReadingId||l.measuredReceivedQuantityMilliunits!=null);}
