@@ -10,5 +10,11 @@ describe('Business date progress tracker',()=>{
  it('keeps stock provisional after daily readings close',()=>{const w=workspace({status:'CLOSED',deferredReceiptStatus:'PENDING',overallClosureStatus:'PENDING'});expect(status('readings',w,summary())).toBe('CLOSED');expect(status('stock',w,summary())).toBe('PENDING');expect(status('overall',w,summary())).toBe('PENDING');});
  it('does not mark historical shifts as separately approved',()=>expect(status('receipts',workspace({status:'CLOSED'}),summary())).toBe('READ ONLY'));
  it('prioritizes review-required historical correction',()=>expect(status('overall',workspace({status:'CLOSED',overallClosureStatus:'CLOSED',historicalReceiptCorrection:{status:'REVIEW_REQUIRED'}}),summary())).toBe('REVIEW REQUIRED'));
+ it('removes receipt and stock tasks from December shift completion counts but keeps verified closure',()=>{
+  const w=workspace({status:'CLOSED',independentReceiptWorkflow:true,deferredReceiptStatus:'PENDING',overallClosureStatus:'CLOSED'},[{status:'VERIFIED'}]);
+  const s=summary({closingTankReadings:3,financialReconciliationStatus:'COMPLETED',reconciliationComplete:false});
+  expect(status('receipts',w,s)).toBeUndefined();expect(status('stock',w,s)).toBeUndefined();expect(status('overall',w,s)).toBe('CLOSED');
+  expect(status('finance',w,s)).toBe('COMPLETE');
+ });
  it('does not treat missing evidence as complete',()=>{expect(status('opening',workspace())).toBe('UNAVAILABLE');expect(status('finance',workspace())).toBe('UNAVAILABLE');});
 });
