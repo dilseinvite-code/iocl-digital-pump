@@ -355,10 +355,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const [readyShiftId,setReadyShiftId] = useState('');
   const [shifts, setShifts] = useState<OperationalShift[]>([]);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<StockStage>('RECEIPTS');
+  const [activeTab, setActiveTab] = useState<StockStage>(receiptOnly?'RECEIPTS':'OPENING');
   useEffect(()=>{
     if(receiptOnly){setActiveTab('RECEIPTS');consumeWorkspaceSection('fuel-receipts',['RECEIPTS']);return;}
-    const allowed=['OPENING','RECEIPTS','CLOSING','RECONCILIATION'] as const;
+    const allowed=['OPENING','CLOSING','RECONCILIATION'] as const;
     const pick=(section:string|null)=>{
       if(section&&allowed.includes(section as typeof allowed[number]))setActiveTab(section as StockStage);
     };
@@ -1062,6 +1062,13 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     if(dipForm.productDipMm && !window.confirm('Leave the unsaved dip entry?')) return;
     remember(toWorkbenchSelection(currentShift)); navigate('daily-ops');
   };
+  const canOpenReceiptWorkspace=hasPermission(PERMISSIONS.TANK_STOCK_READ)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&hasPermission(PERMISSIONS.SHIFTS_READ);
+  const goToReceiptWorkspace=()=>{
+    if(workflowBusy||!currentShift||!canOpenReceiptWorkspace)return;
+    if(dipForm.productDipMm&&!window.confirm('Leave the unsaved dip entry?'))return;
+    remember(toWorkbenchSelection(currentShift));
+    navigate('fuel-receipts');
+  };
   const shiftReceiptSummary = summarizeShiftReceiptReadiness(receipts);
   const openingCoverage=tankDipCoverage(tankSnapshots,tankReadings,'OPENING');
   const closingCoverage=tankDipCoverage(tankSnapshots,tankReadings,'CLOSING');
@@ -1069,7 +1076,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const stageIndex=stockStageOrder.indexOf(activeTab);
   const stageLabels:Record<StockStage,string>={OPENING:'Opening Stock',RECEIPTS:'Fuel Receipts',CLOSING:'Closing Stock',RECONCILIATION:'Reconciliation'};
   const changeStage=(next:StockStage)=>{
-    if(workflowBusy)return;
+    if(workflowBusy||receiptOnly||!stockStageOrder.includes(next))return;
     if(next!==activeTab){
       if(dipForm.productDipMm && !window.confirm('Discard the unsaved tank reading before switching tasks?'))return;
       setDipForm({tankId:'',readingType:'OPENING',source:'MANUAL',productDipMm:'',waterDipMm:'0.000'});
@@ -1121,8 +1128,8 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       <header className="dc-heading">
         <div>
           <p className="dc-eyebrow"><span/> INDIANOIL WORKSPACE / DAILY WORK</p>
-          <h1>{receiptOnly?'Fuel Receipt & Decantation':'Stock & Fuel Receipt Operations'}</h1>
-          <p className="dc-muted">{receiptOnly?'Independent tanker deliveries, receiving tanks, density & decantation, and final receipt approval. Work can remain pending after daily readings close.':'Tank stock dips, tanker receipts, quality density verification and authoritative reconciliation.'}</p>
+          <h1>{receiptOnly?'Fuel Receipt & Decantation':'Tank Stock & Reconciliation'}</h1>
+          <p className="dc-muted">{receiptOnly?'Independent tanker deliveries, receiving tanks, density & decantation, and final receipt approval. Work can remain pending after daily readings close.':'Opening and closing tank dips, calibrated stock and reconciliation. Tanker entry and approval are managed in Fuel Receipt & Decantation.'}</p>
         </div>
         <button type="button"
           disabled={workflowBusy}
@@ -1236,7 +1243,6 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         <div className="stock-workflow-grid">
         {[
           { id: 'OPENING', label: 'Opening Stock', icon: Droplets, color:'blue', hint: 'Initial tank readings', progress:openingCoverage.label },
-          { id: 'RECEIPTS', label:'Fuel Receipts', icon: Fuel, color:'green', hint: 'Tankers & decantation', progress:receipts.length?shiftReceiptSummary.pendingReceipts.length+' pending · '+receipts.length+' total':'No receipts recorded' },
           { id: 'CLOSING', label: 'Closing Stock', icon: Droplets, color:'cyan', hint: 'Final tank readings', progress:closingCoverage.label },
           { id: 'RECONCILIATION', label: 'Reconciliation', icon: Calculator, color:'indigo', hint: 'Stock comparison', progress:deferredReceiptPending?'Pending receipt approval':stockReconciliationLabel(reconciliation,reconciliationAvailable) },
         ].map((tab,index) => {
@@ -1256,6 +1262,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         </div>
       </section>}
 
+      {!receiptOnly&&currentShift&&<section aria-label="Linked fuel receipt workspace" className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
+        <div><h2 className="font-semibold text-[#17365D]">Fuel Receipt &amp; Decantation</h2><p className="text-xs text-slate-600">{readyShiftId!==currentShift.id?'Receipt records not verified. Refresh before relying on counts.':receipts.length+' tanker receipt(s) · '+receiptPending+' pending · '+(deferredReceiptPending?'Final approval pending':receiptShiftStatus(currentShift))}</p><p className="mt-1 text-xs text-slate-600">Manage tanker entries, PRE/POST dips, delivery completion and approvals in the dedicated receipt module. Stock entries are separate.</p></div>
+        {canOpenReceiptWorkspace?<button type="button" disabled={workflowBusy} onClick={goToReceiptWorkspace} className="inline-flex items-center gap-2 rounded-lg border border-[#17365D] bg-white px-3 py-2 text-xs font-semibold text-[#17365D] disabled:opacity-50"><Fuel size={16}/> Open Fuel Receipt &amp; Decantation <ArrowRight size={14}/></button>:<span className="text-xs text-slate-600">Receipt workspace access restricted</span>}
+      </section>}
       {/* Read-only record counts from the currently selected operational shift. */}
       {!currentShift && <p role="status" className="dc-panel stock-empty"><ClipboardList size={22} aria-hidden="true"/><span>{loading||shiftListLoading?'Loading the selected shift…':shifts.length===0?'No shifts recorded for this outlet. Open a shift in Shift & Readings to enter stock or fuel receipts.':'Select a verified shift to view saved stock and receipts.'}</span></p>}
       {currentShift && <section aria-label="Shift stock snapshot" className="dc-panel stock-overview">
@@ -1279,7 +1289,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       </section>}
 
       {/* Tab Content: OPENING & CLOSING STOCK */}
-      {currentShift && (activeTab === 'OPENING' || activeTab === 'CLOSING') && (
+      {!receiptOnly && currentShift && (activeTab === 'OPENING' || activeTab === 'CLOSING') && (
         <div className="stock-task-content space-y-4">
           {/* Record Dip Form */}
           {currentShift.status==='OPEN' && hasPermission(PERMISSIONS.TANK_STOCK_WRITE) && !showDipForm && <div className="dc-panel stock-form-launch flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-slate-600">Select a tank to record a reading, or use the shared Shift &amp; Readings workbench.</p><button type="button" disabled={workflowBusy} onClick={()=>startDip()} className="rounded-lg bg-[#17365D] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">+ Record {activeTab==='OPENING'?'opening':'closing'} dip</button></div>}
@@ -1411,7 +1421,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       )}
 
       {/* Tab Content: FUEL RECEIPTS */}
-      {currentShift && activeTab === 'RECEIPTS' && (
+      {receiptOnly && currentShift && activeTab === 'RECEIPTS' && (
         <div className="stock-task-content space-y-4">
           <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-3">
             <div className="dc-detail-title">
@@ -1667,7 +1677,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       )}
 
       {/* Tab Content: RECONCILIATION */}
-      {currentShift && activeTab === 'RECONCILIATION' && (
+      {!receiptOnly && currentShift && activeTab === 'RECONCILIATION' && (
         <div className="stock-task-content space-y-4">
           {deferredReceiptPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">Provisional stock only. Receipt work is pending. Final stock is recalculated during receipt approval.</div>}
 
@@ -1803,10 +1813,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         </div>
       )}
 
-      {!receiptOnly&&currentShift&&<div className="dc-panel stock-task-footer"><button type="button" disabled={workflowBusy||stageIndex===0} onClick={()=>changeStage(stockStageOrder[stageIndex-1])} className="text-sm font-semibold text-[#17365D] disabled:opacity-40"><ArrowLeft size={14}/> Previous task</button><span className="text-xs text-slate-500">{stageLabels[activeTab]} · {stageIndex+1} of 4</span>{stageIndex<stockStageOrder.length-1?<button type="button" disabled={workflowBusy} onClick={()=>changeStage(stockStageOrder[stageIndex+1])} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Next: {stageLabels[stockStageOrder[stageIndex+1]]} <ArrowRight size={14}/></button>:hasPermission(PERMISSIONS.SHIFTS_READ)?<button type="button" disabled={workflowBusy} onClick={goBackToShift} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Return to shift workbench</button>:<span/>}</div>}
+      {!receiptOnly&&currentShift&&<div className="dc-panel stock-task-footer"><button type="button" disabled={workflowBusy||stageIndex===0} onClick={()=>changeStage(stockStageOrder[stageIndex-1])} className="text-sm font-semibold text-[#17365D] disabled:opacity-40"><ArrowLeft size={14}/> Previous task</button><span className="text-xs text-slate-500">{stageLabels[activeTab]} · {stageIndex+1} of {stockStageOrder.length}</span>{stageIndex<stockStageOrder.length-1?<button type="button" disabled={workflowBusy} onClick={()=>changeStage(stockStageOrder[stageIndex+1])} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Next: {stageLabels[stockStageOrder[stageIndex+1]]} <ArrowRight size={14}/></button>:hasPermission(PERMISSIONS.SHIFTS_READ)?<button type="button" disabled={workflowBusy} onClick={goBackToShift} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Return to shift workbench</button>:<span/>}</div>}
 
       {/* Manage Fuel Receipt Lifecycle & Decantation Modal */}
-      {managingReceipt && managingReceiptReadiness && (()=>{
+      {receiptOnly && managingReceipt && managingReceiptReadiness && (()=>{
         const rcpt=managingReceipt;
         const readiness=managingReceiptReadiness;
         const lines=rcpt.lines||[];
@@ -1935,7 +1945,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       })()}
 
       {/* Fuel Receipt Creation Modal */}
-      {showReceiptModal && (
+      {receiptOnly && showReceiptModal && (
         <div className="receipt-overlay">
           <div className="receipt-dialog" role="dialog" aria-modal="true" aria-labelledby="new-receipt-title">
             <header className="receipt-dialog-header">

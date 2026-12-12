@@ -8,8 +8,8 @@ const reading=(tankId:string,readingType:TankStockReading['readingType'],operati
 const receipt=(ttNumber:string,status:FuelReceipt['status'],arrivalAt:string,invoiceNumber:string) :FuelReceipt=>({id:invoiceNumber,outletId:'ro-a',operationalShiftId:'s-a',ttNumber,status,arrivalAt,invoiceNumber,invoiceDate:'2026-11-18',sealVerified:true,recordedByUserId:'test-user',createdAt:arrivalAt,updatedAt:arrivalAt,lines:[]});
 
 describe('Stock workflow simplification',()=>{
-  it('keeps four navigable stock stages',()=>{
-    expect(stockStageOrder).toEqual(['OPENING','RECEIPTS','CLOSING','RECONCILIATION']);
+  it('keeps three stock-only stages; receipts belong to their dedicated workspace',()=>{
+    expect(stockStageOrder).toEqual(['OPENING','CLOSING','RECONCILIATION']);
   });
   it('counts saved readings per tank and exact shift and outlet, including actual zero stock',()=>{
     const reads=[{...reading('t1','OPENING'),netProductVolumeMilliunits:0},reading('t1','OPENING'),reading('t2','OPENING','s-b'),reading('t2','OPENING','s-a','ro-b'),reading('t1','CLOSING')];
@@ -30,6 +30,21 @@ describe('Stock workflow simplification',()=>{
     expect(stockReconciliationLabel(report,false)).toBe('Unavailable');
     expect(stockReconciliationLabel(null,true)).toBe('No tank summary');
     expect(stockReconciliationLabel(report,true)).toBe('1 tank(s) incomplete');
+  });
+  it('renders receipt editors exclusively in receipt mode and links the exact selected shift from stock',()=>{
+    const page=fs.readFileSync('src/frontend/pages/StockOperationsPage.tsx','utf8');
+    expect(page).toContain("useState<StockStage>(receiptOnly?'RECEIPTS':'OPENING')");
+    expect(page).toContain("const allowed=['OPENING','CLOSING','RECONCILIATION'] as const");
+    expect(page).not.toContain("id: 'RECEIPTS', label:'Fuel Receipts'");
+    expect(page).toContain("{receiptOnly && currentShift && activeTab === 'RECEIPTS'");
+    expect(page).toContain('{receiptOnly && managingReceipt && managingReceiptReadiness');
+    expect(page).toContain('{receiptOnly && showReceiptModal');
+    expect(page).toContain("{!receiptOnly && currentShift && activeTab === 'RECONCILIATION'");
+    expect(page).toContain("remember(toWorkbenchSelection(currentShift));\n    navigate('fuel-receipts');");
+    expect(page).toContain('Leave the unsaved dip entry?');
+    expect(page).toContain('canOpenReceiptWorkspace=hasPermission(PERMISSIONS.TANK_STOCK_READ)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&hasPermission(PERMISSIONS.SHIFTS_READ)');
+    expect(page).toContain('Authorize Historical Fuel Receipt Correction');
+    expect(page).toContain('Approve receipts & final stock');
   });
   it('keeps existing server contracts and all receipt lifecycle validations',()=>{
     const page=fs.readFileSync('src/frontend/pages/StockOperationsPage.tsx','utf8');

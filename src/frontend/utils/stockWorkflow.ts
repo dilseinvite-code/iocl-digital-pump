@@ -2,7 +2,8 @@ import type { OperationalShiftTankSnapshot, TankStockReading, FuelReceipt, Shift
 
 export type StockStage = 'OPENING' | 'RECEIPTS' | 'CLOSING' | 'RECONCILIATION';
 export type ReceiptFilter = 'PENDING' | 'FINALIZED' | 'ALL';
-export const stockStageOrder: StockStage[] = ['OPENING','RECEIPTS','CLOSING','RECONCILIATION'];
+// Receipt entry is owned exclusively by the dedicated receipt workspace.
+export const stockStageOrder: StockStage[] = ['OPENING','CLOSING','RECONCILIATION'];
 export function tankDipCoverage(tanks:OperationalShiftTankSnapshot[], readings:TankStockReading[], type:'OPENING'|'CLOSING'){
   const matching = tanks.filter(t=>readings.some(r=>r.tankId===t.tankId && r.operationalShiftId===t.operationalShiftId && r.outletId===t.outletId && r.readingType===type));
   return {recorded:matching.length,expected:tanks.length,label:tanks.length?matching.length+' / '+tanks.length+' tanks recorded':'No tank snapshots'};
