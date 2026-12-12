@@ -42,6 +42,8 @@ describe('Independent fuel receipt document register',()=>{
    const reviewed=await req(base+'/'+saved.id,'PATCH',{payload:changed,expectedRevision:2,reason:'Reviewed evidence',review:true,confirm:true});expect(reviewed.status,await reviewed.clone().text()).toBe(200);
    const record=(await reviewed.json() as any).data;expect(record.status).toBe('REVIEWED');
    expect((await req(base+'/'+saved.id,'PATCH',{payload:d,expectedRevision:3,reason:'Locked edit'})).status).toBe(409);
+   const report=await req('/api/v1/outlets/ro-1001/fuel/daily-summary?businessDate=2026-10-16');expect(report.status).toBe(200);
+   expect((await report.json() as any).data.independentIncoming).toMatchObject({status:'AVAILABLE',reviewedReceiptCount:1,byProduct:[{productId:'prod-ms',quantityMilliunits:400000}]});
    const nextDate=await req(base+'?from=2026-10-16&to=2026-10-16');expect((await nextDate.json() as any).data.records[0].id).toBe(saved.id);
    expect((await getDb(db).select().from(schema.operationalShifts)).length).toBe(0);
    expect((await getDb(db).select().from(schema.fuelReceipts)).length).toBe(0);

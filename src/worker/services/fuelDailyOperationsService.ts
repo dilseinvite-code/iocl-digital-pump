@@ -2,7 +2,7 @@ import { cngWorkstreamStatusByShift, includeCngClosure } from './cngWorkstreamSe
 import { checkedMoneyAdd } from '../../shared/financialUtils';
 import { historicalReceiptStates,historicalOverallClosure } from './historicalReceiptAccess';
 import { deferredReceiptsAvailable, deferredReceiptStates, overallDeferredClosure } from './deferredReceiptAccess';
-import { eq, and, inArray, asc } from 'drizzle-orm';
+import { eq, and, inArray, asc, sql } from 'drizzle-orm';
 import { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
 import {
@@ -34,10 +34,25 @@ import {
   DailyOperationsNozzleEntryRow,
   DailyOperationsShiftWorkspace,
 } from '../../shared/types';
-import { formatMilliunits } from '../../shared/precision';
+import { formatMilliunits, parseMilliunits } from '../../shared/precision';
 import { PumpRepository } from '../repositories/pumpRepository';
 import { deferredFinanceAvailable, deferredFinanceStates } from './deferredShiftFinance';
 import { financialDayStatus, financialShiftStatus, operationalDsrStatus } from '../../shared/dsrWorkflowStatus';
+
+async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string):Promise<DailyFuelSummary['independentIncoming']>{
+  try{
+    if(!(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length)return undefined;
+    const rows=await db.all<{id:string;productId:string;productName:string;qty:string}>(sql`
+      SELECT i.id,json_extract(t.value,'$.productId') AS productId,json_extract(t.value,'$.productName') AS productName,json_extract(a.value,'$.qty') AS qty
+      FROM independent_fuel_receipts i,json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a,json_each(i.tanks_json) t
+      WHERE i.outlet_id=${outletId} AND i.status='REVIEWED' AND json_extract(a.value,'$.date')=${businessDate}
+      AND json_extract(t.value,'$.id')=json_extract(l.value,'$.tankId')
+      AND NOT EXISTS(SELECT 1 FROM fuel_receipts r WHERE r.outlet_id=i.outlet_id AND r.status='COMPLETED' AND (i.id='ifr-legacy-'||r.id OR lower(trim(r.invoice_number))=lower(trim(i.invoice_number))))`);
+    const by=new Map<string,{productId:string;productName:string;quantityMilliunits:number}>();
+    for(const row of rows){const qty=parseMilliunits(row.qty);if(!row.productId||!Number.isSafeInteger(qty)||qty<=0)throw Error('Invalid receipt quantity');const total=(by.get(row.productId)?.quantityMilliunits||0)+qty;if(!Number.isSafeInteger(total))throw Error('Quantity overflow');by.set(row.productId,{productId:row.productId,productName:row.productName,quantityMilliunits:total});}
+    return {status:'AVAILABLE',byProduct:[...by.values()].sort((a,b)=>a.productId.localeCompare(b.productId)),reviewedReceiptCount:new Set(rows.map(r=>r.id)).size};
+  }catch{return {status:'UNAVAILABLE',byProduct:[],reviewedReceiptCount:0};}
+}
 
 export interface ProductDailyComputationInput {
   businessDate: string;
@@ -469,6 +484,7 @@ export class FuelDailyOperationsService {
       throw new Error('Outlet not found');
     }
 
+    const independentIncoming=await independentIncomingForDate(db,outletId,businessDate);
     const deferredReceiptClosureAvailable = await deferredReceiptsAvailable(db).catch(()=>false);
     const deferredShiftClosureAvailable = await deferredFinanceAvailable(db).catch(() => false);
     const shiftsRaw = await db
@@ -494,6 +510,7 @@ export class FuelDailyOperationsService {
         outletId,
         outletName: outlet.name,
         businessDate,
+        independentIncoming,
         status: 'NOT_STARTED',
         deferredShiftClosureAvailable,
         deferredReceiptClosureAvailable,
@@ -1081,6 +1098,7 @@ export class FuelDailyOperationsService {
       outletId,
       outletName: outlet.name,
       businessDate,
+      independentIncoming,
       status: overallStatus,
       deferredShiftClosureAvailable,
       deferredReceiptClosureAvailable,
