@@ -1269,7 +1269,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
-            <button key={tab.id} disabled={workflowBusy} onClick={() => changeStage(tab.id as StockStage)}
+            <button key={tab.id} disabled={workflowBusy} onClick={() => tab.id==='RECEIPTS'?navigate('independent-fuel-receipts'):changeStage(tab.id as StockStage)}
               type="button" aria-current={isActive ? 'step' : undefined} data-active={isActive} data-color={tab.color}
               className="stock-workflow-tile dc-task-tile">
               <div className="stock-tile-top"><span className="dc-card-icon"><Icon size={19} aria-hidden="true"/></span><span className="stock-tile-number">{String(index+1).padStart(2,'0')}</span></div>
@@ -1444,7 +1444,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
               <span className="dc-detail-icon" data-color="green"><Fuel size={20} aria-hidden="true"/></span>
               <div><h2>Tanker Fuel Deliveries</h2><p>Original stock-linked records and authorized corrections. Open the unified register for independent receipt documents.</p>{receiptOnly&&<button type="button" disabled={workflowBusy} className="text-xs font-semibold underline text-[#17365D]" onClick={()=>navigate('independent-fuel-receipts')}>Back to Fuel Receipt &amp; Decantation register</button>}</div>
             </div>
-            {receiptWritable(currentShift) && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
+            {currentShift.businessDate<'2026-12-01' && receiptWritable(currentShift) && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
               <button
                 disabled={workflowBusy}
                 onClick={openCreateReceiptModal}
@@ -1456,6 +1456,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
             )}
           </div>
 
+              {currentShift.businessDate>='2026-12-01'&&<div className="dc-panel p-3 text-sm"><strong>Receipt entry is independent from 1 December 2026.</strong><p>This screen retains historical evidence and stock review. Enter tanker documents in the unified register.</p><button type="button" className="font-semibold underline" onClick={()=>navigate('independent-fuel-receipts')}>Open Fuel Receipt &amp; Decantation</button></div>}
               {receiptOnly&&currentShift.status==='OPEN'&&<div className="dc-panel p-4"><strong>Receipt work — PENDING</strong><p className="text-sm text-slate-600">Add or complete deliveries whenever they occur. After daily readings close, the authorized manager can approve all deliveries or confirm no delivery and save final stock. Finance is a separate operation.</p></div>}
               {deferredReceiptPending && !history && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div><strong>Fuel receipt &amp; decantation — PENDING</strong><p className="text-sm text-slate-600">Daily readings are locked. Add each delivery, complete tank dips, and approve all receipts. Stock reconciliation remains provisional until approval.</p></div>

@@ -4,7 +4,8 @@ import { historicalReceiptAvailable,historicalReceiptStates,historicalOverallClo
 import { authorizeHistoricalReceipt,previewHistoricalReceipt,approveHistoricalReceipt,HistoricalReceiptError } from '../services/historicalReceiptCorrections';
 import { financialShiftStatus } from '../../shared/dsrWorkflowStatus';
 import type { OperationalShift } from '../../shared/types';
-import { deferredReceiptStates, overallDeferredClosure, pendingReceiptShiftIds } from '../services/deferredReceiptAccess';
+import { INDEPENDENT_RECEIPT_CUTOVER } from '../../shared/independentFuelReceipt';
+import { deferredReceiptsAvailable, deferredReceiptStates, overallDeferredClosure, pendingReceiptShiftIds } from '../services/deferredReceiptAccess';
 import { finalizeDeferredReceipts } from '../services/deferredShiftReceipts';
 import { Hono } from 'hono';
 import { getDb } from '../../db';
@@ -253,7 +254,9 @@ shifts.post('/shifts/:shiftId/close-operations', requirePermission(PERMISSIONS.S
   const repo = new FinancialRepository(db);
   const financial = new FinancialService(repo, pump, new CngRepository(db), new LubeRepository(db));
   const service = new DeferredShiftFinanceService(db, c.env.DB, pump, repo, financial);
-  const error = await service.closeOperations(shift, c.var.user!.user.id, c.req.header('cf-connecting-ip'), c.req.header('user-agent'),body.deferReceipts === true);
+  const independentAvailable=shift.businessDate>=INDEPENDENT_RECEIPT_CUTOVER&&
+    !!await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'").first()&&await deferredReceiptsAvailable(db);
+  const error = await service.closeOperations(shift, c.var.user!.user.id, c.req.header('cf-connecting-ip'), c.req.header('user-agent'),body.deferReceipts === true||independentAvailable);
   if (error) return c.json({ success: false, error }, 409);
   const closed = await pump.findOperationalShiftById(shift.id);
   return c.json({ success: true, data: closed?(await decorateReceiptShifts(db,[closed]))[0]:null, error: null });
