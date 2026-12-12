@@ -28,12 +28,14 @@ import { WorkforceOperationsPage } from './frontend/pages/WorkforceOperationsPag
 import { OrganizationMastersPage } from './frontend/pages/OrganizationMastersPage';
 import { ReportsPage } from './frontend/pages/ReportsPage';
 import { DsrReportsPage } from './frontend/pages/DsrReportsPage';
+import { BusinessDateProgressPage } from './frontend/pages/BusinessDateProgressPage';
 import { DailyOperationsPage } from './frontend/pages/DailyOperationsPage';
 import { PERMISSIONS } from './shared/constants';
 
 const ROUTE_TAB_MAP: Record<string, string> = {
   '/dashboard': 'dashboard',
   '/daily-operations': 'daily-ops',
+  '/business-date-progress': 'date-progress',
   '/outlets': 'outlets',
   '/products': 'products',
   '/pump-infrastructure': 'pump-infra',
@@ -117,6 +119,7 @@ function MainAppContent() {
     if (!userCtx) return;
     const tabToPermMap: Record<string, any> = {
       'daily-ops': PERMISSIONS.SHIFTS_READ,
+      'date-progress': PERMISSIONS.SHIFTS_READ,
       outlets: PERMISSIONS.OUTLETS_READ,
       products: PERMISSIONS.PRODUCTS_READ,
       'pump-infra': PERMISSIONS.TANKS_READ,
@@ -172,6 +175,7 @@ function MainAppContent() {
       <ShiftWorkbenchProvider onNavigate={handleSetActiveTab}>
       <DashboardShell activeTab={activeTab} setActiveTab={handleSetActiveTab}>
         {activeTab === 'dashboard' && <DashboardPage onNavigate={handleSetActiveTab} />}
+        {activeTab === 'date-progress' && <OutletScopedPage><BusinessDateProgressPage onNavigate={handleSetActiveTab}/></OutletScopedPage>}
         {activeTab === 'daily-ops' && <OutletScopedPage><DailyOperationsPage onNavigate={handleSetActiveTab} /></OutletScopedPage>}
         {activeTab === 'outlets' && <OutletsPage />}
         {activeTab === 'products' && <ProductsPage />}

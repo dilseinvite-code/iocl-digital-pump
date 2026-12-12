@@ -7,6 +7,7 @@ export type WorkspaceTask = {
 
 /** Links to existing authorized workspaces. No writes or operating-state changes are performed here. */
 export const WORKSPACE_TASKS: readonly WorkspaceTask[] = [
+  {id:'date-progress',label:'Business date progress tracker',description:'Daily Work · pending, complete and closed shifts',tab:'date-progress',keywords:'date progress tracker pending completion closure tanker status',permissions:[PERMISSIONS.SHIFTS_READ]},
   {id:'daily',label:'Open shift & daily readings',description:'Daily Operations · shift workbench',tab:'daily-ops',keywords:'shift daily work operating nozzle dips meter dsr',permissions:[PERMISSIONS.SHIFTS_READ]},
   {id:'meter',label:'Enter nozzle meter readings',description:'Daily Operations · nozzle readings',tab:'daily-ops',keywords:'nozzle meter opening closing readings',permissions:[PERMISSIONS.SHIFTS_READ,PERMISSIONS.METER_READINGS_READ]},
   {id:'dip',label:'Record tank stock dips',description:'Tank Stock & Reconciliation · Opening stock',tab:'stock-ops',section:'OPENING',keywords:'tank dip calibration litres inventory opening reading',permissions:[PERMISSIONS.TANK_STOCK_READ]},

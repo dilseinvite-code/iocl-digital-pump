@@ -23,6 +23,7 @@ import { PERMISSIONS } from '../../shared/constants';
 import { DailyOperationsTestDataResetPanel } from '../components/pump/DailyOperationsTestDataResetPanel';
 import './dailyOperationsModern.css';
 import { SectionTitle, StatusPill } from '../components/common/OperationsUi';
+import { consumeWorkspaceSection } from '../components/layout/workspaceTaskCatalog';
 import { WorkspaceTaskFinder } from '../components/layout/WorkspaceTaskFinder';
 import { commandAttention, outletHierarchy, scopeLabel } from '../utils/commandCentre';
 import { operationalShiftClosure } from '../utils/dsrReportLayout';
@@ -317,6 +318,8 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   useEffect(()=>{ mounted.current=true; return ()=>{mounted.current=false; requests.current++;}; },[]);
   const [viewMode, setViewMode] = useState<'WORKSPACE' | 'DSR'>('WORKSPACE');
 
+  const trackerSection=useRef<string|null>(null);
+  useEffect(()=>{trackerSection.current=consumeWorkspaceSection('daily-ops',['daily-nozzle-readings','daily-shift-actions']);},[]);
   const [bootstrap, setBootstrap] = useState<DailyOperationsBootstrapResponse | null>(null);
   const [dailySummary, setDailySummary] = useState<DailyFuelSummary | null>(null);
   const [activeShiftId, setActiveShiftId] = useState<string>('');
@@ -459,6 +462,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     bootstrap?.outletId===selectedOutletId && bootstrap.businessDate===businessDate
       ? bootstrap.shifts.find((s) => s.shift.id === activeShiftId) || null : null;
 
+  useEffect(()=>{if(!activeWorkspace||loading||!trackerSection.current)return;const target=trackerSection.current;const element=document.getElementById(target);if(element){trackerSection.current=null;element.scrollIntoView({block:'start'});}},[activeWorkspace,loading]);
   const hasUnsaved = Object.values(tankDrafts).some(d=>d.saveStatus==='DIRTY'||d.saveStatus==='SAVING'||d.saveStatus==='ERROR') ||
     Object.values(nozzleDrafts).some(d=>d.saveStatus==='DIRTY'||d.saveStatus==='SAVING'||d.saveStatus==='ERROR') || Boolean(newShiftNotes.trim());
   const navigationBusy = loading || savingAllTanks || savingAllNozzles || openingShift || closingShiftBusy || runningReconciliation || savingUnavailable || !!pendingTestingConfirm || !!unavailableNozzle || adminEmptyCloseOpen;
@@ -1564,7 +1568,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         <>
           {/* Multi-shift selector tabs */}
           {bootstrap && bootstrap.shifts.length > 0 ? (
-            <div className="dc-panel dc-shift-toolbar p-4 sm:p-5 space-y-3">
+            <div id="daily-shift-actions" className="dc-panel dc-shift-toolbar scroll-mt-24 p-4 sm:p-5 space-y-3">
               <SectionTitle title="Shift selection & actions" description="Select a recorded shift, then review stock before closing operations."/>
               <div className="ops-shift-controls"><div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500 mr-1">

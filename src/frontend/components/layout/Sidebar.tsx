@@ -67,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   },[mobileOpen]);
   const navigationGroups = [
     { id: 'overview', label: 'Home', ids: ['dashboard'] },
-    { id: 'operations', label: 'Daily Work', ids: ['daily-ops', 'fuel-receipts', 'stock-ops', 'cng-ops', 'lube-ops'] },
+    { id: 'operations', label: 'Daily Work', ids: ['date-progress', 'daily-ops', 'fuel-receipts', 'stock-ops', 'cng-ops', 'lube-ops'] },
     { id: 'finance', label: 'Finance & Reports', ids: ['financials', 'dsr-reports', 'reports'] },
     { id: 'compliance', label: 'Compliance & Outlet Support', ids: ['documents', 'equipment-ops', 'utilities-ops', 'hr-workforce', 'payroll', 'municipal-taxes', 'nfr-ops'] },
     { id: 'setup', label: 'Outlet Setup', ids: ['outlets', 'products', 'pump-infra'] },
@@ -88,6 +88,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: LayoutDashboard,
       perm: null,
     },
+    { id: 'date-progress', label: 'Business Date Progress', icon: FileCheck2, perm: PERMISSIONS.SHIFTS_READ },
     {
       id: 'daily-ops',
       label: 'Shift & Readings',
