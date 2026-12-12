@@ -133,16 +133,16 @@ async function save(c:AppContext){
   const prior=old?decode(old):null;
   const available=sourceId&&prior?[...prior.tanks,...activeTanks.filter(t=>!prior.tanks.some(p=>p.id===t.id))]:activeTanks;
   if(sourceId&&prior){
-    if(prior.payload.lines.some(l=>!input.lines.some(n=>n.tankId===l.tankId)))return fail(400,'ORIGINAL_TANK_MAPPING_LOCKED','Preserve existing tank rows and saved evidence.');
+    if(prior.payload.lines.some(l=>!input.lines.some(n=>n.tankId===l.tankId)))return fail(c,400,'ORIGINAL_TANK_MAPPING_LOCKED','Preserve existing tank rows and saved evidence.');
     const changed=input.lines.length!==prior.payload.lines.length||input.lines.some(l=>!prior.payload.lines.some(p=>p.tankId===l.tankId&&parseMilliunits(p.invoiceQty)===parseMilliunits(l.invoiceQty)));
-    if(changed&&!c.var.user!.roles.includes('ADMIN')&&!c.var.user!.permissions.includes(PERMISSIONS.SHIFTS_CLOSE))return fail(403,'ALLOCATION_MANAGER_REQUIRED','Manager authority required to change imported allocation.');
+    if(changed&&!c.var.user!.roles.includes('ADMIN')&&!c.var.user!.permissions.includes(PERMISSIONS.SHIFTS_CLOSE))return fail(c,403,'ALLOCATION_MANAGER_REQUIRED','Manager authority required to change imported allocation.');
     if(changed){
       const totals=(lines:typeof input.lines,options:ReceiptTankOption[])=>{
         const m=new Map<string,number>();
         for(const l of lines){const t=options.find(x=>x.id===l.tankId);if(t)m.set(t.productId,(m.get(t.productId)||0)+parseMilliunits(l.invoiceQty));}
         return JSON.stringify([...m.entries()].sort(([a],[b])=>a.localeCompare(b)));
       };
-      if(totals(input.lines,available)!==totals(prior.payload.lines,prior.tanks))return fail(400,'INVOICE_ALLOCATION_TOTAL_MISMATCH','Redistribute the original invoice quantity per product; the product totals must match.');
+      if(totals(input.lines,available)!==totals(prior.payload.lines,prior.tanks))return fail(c,400,'INVOICE_ALLOCATION_TOTAL_MISMATCH','Redistribute the original invoice quantity per product; the product totals must match.');
     }
   }
   const snapshot=input.lines.map(l=>available.find(t=>t.id===l.tankId));
