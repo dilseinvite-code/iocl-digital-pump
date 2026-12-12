@@ -1,3 +1,4 @@
+import { originalIndependentId } from '../../shared/independentFuelReceipt';
 import { crossShiftDipMarker, validCrossShiftTime, validCrossShiftReason } from '../../shared/crossShiftReceiptEvidence';
 import { receiptEntryAllowed, physicalTimeInReceivingShift } from '../services/deferredReceiptAccess';
 import { Hono } from 'hono';
@@ -20,6 +21,11 @@ import {
 import { PERMISSIONS } from '../../shared/constants';
 import { parseMilliunits, formatMilliunits } from '../../shared/precision';
 import { QualityStatus, FuelReceiptStatus } from '../../shared/types';
+
+async function continuedIndependently(c:AppContext,receiptId:string){
+  if(!await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'").first())return false;
+  return !!await c.env.DB.prepare("SELECT id FROM independent_fuel_receipts WHERE id=?").bind(originalIndependentId(receiptId)).first();
+}
 
 export const fuelReceipts = new Hono<{ Bindings: EnvBindings }>();
 
@@ -341,6 +347,7 @@ fuelReceipts.patch('/fuel-receipts/:id/details', requirePermission(PERMISSIONS.F
   const old=await pumpRepo.findFuelReceiptById(id);
   if(!old)return fail(404,'NOT_FOUND','Fuel receipt not found.');
   if(!await verifyOutletAuthority(c,old.outletId,outletRepo))return fail(403,'FORBIDDEN','No authority over this outlet.');
+  if(await continuedIndependently(c,id))return fail(409,'INDEPENDENT_CONTINUATION','Continue this original invoice in the independent register.');
   const shift=await pumpRepo.findOperationalShiftById(old.operationalShiftId);
   if(!shift||!await receiptEntryAllowed(db,shift))return fail(409,'SHIFT_CLOSED','Receipt workstream is not open or pending.');
   const body=await c.req.json().catch(()=>null);
@@ -374,11 +381,12 @@ fuelReceipts.patch('/fuel-receipts/:id/details', requirePermission(PERMISSIONS.F
   const normal=await hasTable('deferred_shift_receipts')?"EXISTS(SELECT 1 FROM deferred_shift_receipts d WHERE d.operational_shift_id=os.id AND d.outlet_id=os.outlet_id AND d.receipt_status='PENDING')":"0";
   const historical=await hasTable('historical_receipt_corrections')?"EXISTS(SELECT 1 FROM historical_receipt_corrections h WHERE h.operational_shift_id=os.id AND h.outlet_id=os.outlet_id AND h.status='PENDING')":"0";
   const guard="fr.id=? AND fr.outlet_id=? AND fr.operational_shift_id=? AND fr.updated_at=? AND fr.status=? AND fr.decantation_started_at IS NULL AND fr.decantation_completed_at IS NULL AND EXISTS(SELECT 1 FROM operational_shifts os WHERE os.id=fr.operational_shift_id AND os.outlet_id=fr.outlet_id AND (os.status='OPEN' OR (os.status='CLOSED' AND ("+normal+" OR "+historical+")))) AND (SELECT COUNT(*) FROM fuel_receipt_tank_lines l WHERE l.fuel_receipt_id=fr.id)=? AND NOT EXISTS(SELECT 1 FROM fuel_receipt_tank_lines l WHERE l.fuel_receipt_id=fr.id AND (l.post_decant_reading_id IS NOT NULL OR l.measured_received_quantity_milliunits IS NOT NULL OR NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE json_extract(j.value,'$[0]')=l.id AND json_extract(j.value,'$[1]')=l.updated_at AND json_extract(j.value,'$[2]') IS l.pre_decant_reading_id)))";
+  const independentGuard=await hasTable('independent_fuel_receipts')?" AND NOT EXISTS(SELECT 1 FROM independent_fuel_receipts i WHERE i.id='ifr-legacy-'||fr.id)":"";
   const versions=JSON.stringify(oldLines.map(l=>[l.id,l.updatedAt,l.preDecantReadingId??null]));
   const stmt=(sql:string,...args:any[])=>raw.prepare(sql).bind(...args);
   const gate="EXISTS(SELECT 1 FROM audit_logs WHERE id=?)";
   const batch:D1PreparedStatement[]=[
-    stmt("INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,old_value_json,new_value_json,ip_address,user_agent,created_at) SELECT ?,?,'FUEL_RECEIPT_EDIT','FUEL_RECEIPT',fr.id,?,?,?,?,? FROM fuel_receipts fr WHERE "+guard+" RETURNING id",auditId,c.var.user!.user.id,JSON.stringify(old),JSON.stringify({reason:body.reason.trim(),...input,preservedPreReadings:evidence,status:evidence?old.status:'ARRIVED'}),c.req.header('cf-connecting-ip')||null,c.req.header('user-agent')||null,now,id,old.outletId,shift.id,old.updatedAt,old.status,oldLines.length,versions),
+    stmt("INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,old_value_json,new_value_json,ip_address,user_agent,created_at) SELECT ?,?,'FUEL_RECEIPT_EDIT','FUEL_RECEIPT',fr.id,?,?,?,?,? FROM fuel_receipts fr WHERE "+guard+independentGuard+" RETURNING id",auditId,c.var.user!.user.id,JSON.stringify(old),JSON.stringify({reason:body.reason.trim(),...input,preservedPreReadings:evidence,status:evidence?old.status:'ARRIVED'}),c.req.header('cf-connecting-ip')||null,c.req.header('user-agent')||null,now,id,old.outletId,shift.id,old.updatedAt,old.status,oldLines.length,versions),
     stmt("UPDATE fuel_receipts SET tt_number=?,invoice_number=?,invoice_date=?,arrival_at=?,seal_verified=?,seal_exception_reason=?,status=?,updated_at=? WHERE id=? AND "+gate+" RETURNING id",input.ttNumber,input.invoiceNumber,input.invoiceDate,evidence?old.arrivalAt:new Date(input.arrivalAt).toISOString(),input.sealVerified?1:0,input.sealVerified?null:input.sealExceptionReason||null,evidence?old.status:'ARRIVED',now,id,auditId)
   ];
   if(evidence){
@@ -417,6 +425,7 @@ fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FU
     return c.json({ success: false, data: null, error: { code: 'FORBIDDEN', message: 'No authority over this receipt outlet' } }, 403);
   }
 
+  if(await continuedIndependently(c,id))return c.json({success:false,data:null,error:{code:'INDEPENDENT_CONTINUATION',message:'Continue this original invoice in the independent register.'}},409);
   const body = await c.req.json().catch(() => ({}));
   const parseResult = FuelReceiptStatusUpdateSchema.safeParse(body);
   if (!parseResult.success) {
@@ -695,6 +704,7 @@ fuelReceipts.patch('/fuel-receipt-lines/:lineId', requirePermission(PERMISSIONS.
     }, 409);
   }
 
+  if(await continuedIndependently(c,receipt.id))return c.json({success:false,data:null,error:{code:'INDEPENDENT_CONTINUATION',message:'Continue this original invoice in the independent register.'}},409);
   const { preDecantReadingId, postDecantReadingId, density, temperature, invoiceDensity } = parseResult.data;
 
   let measuredReceivedMilli: number | null = existingLine.measuredReceivedQuantityMilliunits;

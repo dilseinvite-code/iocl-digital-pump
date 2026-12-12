@@ -4435,6 +4435,7 @@ export class PumpRepository {
     expectedCurrentStatus?: FuelReceiptStatus | null
   ): Promise<{ success: boolean; receipt: FuelReceipt | null; shiftClosed?: boolean; finalized?: boolean; error?: string }> {
     const statusGuard = await receiptWritable(this.db,sql`operational_shifts.id`,sql`operational_shifts.status`,sql`operational_shifts.outlet_id`);
+    const independentTable=(await this.db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length>0;
     const nowIso = new Date().toISOString();
     const updatedRows = await this.db.all<{ id: string }>(
       sql`UPDATE fuel_receipts
@@ -4447,6 +4448,7 @@ export class PumpRepository {
           WHERE id = ${id} AND operational_shift_id = ${shiftId}
             AND status NOT IN ('COMPLETED', 'CANCELLED')
             ${expectedCurrentStatus ? sql`AND status = ${expectedCurrentStatus}` : sql``}
+            ${independentTable?sql`AND NOT EXISTS(SELECT 1 FROM independent_fuel_receipts i WHERE i.id='ifr-legacy-'||fuel_receipts.id)`:sql``}
             AND EXISTS (SELECT 1 FROM operational_shifts WHERE id = ${shiftId} AND ${statusGuard})
           RETURNING id`
     );
@@ -4489,6 +4491,7 @@ export class PumpRepository {
     }>
   ): Promise<{ success: boolean; line: FuelReceiptTankLine | null; shiftClosed?: boolean; finalized?: boolean; error?: string }> {
     const statusGuard = await receiptWritable(this.db,sql`os.id`,sql`os.status`,sql`os.outlet_id`);
+    const independentTable=(await this.db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length>0;
     const nowIso = new Date().toISOString();
     const updatedRows = await this.db.all<{ id: string }>(
       sql`UPDATE fuel_receipt_tank_lines
@@ -4511,6 +4514,7 @@ export class PumpRepository {
               WHERE fr.id = fuel_receipt_tank_lines.fuel_receipt_id
                 AND os.id = ${shiftId}
                 AND fr.status NOT IN ('COMPLETED', 'CANCELLED')
+                ${independentTable?sql`AND NOT EXISTS(SELECT 1 FROM independent_fuel_receipts i WHERE i.id='ifr-legacy-'||fr.id)`:sql``}
                 AND ${statusGuard}
             )
           RETURNING id`
