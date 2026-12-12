@@ -361,6 +361,8 @@ export interface ShiftTemplate {
 }
 
 export interface OperationalShift {
+  /** Shift close is independent of receipt documentation and DSR stock approval. */
+  independentReceiptWorkflow?: boolean;
   cngOperations?: CngShiftSummary;
   historicalReceiptCorrection?: HistoricalReceiptCorrectionInfo;
   historicalReceiptCorrectionAvailable?: boolean;
@@ -2873,6 +2875,7 @@ export interface HistoricalReceiptImpact {
   newReceipts: number;
 }
 export interface DailyShiftSummaryItem {
+  independentReceiptWorkflow?: boolean;
   cngOperations?: CngShiftSummary;
   historicalReceiptCorrection?: HistoricalReceiptCorrectionInfo;
   deferredReceiptStatus?: OperationalShift['deferredReceiptStatus'];
@@ -2898,6 +2901,9 @@ export interface DailyShiftSummaryItem {
 }
 
 export interface DailyFuelSummary {
+  independentReceiptWorkflow?: boolean;
+  /** Subset of missingFields pertaining to final receipt/stock review, not shift closure. */
+  separateStockReviewWarnings?: string[];
   /** Reviewed independent incoming evidence; separate from official stock totals until cutover. */
   independentIncoming?: {status:'AVAILABLE'|'UNAVAILABLE';byProduct:Array<{productId:string;productName:string;quantityMilliunits:number}>;reviewedReceiptCount:number};
   cng?: CngDailyDsr;

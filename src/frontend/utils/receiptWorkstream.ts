@@ -1,8 +1,12 @@
 import type { DailyFuelSummary, OperationalShift } from '../../shared/types';
 
 /** Presentation of verified server status; never infer approval from an empty receipt list. */
-export function receiptWorkstream(summary: Pick<DailyFuelSummary,'shifts'|'shiftsCount'|'deferredReceiptClosureAvailable'|'financialReconciliationStatus'>) {
+export function receiptWorkstream(summary: Pick<DailyFuelSummary,'shifts'|'shiftsCount'|'deferredReceiptClosureAvailable'|'financialReconciliationStatus'|'independentReceiptWorkflow'>) {
   const shifts=summary.shifts;
+  if(summary.independentReceiptWorkflow){
+    const overall=!summary.shiftsCount?'NOT STARTED':shifts.length!==summary.shiftsCount?'STATUS UNAVAILABLE':shifts.some(s=>s.overallClosureStatus==='REVIEW_REQUIRED')?'REVIEW REQUIRED':shifts.every(s=>s.overallClosureStatus==='CLOSED')?'CLOSED':shifts.some(s=>!s.overallClosureStatus)?'STATUS UNAVAILABLE':'PENDING';
+    return {status:'INDEPENDENT',description:'Record and review tanker deliveries in the independent register. Receipt and final stock review do not block shift closure.',overall};
+  }
   if (!summary.shiftsCount) return {status:'NOT STARTED',description:'Open a shift to record deliveries. No separate approval has been started.',overall:'NOT STARTED'};
   const legacy=shifts.filter(s=>s.status!=='OPEN'&&!s.deferredReceiptStatus);
   const active=shifts.filter(s=>s.status==='OPEN'||s.deferredReceiptStatus);

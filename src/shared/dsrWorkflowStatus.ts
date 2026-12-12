@@ -41,3 +41,16 @@ export function getDsrWorkflowStatus(summary: DailyFuelSummary) {
 export function dsrStatusLabel(status: OperationalDsrStatus | FinancialReconciliationStatus): string {
   return status === 'UNKNOWN' ? 'STATUS UNAVAILABLE' : status.replaceAll('_', ' ');
 }
+
+/** December shift closure certifies readings and finance only; stock and TT review
+ * remain independently pending. Never infer financial completion from status alone. */
+export function independentShiftClosure(shiftStatus:string,finance:FinancialReconciliationStatus):'CLOSED'|'PENDING'|'REVIEW_REQUIRED'{
+  if(shiftStatus==='CLOSING'||finance==='REVIEW_REQUIRED'||finance==='UNKNOWN')return 'REVIEW_REQUIRED';
+  if(shiftStatus==='OPEN'||finance!=='COMPLETED')return 'PENDING';
+  return shiftStatus==='CLOSED'||shiftStatus==='LOCKED'?'CLOSED':'REVIEW_REQUIRED';
+}
+export function shiftCompletionWarnings(summary:Pick<DailyFuelSummary,'missingFields'|'independentReceiptWorkflow'|'separateStockReviewWarnings'>):string[]{
+  if(!summary.independentReceiptWorkflow)return summary.missingFields;
+  const separate=new Set(summary.separateStockReviewWarnings||[]);
+  return summary.missingFields.filter(w=>!separate.has(w));
+}

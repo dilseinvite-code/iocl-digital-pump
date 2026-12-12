@@ -37,7 +37,8 @@ import {
 import { formatMilliunits, parseMilliunits } from '../../shared/precision';
 import { PumpRepository } from '../repositories/pumpRepository';
 import { deferredFinanceAvailable, deferredFinanceStates } from './deferredShiftFinance';
-import { financialDayStatus, financialShiftStatus, operationalDsrStatus } from '../../shared/dsrWorkflowStatus';
+import { INDEPENDENT_RECEIPT_CUTOVER } from '../../shared/independentFuelReceipt';
+import { financialDayStatus, financialShiftStatus, operationalDsrStatus, independentShiftClosure } from '../../shared/dsrWorkflowStatus';
 
 async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string):Promise<DailyFuelSummary['independentIncoming']>{
   try{
@@ -485,6 +486,8 @@ export class FuelDailyOperationsService {
     }
 
     const independentIncoming=await independentIncomingForDate(db,outletId,businessDate);
+    const independentReceiptWorkflow=businessDate>=INDEPENDENT_RECEIPT_CUTOVER&&(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length===1;
+    const separateStockReviewWarnings:string[]=[];
     const deferredReceiptClosureAvailable = await deferredReceiptsAvailable(db).catch(()=>false);
     const deferredShiftClosureAvailable = await deferredFinanceAvailable(db).catch(() => false);
     const shiftsRaw = await db
@@ -511,6 +514,8 @@ export class FuelDailyOperationsService {
         outletName: outlet.name,
         businessDate,
         independentIncoming,
+      independentReceiptWorkflow,
+      separateStockReviewWarnings,
         status: 'NOT_STARTED',
         deferredShiftClosureAvailable,
         deferredReceiptClosureAvailable,
@@ -976,6 +981,7 @@ export class FuelDailyOperationsService {
           ? `Shift #${shiftNumber} saved stock reconciliation is out of date; review and recompute`
           : `Shift #${shiftNumber} stock reconciliation pending`;
         if (!globalMissingFields.includes(msg)) globalMissingFields.push(msg);
+        if(independentReceiptWorkflow)separateStockReviewWarnings.push(msg);
       }
 
       expectedTanksTotal += sTanks.length;
@@ -1002,10 +1008,11 @@ export class FuelDailyOperationsService {
         nozzleMeterReadings: sMeterReadings,
         unavailableNozzles: sUnavailable,
         reconciliationComplete: sReconComplete && !reconStale && !receiptPending,
+        independentReceiptWorkflow,
         deferredReceiptStatus:receiptState,
         historicalReceiptCorrection:history,
         cngOperations:cngByShift.get(shift.id),
-        overallClosureStatus:includeCngClosure(history?historicalOverallClosure(history.status,financeStatus):overallDeferredClosure(receiptState,deferredStates?.get(shift.id)),cngByShift.get(shift.id),shift.status),
+        overallClosureStatus:includeCngClosure(independentReceiptWorkflow?independentShiftClosure(shift.status,financeStatus):history?historicalOverallClosure(history.status,financeStatus):overallDeferredClosure(receiptState,deferredStates?.get(shift.id)),cngByShift.get(shift.id),shift.status),
         financialReconciliationStatus: financialShiftStatus(shift.status,
           financialEvidence === null || deferredStates === null ? null : financialEvidence.has(shift.id), deferredStates?.get(shift.id)),
         grossSalesMilliunits: sGrossMilli,
@@ -1021,7 +1028,8 @@ export class FuelDailyOperationsService {
 
     if (pendingReceiptsCount > 0) {
       for (const pr of activeReceipts.filter((r) => r.status !== 'COMPLETED')) {
-        const msg = `Fuel receipt TT ${pr.ttNumber} (Inv ${pr.invoiceNumber}) is incomplete (${pr.status})`;
+        const msg = independentReceiptWorkflow?`Independent receipt / DSR review: TT ${pr.ttNumber} (Inv ${pr.invoiceNumber}) original record ${pr.status}; verify in receipt register`:`Fuel receipt TT ${pr.ttNumber} (Inv ${pr.invoiceNumber}) is incomplete (${pr.status})`;
+        if(independentReceiptWorkflow)separateStockReviewWarnings.push(msg);
         if (!globalMissingFields.includes(msg)) {
           globalMissingFields.push(msg);
         }
@@ -1099,6 +1107,8 @@ export class FuelDailyOperationsService {
       outletName: outlet.name,
       businessDate,
       independentIncoming,
+      independentReceiptWorkflow,
+      separateStockReviewWarnings,
       status: overallStatus,
       deferredShiftClosureAvailable,
       deferredReceiptClosureAvailable,
@@ -1278,7 +1288,7 @@ export class FuelDailyOperationsService {
         );
 
         return {
-          shift:{...shift,cngOperations:dailySummary.shifts.find(s=>s.id===shift.id)?.cngOperations,historicalReceiptCorrection:dailySummary.shifts.find(s=>s.id===shift.id)?.historicalReceiptCorrection,deferredReceiptStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.deferredReceiptStatus,overallClosureStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.overallClosureStatus},
+          shift:{...shift,independentReceiptWorkflow:dailySummary.independentReceiptWorkflow,cngOperations:dailySummary.shifts.find(s=>s.id===shift.id)?.cngOperations,historicalReceiptCorrection:dailySummary.shifts.find(s=>s.id===shift.id)?.historicalReceiptCorrection,deferredReceiptStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.deferredReceiptStatus,overallClosureStatus:dailySummary.shifts.find(s=>s.id===shift.id)?.overallClosureStatus},
           shiftTemplateName: shift.shiftTemplateName || `Shift #${(shift as any).shiftNumber || 1}`,
           shiftTemplateCode: shift.shiftTemplateCode || 'SHIFT',
           tanks: tankRows,

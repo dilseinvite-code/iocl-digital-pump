@@ -2,7 +2,7 @@ import { cngWorkstreamStatusByShift,cngPendingShiftIds,includeCngClosure } from 
 import { sql } from 'drizzle-orm';
 import { historicalReceiptAvailable,historicalReceiptStates,historicalOverallClosure } from '../services/historicalReceiptAccess';
 import { authorizeHistoricalReceipt,previewHistoricalReceipt,approveHistoricalReceipt,HistoricalReceiptError } from '../services/historicalReceiptCorrections';
-import { financialShiftStatus } from '../../shared/dsrWorkflowStatus';
+import { financialShiftStatus, independentShiftClosure } from '../../shared/dsrWorkflowStatus';
 import type { OperationalShift } from '../../shared/types';
 import { INDEPENDENT_RECEIPT_CUTOVER } from '../../shared/independentFuelReceipt';
 import { deferredReceiptsAvailable, deferredReceiptStates, overallDeferredClosure, pendingReceiptShiftIds } from '../services/deferredReceiptAccess';
@@ -50,15 +50,17 @@ async function decorateReceiptShifts(db:ReturnType<typeof getDb>,list:Operationa
   const ids=list.map(s=>s.id);
   const [finance,receipts,history,available,cng]=await Promise.all([deferredFinanceStates(db,ids),deferredReceiptStates(db,ids),historicalReceiptStates(db,ids),historicalReceiptAvailable(db),cngWorkstreamStatusByShift(db,ids)]);
   const evidence=new Set<string>();
-  const historyIds=[...history.keys()];
+  const independentAvailable=(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length===1;
+  const historyIds=[...new Set([...history.keys(),...list.filter(s=>independentAvailable&&s.businessDate>=INDEPENDENT_RECEIPT_CUTOVER).map(s=>s.id)])];
   for(let i=0;i<historyIds.length;i+=80){
     const rows=await db.all<{id:string}>(sql`SELECT operational_shift_id AS id FROM shift_financial_reconciliations WHERE operational_shift_id IN (${sql.join(historyIds.slice(i,i+80).map(id=>sql`${id}`),sql`,`)})`);
     for(const row of rows)evidence.add(row.id);
   }
   return list.map(shift=>{
     const h=history.get(shift.id),r=receipts.get(shift.id),f=finance.get(shift.id);
-    return {...shift,deferredFinancialStatus:f,deferredReceiptStatus:r,historicalReceiptCorrection:h,historicalReceiptCorrectionAvailable:available,
-      cngOperations:cng.get(shift.id),overallClosureStatus:includeCngClosure(h?historicalOverallClosure(h.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):overallDeferredClosure(r,f),cng.get(shift.id),shift.status)};
+    const independentReceiptWorkflow=independentAvailable&&shift.businessDate>=INDEPENDENT_RECEIPT_CUTOVER;
+    return {...shift,independentReceiptWorkflow,deferredFinancialStatus:f,deferredReceiptStatus:r,historicalReceiptCorrection:h,historicalReceiptCorrectionAvailable:available,
+      cngOperations:cng.get(shift.id),overallClosureStatus:includeCngClosure(independentReceiptWorkflow?independentShiftClosure(shift.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):h?historicalOverallClosure(h.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):overallDeferredClosure(r,f),cng.get(shift.id),shift.status)};
   });
 }
 
