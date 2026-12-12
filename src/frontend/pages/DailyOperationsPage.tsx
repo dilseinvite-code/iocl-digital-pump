@@ -1078,7 +1078,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         !hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
     const deferReceipts=summary?.deferredReceiptClosureAvailable===true;
     const cngPending=activeWorkspace.shift.cngOperations?.status==='PENDING'&&activeWorkspace.shift.cngOperations.supplyMode!=='LEGACY_MFM';
-    if (!window.confirm((deferReceipts?'Close daily readings? Tank/nozzle readings will lock. Finance and receipt/decantation approval remain separately pending; next shift can open.':'Close operational shift? Saved tank/nozzle/receipt/stock entries will be locked. The accounts team can enter and finalize real collections later.')+(cngPending?' CNG readings remain separately pending; finance cannot finalize until they are complete.':''))) return;
+    if (!window.confirm((deferReceipts?'Close daily readings? Tank/nozzle readings will lock. Receipt documentation is independent; finance and final stock review may remain pending. Next shift can open.':'Close operational shift? Saved tank/nozzle/receipt/stock entries will be locked. The accounts team can enter and finalize real collections later.')+(cngPending?' CNG readings remain separately pending; finance cannot finalize until they are complete.':''))) return;
     setClosingShiftBusy(true);
     setPageError(null);
     setActionSuccess(null);
@@ -1097,7 +1097,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         return;
       }
       await loadBootstrap(selectedOutletId, businessDate, true);
-      setActionSuccess(deferReceipts?'Daily readings closed. Finance and fuel receipt/decantation are pending; next shift can open.':'Operational shift closed. Fuel records are locked, financial reconciliation is pending, and the next shift can open.');
+      setActionSuccess(deferReceipts?'Daily readings closed. Next shift can open; receipt documentation and final stock review remain separate.':'Operational shift closed. Fuel records are locked, financial reconciliation is pending, and the next shift can open.');
     } catch {
       setPageError('Operational closure outcome is uncertain. Refresh saved shift status before retrying.');
     } finally {setClosingShiftBusy(false);}
@@ -1272,13 +1272,13 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     activeShiftSummary.closingTankReadings>=activeShiftSummary.expectedTanks &&
     activeShiftSummary.nozzleMeterReadings+activeShiftSummary.unavailableNozzles>=activeShiftSummary.expectedNozzles;
   const receiptStatus=summary?receiptWorkstream(summary):null;
-  const canViewReceipts=hasPermission(PERMISSIONS.TANK_STOCK_READ)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ);
+  const canViewReceipts=hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ);
   const openReceiptWork=()=>{
     if(navigationBusy)return;
-    if(activeWorkspace){followTask('fuel-receipts');return;}
+    if(activeWorkspace){followTask('independent-fuel-receipts');return;}
     if(hasUnsaved&&!window.confirm('Some entries or notes are unsaved. Leave this workspace without saving them?'))return;
     remember({outletId:selectedOutletId,businessDate,shiftId:null});
-    navigate('fuel-receipts');
+    navigate('independent-fuel-receipts');
   };
   const statusCards=summary&&receiptStatus ? [
     {label:'Daily readings',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed daily readings are locked.',icon:Lock,color:'indigo',testId:'daily-readings-status'},
@@ -1698,7 +1698,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                   })}
                   {hasPermission(PERMISSIONS.TANK_STOCK_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('stock-ops')} className="dc-task-tile" data-color="cyan"><span className="dc-card-icon"><Fuel size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Tank stock &amp; reconciliation</strong><small>Same shift · opening / closing dips</small></button>}
                   {activeShiftSummary?.cngOperations && hasPermission(PERMISSIONS.CNG_OPERATIONS_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('cng-ops')} className="dc-task-tile" data-color="orange"><span className="dc-card-icon"><Gauge size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>CNG Operations</strong><small>Same shift · {activeShiftSummary.cngOperations.status} · KG sales</small></button>}
-                  {canViewReceipts && <button type="button" disabled={navigationBusy} onClick={()=>followTask('fuel-receipts')} className="dc-task-tile" data-color="cyan"><span className="dc-card-icon"><Fuel size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Fuel Receipt &amp; Decantation</strong><small>Independent tanker delivery &amp; approval</small></button>}
+                  {canViewReceipts && <button type="button" disabled={navigationBusy} onClick={()=>followTask('independent-fuel-receipts')} className="dc-task-tile" data-color="cyan"><span className="dc-card-icon"><Fuel size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Fuel Receipt &amp; Decantation</strong><small>Independent tanker delivery &amp; approval</small></button>}
                   {hasPermission(PERMISSIONS.FINANCIAL_RECONCILIATION_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('financials')} className="dc-task-tile" data-color="green"><span className="dc-card-icon"><Wallet size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/><strong>Collections &amp; finance</strong><small>Same shift · payments &amp; reconciliation</small></button>}
                   <button type="button" onClick={() => setViewMode('DSR')} className="dc-task-tile" data-color="orange">
                     <span className="dc-card-icon"><FileSpreadsheet size={21}/></span><ArrowUpRight size={16} className="dc-task-arrow" aria-hidden="true"/>

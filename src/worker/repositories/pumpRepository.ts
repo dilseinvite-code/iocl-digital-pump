@@ -4230,6 +4230,10 @@ export class PumpRepository {
     }
 
     const statusGuard = await receiptWritable(this.db,sql`operational_shifts.id`,sql`operational_shifts.status`,sql`operational_shifts.outlet_id`);
+    const independentTable=(await this.db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length>0;
+    const independentDuplicate=()=>({success:false,receipt:null,shiftClosed:false,duplicate:true,error:'DUPLICATE_FUEL_RECEIPT_INVOICE',errorCode:'DUPLICATE_FUEL_RECEIPT_INVOICE',errorMessage:'This invoice already exists in the independent receipt register.'});
+    const independentExists=async()=>independentTable&&(await this.db.all(sql`SELECT id FROM independent_fuel_receipts WHERE outlet_id=${receiptData.outletId} AND lower(trim(invoice_number))=lower(trim(${receiptData.invoiceNumber})) LIMIT 1`)).length>0;
+    if(await independentExists())return independentDuplicate();
     // 4. Conditional header INSERT using D1-compatible integer (0/1) for seal_verified
     const conditionalHeaderInsert = this.db.insert(schema.fuelReceipts).select(
       this.db
@@ -4254,7 +4258,8 @@ export class PumpRepository {
         .where(
           and(
             eq(schema.operationalShifts.id, receiptData.operationalShiftId),
-            statusGuard
+            statusGuard,
+            independentTable?sql`NOT EXISTS(SELECT 1 FROM independent_fuel_receipts i WHERE i.outlet_id=${receiptData.outletId} AND lower(trim(i.invoice_number))=lower(trim(${receiptData.invoiceNumber})))`:sql`1=1`
           )
         )
     );
@@ -4372,6 +4377,7 @@ export class PumpRepository {
     }
 
     const created = await this.findFuelReceiptById(receiptData.id);
+    if(!created&&await independentExists())return independentDuplicate();
     if (!created || (linesData.length > 0 && (!created.lines || created.lines.length !== linesData.length))) {
       if (created) {
         // Defensive cleanup so partial receipt records can never remain

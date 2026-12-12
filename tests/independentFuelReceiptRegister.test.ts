@@ -42,6 +42,8 @@ describe('Independent fuel receipt document register',()=>{
    const reviewed=await req(base+'/'+saved.id,'PATCH',{payload:changed,expectedRevision:2,reason:'Reviewed evidence',review:true,confirm:true});expect(reviewed.status,await reviewed.clone().text()).toBe(200);
    const record=(await reviewed.json() as any).data;expect(record.status).toBe('REVIEWED');
    expect((await req(base+'/'+saved.id,'PATCH',{payload:d,expectedRevision:3,reason:'Locked edit'})).status).toBe(409);
+   const report=await req('/api/v1/outlets/ro-1001/fuel/daily-summary?businessDate=2026-10-16');expect(report.status).toBe(200);
+   expect((await report.json() as any).data.independentIncoming).toMatchObject({status:'AVAILABLE',reviewedReceiptCount:1,byProduct:[{productId:'prod-ms',quantityMilliunits:400000}]});
    const nextDate=await req(base+'?from=2026-10-16&to=2026-10-16');expect((await nextDate.json() as any).data.records[0].id).toBe(saved.id);
    expect((await getDb(db).select().from(schema.operationalShifts)).length).toBe(0);
    expect((await getDb(db).select().from(schema.fuelReceipts)).length).toBe(0);
@@ -94,6 +96,25 @@ describe('Independent fuel receipt document register',()=>{
    expect(list.legacyReceipts).toHaveLength(0);expect(list.records).toHaveLength(1);
    expect((await req(oldStatus,'PATCH',{status:'CANCELLED',cancellationReason:'Old workflow attempt'})).status).toBe(409);
    const edit=await req(base+'/'+record.id,'PATCH',{payload:{...record.payload,remarks:'Verified documentary details'},expectedRevision:1,reason:'Continue receipt independently'});expect(edit.status,await edit.clone().text()).toBe(200);
+   const invalid={...record.payload,lines:record.payload.lines.map((l:any)=>({...l,invoiceQty:'999'}))};
+   expect((await req(base+'/'+record.id,'PATCH',{payload:invalid,expectedRevision:2,reason:'Invalid invoice allocation'})).status).toBe(400);
+   const ws=(await (await req('/api/v1/outlets/ro-1001/daily-operations?businessDate='+date)).json() as any).data.shifts[0];
+   const tanks=ws.tanks.flatMap((t:any)=>['OPENING','CLOSING'].map(readingType=>({tankId:t.tankId,readingType,source:'MANUAL',productDipMm:'1000.000',waterDipMm:'0.000'})));
+   const nozzles=ws.nozzles.map((n:any)=>({nozzleId:n.nozzleId,openingTotalizer:n.suggestedOpeningTotalizer||'0.000',closingTotalizer:(Number(n.suggestedOpeningTotalizer||'0.000')+100).toFixed(3),testingQuantity:'0.000'}));
+   const shiftBase='/api/v1/shifts/'+shift.id;
+   expect((await req(shiftBase+'/tank-readings/batch','POST',{readings:tanks})).status).toBe(200);
+   expect((await req(shiftBase+'/readings/batch','POST',{readings:nozzles})).status).toBe(200);
+   const closed=await req(shiftBase+'/close-operations','POST',{confirm:true,deferReceipts:false});expect(closed.status,await closed.clone().text()).toBe(200);
+   expect((await closed.json() as any).data.deferredReceiptStatus).toBe('PENDING');
+   // Add a second petrol tank after daily readings are closed. Independent receipt
+   // documentation does not require a new shift or new operational snapshot.
+   const [template]=await getDb(db).select().from(schema.tanks).where(eq(schema.tanks.id,'tank-ro1-1'));
+   await getDb(db).insert(schema.tanks).values({...template,id:'tank-ro1-split-test',tankNumber:99,name:'Second petrol receiving tank'});
+   const split={...record.payload,lines:[{...record.payload.lines[0],invoiceQty:'600'},{...emptyIndependentLine(),tankId:'tank-ro1-split-test',invoiceQty:'400'}]};
+   const allocation=await req(base+'/'+record.id,'PATCH',{payload:split,expectedRevision:2,reason:'Correct tank-wise invoice allocation'});
+   expect(allocation.status,await allocation.clone().text()).toBe(200);
+   const savedAllocation=(await allocation.json() as any).data;
+   expect(savedAllocation.payload.lines).toHaveLength(2);expect(savedAllocation.payload.lines[0].preDip).toBe('500.000');
    const originals=await getDb(db).select().from(schema.fuelReceipts);expect(originals).toHaveLength(1);expect(originals[0].status).toBe('VERIFIED');
    expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
  });

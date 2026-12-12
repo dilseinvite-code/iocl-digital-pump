@@ -2898,6 +2898,8 @@ export interface DailyShiftSummaryItem {
 }
 
 export interface DailyFuelSummary {
+  /** Reviewed independent incoming evidence; separate from official stock totals until cutover. */
+  independentIncoming?: {status:'AVAILABLE'|'UNAVAILABLE';byProduct:Array<{productId:string;productName:string;quantityMilliunits:number}>;reviewedReceiptCount:number};
   cng?: CngDailyDsr;
   deferredShiftClosureAvailable?: boolean;
   deferredReceiptClosureAvailable?: boolean;

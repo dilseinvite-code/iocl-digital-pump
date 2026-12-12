@@ -322,6 +322,13 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     if(mismatch)note('Meter coverage warning: '+listed+' nozzle entries listed; '+c.expectedNozzles+' expected. Grand totals may be incomplete.',heading,amber);
     signoff(heading+' | Sign-off');
   }
+  if(report.days.some(d=>d.independentIncoming)){
+    activeDay=undefined;
+    const heading='Independent incoming fuel | Separate ledger';
+    start(heading);
+    note('Reviewed independent actual receipt-date allocations. Not included in official stock totals. Do not count a receipt twice.',heading,amber);
+    table({title:'Reviewed independent incoming evidence',headers:['Actual receipt date','Product','Reviewed incoming (L)'],rows:report.days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>({cells:[d.businessDate,p.productName,savedQuantity(p.quantityMilliunits)]})):[{cells:[d.businessDate,'No reviewed independent entries','0.000']}]):[{cells:[d.businessDate,'Evidence unavailable','Not recorded']}]),weights:[1.2,2,1.3],numeric:[2],heading});
+  }
   const pages=pdf.getPages();
   pages.forEach((p,i)=>{
     p.drawLine({start:{x:M,y:35},end:{x:W-M,y:35},thickness:.6,color:line});

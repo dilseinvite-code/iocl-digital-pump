@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import {getDb} from '../../db';
 import {PumpRepository} from '../repositories/pumpRepository';
-import {formatMilliunits} from '../../shared/precision';
+import {formatMilliunits,parseMilliunits} from '../../shared/precision';
 import type {TankStockReading} from '../../shared/types';
 import {OutletRepository} from '../repositories/outletRepository';
 import {ScopeService} from '../services/scopeService';
@@ -129,8 +129,22 @@ async function save(c:AppContext){
   const sourceId=old?originalReceiptId(id):null;
   const original=sourceId?await raw.prepare("SELECT id,invoice_number,status FROM fuel_receipts WHERE id=? AND outlet_id=?").bind(sourceId,outlet).first<{id:string;invoice_number:string;status:string}>():null;
   if(sourceId&&(!original||!['ARRIVED','VERIFIED','DECANTED'].includes(original.status)||input.invoiceNumber!==original.invoice_number.trim()))return fail(c,409,'ORIGINAL_LINK_CONFLICT','The linked original invoice or status changed. Do not post this document; authorized review is required.');
-  const available=sourceId&&old?decode(old).tanks:await tanks(c);
-  if(sourceId&&old&&(input.lines.length!==decode(old).tanks.length||input.lines.some(l=>!decode(old).tanks.some(t=>t.id===l.tankId))))return fail(c,400,'ORIGINAL_TANK_MAPPING_LOCKED','Imported tank identity is preserved; correct other document details with a reason.');
+  const activeTanks=await tanks(c);
+  const prior=old?decode(old):null;
+  const available=sourceId&&prior?[...prior.tanks,...activeTanks.filter(t=>!prior.tanks.some(p=>p.id===t.id))]:activeTanks;
+  if(sourceId&&prior){
+    if(prior.payload.lines.some(l=>!input.lines.some(n=>n.tankId===l.tankId)))return fail(c,400,'ORIGINAL_TANK_MAPPING_LOCKED','Preserve existing tank rows and saved evidence.');
+    const changed=input.lines.length!==prior.payload.lines.length||input.lines.some(l=>!prior.payload.lines.some(p=>p.tankId===l.tankId&&parseMilliunits(p.invoiceQty)===parseMilliunits(l.invoiceQty)));
+    if(changed&&!c.var.user!.roles.includes('ADMIN')&&!c.var.user!.permissions.includes(PERMISSIONS.SHIFTS_CLOSE))return fail(c,403,'ALLOCATION_MANAGER_REQUIRED','Manager authority required to change imported allocation.');
+    if(changed){
+      const totals=(lines:typeof input.lines,options:ReceiptTankOption[])=>{
+        const m=new Map<string,number>();
+        for(const l of lines){const t=options.find(x=>x.id===l.tankId);if(t)m.set(t.productId,(m.get(t.productId)||0)+parseMilliunits(l.invoiceQty));}
+        return JSON.stringify([...m.entries()].sort(([a],[b])=>a.localeCompare(b)));
+      };
+      if(totals(input.lines,available)!==totals(prior.payload.lines,prior.tanks))return fail(c,400,'INVOICE_ALLOCATION_TOTAL_MISMATCH','Redistribute the original invoice quantity per product; the product totals must match.');
+    }
+  }
   const snapshot=input.lines.map(l=>available.find(t=>t.id===l.tankId));
   if(snapshot.some(t=>!t))return fail(c,400,'INVALID_TANK','Every tank must be an active liquid fuel tank in this outlet.');
   if(old&&decode(old).tanks.some(previous=>snapshot.some(current=>current?.id===previous.id&&current.productId!==previous.productId)))return fail(c,409,'TANK_PRODUCT_CHANGED','Tank product changed after original entry. Authorized historical master review is required.');

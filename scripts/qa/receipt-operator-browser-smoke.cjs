@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 const base='http://127.0.0.1:4173', shiftId='qa-shift', outletId='qa-outlet';
 const outlet={id:outletId,roCode:'000000',name:'QA Outlet',status:'ACTIVE',outletType:'COCO',stateId:'qa-state',stateName:'QA',divisionId:'qa-div',divisionName:'QA',salesAreaId:'qa-area',salesAreaName:'QA'};
 const user={user:{id:'qa-admin',name:'QA Admin',empCode:'QA',email:'qa@example.invalid'},roles:['ADMIN'],permissions:[],isGlobalAdmin:true,isGlobalScope:true,primaryScope:'GLOBAL',scopes:[]};
-const shift={id:shiftId,outletId,businessDate:'2026-12-01',shiftTemplateId:'qa-general',shiftTemplateName:'General Shift',status:'CLOSED',deferredReceiptStatus:'PENDING',deferredFinancialStatus:'COMPLETED'};
+const shift={id:shiftId,outletId,businessDate:'2026-11-30',shiftTemplateId:'qa-general',shiftTemplateName:'General Shift',status:'CLOSED',deferredReceiptStatus:'PENDING',deferredFinancialStatus:'COMPLETED'};
 const prefix='/api/v1/shifts/'+shiftId;
 const tank=(id,tankNumber,productCode)=>({id:'snap-'+id,tankId:id,tankNumber,tankName:'Tank '+tankNumber,productId:productCode,productCode,productName:productCode,productUnit:'LITRE',capacityMilliunits:20000000,capacityLitresStr:'20000',safeFillCapacityMilliunits:18000000,operationalShiftId:shiftId,outletId});
 const tanks=[tank('t1',1,'MS'),tank('t2',2,'MS'),tank('t3',3,'HSD')];
@@ -29,7 +29,7 @@ const fmt=n=>(n/1000).toFixed(3);
    receipts.push(r);return route.fulfill({json:ok(r)});
   }
   if(method==='POST'&&p===prefix+'/tank-readings'){
-   const body=req.postDataJSON();writes.push({p,body});assert.ok(body.recordedAt.startsWith('2026-12-01'));
+   const body=req.postDataJSON();writes.push({p,body});assert.ok(body.recordedAt.startsWith('2026-11-30'));
    const vol=Number(body.productDipMm)*10000;const r={...body,id:'dip-'+readings.length,productId:'MS',outletId,operationalShiftId:shiftId,netProductVolumeMilliunits:vol,netProductVolumeStr:fmt(vol),productDipMmStr:body.productDipMm,waterDipMmStr:body.waterDipMm};
    readings.push(r);return route.fulfill({json:ok(r)});
   }
@@ -54,7 +54,7 @@ const fmt=n=>(n/1000).toFixed(3);
  let dialog=page.getByRole('dialog');
  await dialog.getByLabel('TT / tanker number').fill('QA-TT');
  await dialog.getByLabel('Invoice number').fill('QA-INV');
- await dialog.getByLabel('Actual arrival date & time').fill('2026-12-01T10:00');
+ await dialog.getByLabel('Actual arrival date & time').fill('2026-11-30T10:00');
  await dialog.getByLabel('Yes, verified').check();
  await dialog.getByRole('button',{name:'Next: allocate fuel'}).click();
  await dialog.getByRole('heading',{name:'Which tanks received fuel?'}).waitFor();
@@ -83,15 +83,15 @@ const fmt=n=>(n/1000).toFixed(3);
    await panel.getByRole('button',{name:pre?'Save before reading':'Save after reading'}).click();
    await panel.getByText('Saved',{exact:true}).waitFor();
  };
- await enter(true,'1000','2026-12-01T10:05');
+ await enter(true,'1000','2026-11-30T10:05');
  // Save progress then resume later from the pending receipt.
  await dialog.getByRole('button',{name:'Close & return to receipts'}).click();
  await page.getByRole('button',{name:'Continue Receipt'}).click();
  await dialog.getByText('1000 mm · 10000.000 L net').waitFor();
- await enter(false,'1800','2026-12-01T11:00');
+ await enter(false,'1800','2026-11-30T11:00');
  await dialog.getByRole('button',{name:'Next tank'}).click();
- await enter(true,'500','2026-12-01T10:06');
- await enter(false,'1100','2026-12-01T11:01');
+ await enter(true,'500','2026-11-30T10:06');
+ await enter(false,'1100','2026-11-30T11:01');
  const quality=dialog.locator('.receipt-quality').filter({hasText:'Density & temperature'}).first();
  await quality.locator('summary').click();
  await quality.getByLabel('Observed density (kg/m³)').fill('750.2');
@@ -100,14 +100,25 @@ const fmt=n=>(n/1000).toFixed(3);
  await quality.getByRole('button',{name:'Save quality details'}).click();
  await quality.getByLabel('Observed density (kg/m³)').evaluate(el=>new Promise((res,rej)=>{let attempts=0;const timer=setInterval(()=>{if(el.value==='750.200'){clearInterval(timer);res(true);}else if(++attempts>100){clearInterval(timer);rej(Error('Quality not normalized'));}},50);}));
  if(process.env.QA_SCREENSHOT_DIR)await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+'/receipt-manage.png'});
- await dialog.getByLabel('Actual unloading start (required)').fill('2026-12-01T10:10');
+ await dialog.getByLabel('Actual unloading start (required)').fill('2026-11-30T10:10');
  await dialog.getByRole('button',{name:'Confirm unloading completed'}).click();
- await dialog.getByLabel('Actual unloading end (required)').fill('2026-12-01T11:02');
+ await dialog.getByLabel('Actual unloading end (required)').fill('2026-11-30T11:02');
  await dialog.getByRole('button',{name:'Complete fuel receipt'}).click();
  await page.getByRole('button',{name:'Approve receipts & final stock'}).waitFor();
  assert.equal(receipts[0].status,'COMPLETED');assert.equal(receipts.length,1);assert.equal(readings.length,4);assert.equal(writes.filter(w=>w.p===prefix+'/fuel-receipts').length,1);
  assert.equal(errors.length,0,errors.join('\n'));
- console.log('PASS: two tanks, one invoice, no duplicate selection, actual dated dips, resume, density normalization, completion, separate approval, responsive modal.');
+ // The December cutover intentionally hides legacy creation; retain the entire
+ // pre-cutover regression above and explicitly exercise the new destination.
+ shift.businessDate='2026-12-01';
+ await page.reload();
+ await page.locator('#stock-outlet').selectOption(outletId);
+ await page.locator('#stock-shift').selectOption(shiftId);
+ await page.getByRole('button',{name:'Open Fuel Receipt & Decantation',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'New Fuel Receipt',exact:true}).count(),0,'December legacy receipt creation must stay hidden');
+ await page.getByRole('button',{name:'Open Fuel Receipt & Decantation',exact:true}).click();
+ await page.waitForURL('**/independent-fuel-receipts');
+ assert.equal(errors.length,0,errors.join('\n'));
+ console.log('PASS: historical two-tank receipt workflow and December independent receipt navigation.');
  }catch(error){
   const page=browser.contexts()[0]?.pages()[0];
   if(page)console.error('Receipt dialog at failure:',await page.getByRole('dialog').innerText({timeout:1000}).catch(()=>'(no dialog)'));
