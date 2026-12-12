@@ -1,0 +1,58 @@
+name: Release cross-shift receipt evidence
+# Code-only release: no production data deletion, reset, migration or write.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-cross-shift-receipt-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Full regression and frontend build
+        run: |
+          bun run typecheck
+          bun test --timeout 30000
+          bun run build
+      - name: Read-only production schema compatibility and Worker deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$CLOUDFLARE_ACCOUNT_ID" = '93888554ef9d9e0b8c18b322683a9652' ]
+          [ -n "$CLOUDFLARE_API_TOKEN" ]
+          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]
+          jq -e '.name=="iocl-digital-pump-manager" and .vars.ENVIRONMENT=="production" and (.d1_databases|length)==1 and .d1_databases[0].database_id=="305f76c6-c940-443f-86a9-33c309a55578"' wrangler.jsonc >/dev/null
+          for statement in 'SELECT id,outlet_id,operational_shift_id,updated_at,status FROM fuel_receipts LIMIT 0' 'SELECT id,fuel_receipt_id,pre_decant_reading_id,post_decant_reading_id,updated_at FROM fuel_receipt_tank_lines LIMIT 0' 'SELECT id,status FROM operational_shifts LIMIT 0' 'SELECT id,old_value_json,new_value_json FROM audit_logs LIMIT 0'; do
+            ./node_modules/.bin/wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$statement" --yes --json | jq -e '.[0].success==true' >/dev/null
+          done
+          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]
+          ./node_modules/.bin/wrangler deploy --config wrangler.jsonc
+      - name: Verify production API
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+              [ "$(curl -X PATCH -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/fuel-receipts/release-probe/details")" = 401 ]; then
+              echo 'Worker healthy; Worker healthy; receipt endpoint rejects unauthenticated requests. No production receipts changed.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1

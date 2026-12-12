@@ -2,6 +2,7 @@ import './operationsModern.css';
 import './dailyOperationsModern.css';
 import './stockCommandCentre.css';
 import './receiptOperator.css';
+import { istInputToIso } from '../../shared/crossShiftReceiptEvidence';
 import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../services/api';
 import {
@@ -392,6 +393,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const [historyImpact,setHistoryImpact]=useState<HistoricalReceiptImpact|null>(null);
   const globalAdmin=!!userCtx?.isGlobalScope&&!!userCtx.roles.includes('ADMIN');
 
+  const [crossShiftReason,setCrossShiftReason]=useState('');
   const [actualDipTimes,setActualDipTimes]=useState<Record<string,string>>({});
   const [tankDrafts, setTankDrafts] = useState<ReceivingTankDraft[]>([emptyReceivingTank()]);
   const [editingReceipt,setEditingReceipt]=useState<FuelReceipt|null>(null);
@@ -556,7 +558,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     setSealExceptionInput(rcpt.sealExceptionReason || '');
     setDecantStartInput('');
     setDecantCompleteInput('');
-    setActualDipTimes({});
+    setActualDipTimes({});setCrossShiftReason('');
     setEditDip(null);
     setActiveReceiptLineId((rcpt.lines || []).find(l => !l.preDecantReadingId || !l.postDecantReadingId)?.id || rcpt.lines?.[0]?.id || '');
     setShowCancelSection(openInCancelMode);
@@ -628,7 +630,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           source,
           productDipMm,
           waterDipMm,
-          ...(deferredReceiptPending&&actual?{recordedAt:new Date(actual).toISOString()}:{}),
+          ...(deferredReceiptPending&&actual?{recordedAt:istInputToIso(actual),receiptLineId:line.id,crossShiftReason:crossShiftReason.trim()}:{}),
           notes: `${readingType} dip for TT ${rcpt.ttNumber} / Inv ${rcpt.invoiceNumber}`,
         }),
       });
@@ -800,11 +802,12 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         payload.sealExceptionReason = sealVerifiedInput ? null : sealExceptionInput.trim();
       } else if (targetStatus === 'DECANTED') {
         if (decantStartInput.trim()) {
-          payload.decantationStartedAt = new Date(decantStartInput).toISOString();
+          payload.decantationStartedAt = deferredReceiptPending?istInputToIso(decantStartInput):new Date(decantStartInput).toISOString();
+          if(deferredReceiptPending&&crossShiftReason.trim().length>=5&&decantCompleteInput){payload.decantationCompletedAt=istInputToIso(decantCompleteInput);payload.crossShiftReason=crossShiftReason.trim();}
         }
       } else if (targetStatus === 'COMPLETED') {
         if (decantCompleteInput.trim()) {
-          payload.decantationCompletedAt = new Date(decantCompleteInput).toISOString();
+          payload.decantationCompletedAt = deferredReceiptPending?istInputToIso(decantCompleteInput):new Date(decantCompleteInput).toISOString();
         }
       } else if (targetStatus === 'CANCELLED') {
         const trimmedReason = cancellationReasonInput.trim();
@@ -1828,10 +1831,11 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         const activeLine=lines.find(l=>l.id===activeReceiptLineId)||lines[0];
         const canEdit=!!currentShift&&receiptWritable(currentShift)&&!isFinalizedReceipt(rcpt)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE);
         const canFinalize=canEdit&&(!deferredReceiptPending||hasPermission(PERMISSIONS.SHIFTS_CLOSE)||!!userCtx?.roles.includes('ADMIN'));
+        const crossEvidence=tankReadings.some(r=>lines.some(l=>r.notes?.startsWith('[CROSS_SHIFT_RECEIPT:'+l.id+']')));
         const ready=readiness.lineReadiness.filter(l=>l.isLineReady).length;
         const dipDirty=Object.values(lineForms).some(f=>f.preProductDipMm.trim()||f.postProductDipMm.trim());
         const qualityDirty=lines.some(l=>{const f=lineForms[l.id];return f&&(f.density.trim()!==(l.densityStr||'')||f.invoiceDensity.trim()!==(l.invoiceDensityStr||'')||f.temperature.trim()!==(l.temperatureStr||''));});
-        const canCancel=canFinalize&&!(currentShift?.status==='CLOSED'&&(rcpt.status==='DECANTED'||lines.some(l=>l.postDecantReadingId)));
+        const canCancel=!crossEvidence&&canFinalize&&!(currentShift?.status==='CLOSED'&&(rcpt.status==='DECANTED'||lines.some(l=>l.postDecantReadingId)));
         const close=()=>{
           if(manageActionBusy)return;
           const unsaved=qualityDirty||Object.values(lineForms).some(f=>f.preProductDipMm||f.postProductDipMm)||(!rcpt.decantationStartedAt&&!!decantStartInput)||(!rcpt.decantationCompletedAt&&!!decantCompleteInput);
@@ -1873,6 +1877,8 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                   </fieldset>
                 </section>}
                 {(rcpt.status==='VERIFIED'||rcpt.status==='DECANTED')&&<>
+                  {deferredReceiptPending&&<section className="receipt-subpanel space-y-2"><h4 className="receipt-section-title">Cross-shift / next-day evidence (IST)</h4><p className="receipt-help">If the actual unloading or dips are outside the receiving shift, enter the real dates and explain the reason. Evidence stays on this TT. Stock allocation and final approval require separate review; do not change physical times.</p><label className="receipt-field">Reason if outside receiving shift<textarea maxLength={500} value={crossShiftReason} onChange={e=>setCrossShiftReason(e.target.value)} placeholder="Explain the delay / shift change"/></label></section>}
+                  {crossEvidence&&<div className="receipt-alert">Cross-shift evidence saved — stock allocation review required. Do not treat net dip change as final received quantity.</div>}
                   <div><h4 className="receipt-section-title">2. Record before &amp; after readings for each receiving tank</h4><p className="receipt-help">Choose a tank. Enter its actual readings and save each one. Continue with the other tanks whenever the readings are available.</p></div>
                   <div className="receipt-tank-nav" role="group" aria-label="Choose receiving tank">
                     {lines.map(l=>{const lr=readiness.lineReadiness.find(x=>x.lineId===l.id);return <button key={l.id} type="button" disabled={manageActionBusy} aria-pressed={activeLine?.id===l.id} onClick={()=>{setActiveReceiptLineId(l.id);setEditDip(null);setManageModalError(null);}}><span>Tank {l.tankNumber} · {fuelLabel(l.productCode,l.productName)}</span><strong>{l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits)} L</strong><small data-ready={lr?.isLineReady}>{lr?.isLineReady?'✓ Both dips saved':(Number(!!lr?.preReading)+Number(!!lr?.postReading))+' / 2 dips saved'}</small></button>;})}
@@ -1898,7 +1904,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                               <label>Water dip (mm)<input inputMode="decimal" value={pre?lf.preWaterDipMm:lf.postWaterDipMm} onChange={e=>updateLineFormField(line.id,pre?{preWaterDipMm:e.target.value}:{postWaterDipMm:e.target.value})}/></label>
                             </div>
                             <label className="receipt-field">Reading source<select value={pre?lf.preSource:lf.postSource} onChange={e=>updateLineFormField(line.id,pre?{preSource:e.target.value as 'MANUAL'|'ATG'}:{postSource:e.target.value as 'MANUAL'|'ATG'})}><option value="MANUAL">Manual dip</option><option value="ATG">ATG</option></select></label>
-                            {deferredReceiptPending&&<label className="receipt-field">Actual dip date &amp; time<input type="datetime-local" value={actualDipTimes[key]||''} onChange={e=>setActualDipTimes(prev=>({...prev,[key]:e.target.value}))}/></label>}
+                            {deferredReceiptPending&&<label className="receipt-field">Actual dip date &amp; time (IST)<input type="datetime-local" value={actualDipTimes[key]||''} onChange={e=>setActualDipTimes(prev=>({...prev,[key]:e.target.value}))}/></label>}
                             <p className="receipt-help">Verify actual water measurement, even if zero. Volume is calculated from the saved calibration chart.</p>
                             <button type="button" className="receipt-primary w-full" disabled={manageActionBusy||!(pre?lf.preProductDipMm:lf.postProductDipMm).trim()||(deferredReceiptPending&&!actualDipTimes[key])} onClick={()=>handleRecordAndLinkDecantDip(rcpt,line,readingType)}><Check size={16}/> Save {pre?'before':'after'} reading</button>
                           </fieldset>}
@@ -1924,19 +1930,21 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                   })()}
                   <section className="receipt-subpanel space-y-3">
                     <h4 className="receipt-section-title">3. Review delivery</h4>
-                    {lines.map(l=>{const lr=readiness.lineReadiness.find(x=>x.lineId===l.id);const measured=lr?.isLineReady&&lr.preReading&&lr.postReading?lr.postReading.netProductVolumeMilliunits-lr.preReading.netProductVolumeMilliunits:null;return <div key={l.id} className="receipt-review-row"><div><b>Tank {l.tankNumber} · {fuelLabel(l.productCode,l.productName)}</b><p className="receipt-help">Invoice {l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits)} L</p></div><div className="text-right"><strong>{measured===null?'Readings pending':formatMilliunits(measured)+' L measured'}</strong>{measured!==null&&<p className="receipt-help">Difference: {formatMilliunits(measured-l.invoiceQuantityMilliunits)} L</p>}<p className="receipt-help">Quality: {l.qualityStatus.replaceAll('_',' ')}</p></div></div>;})}
+                    {lines.map(l=>{const lr=readiness.lineReadiness.find(x=>x.lineId===l.id);const measured=!crossEvidence&&lr?.isLineReady&&lr.preReading&&lr.postReading?lr.postReading.netProductVolumeMilliunits-lr.preReading.netProductVolumeMilliunits:null;return <div key={l.id} className="receipt-review-row"><div><b>Tank {l.tankNumber} · {fuelLabel(l.productCode,l.productName)}</b><p className="receipt-help">Invoice {l.invoiceQuantityStr||formatMilliunits(l.invoiceQuantityMilliunits)} L</p></div><div className="text-right"><strong>{measured===null?(crossEvidence?'Stock allocation review required':'Readings pending'):formatMilliunits(measured)+' L measured'}</strong>{measured!==null&&<p className="receipt-help">Difference: {formatMilliunits(measured-l.invoiceQuantityMilliunits)} L</p>}<p className="receipt-help">Quality: {l.qualityStatus.replaceAll('_',' ')}</p></div></div>;})}
                     {!readiness.allLinesHaveReadings&&<div className="receipt-alert">{lines.length-ready} receiving tank(s) still need valid before/after readings.</div>}
                     {qualityDirty&&<div className="receipt-alert">Save changed density/temperature details before completing the delivery.</div>}
                     {dipDirty&&<div className="receipt-alert">Save the entered dip readings before completing the delivery.</div>}
                     {rcpt.status==='VERIFIED'&&<fieldset disabled={!canEdit||manageActionBusy} className="space-y-2">
                       <label className="receipt-field">Actual unloading start (required)<input type="datetime-local" value={decantStartInput} onChange={e=>setDecantStartInput(e.target.value)}/></label>
+                      {deferredReceiptPending&&crossShiftReason.trim().length>=5&&<label className="receipt-field">Actual unloading end (IST; cross-shift evidence)<input type="datetime-local" value={decantCompleteInput} onChange={e=>setDecantCompleteInput(e.target.value)}/></label>}
                       <button type="button" className="receipt-primary" disabled={!canEdit||manageActionBusy||!readiness.allLinesHaveReadings||qualityDirty||dipDirty||!decantStartInput} onClick={()=>handleTransitionReceiptStatus(rcpt,'DECANTED')}>Confirm unloading completed <ArrowRight size={16}/></button>
                     </fieldset>}
                     {rcpt.status==='DECANTED'&&<fieldset disabled={!canFinalize||manageActionBusy} className="space-y-2">
                       {rcpt.decantationStartedAt&&<p className="receipt-help">Unloading started: {new Date(rcpt.decantationStartedAt).toLocaleString()}</p>}
                       <label className="receipt-field">Actual unloading end {deferredReceiptPending?'(required)':'(if omitted, system records current time)'}<input type="datetime-local" value={decantCompleteInput} onChange={e=>setDecantCompleteInput(e.target.value)}/></label>
                       {!canFinalize&&canEdit&&<p className="receipt-help">Outlet manager must complete a closed-shift receipt.</p>}
-                      <button type="button" className="receipt-primary receipt-green" disabled={!canFinalize||manageActionBusy||!readiness.canComplete||qualityDirty||dipDirty||(deferredReceiptPending&&!decantCompleteInput)} onClick={()=>handleTransitionReceiptStatus(rcpt,'COMPLETED')}><CheckCircle2 size={17}/> Complete fuel receipt</button>
+                      <button type="button" className="receipt-primary receipt-green" disabled={crossEvidence||!canFinalize||manageActionBusy||!readiness.canComplete||qualityDirty||dipDirty||(deferredReceiptPending&&!decantCompleteInput)} onClick={()=>handleTransitionReceiptStatus(rcpt,'COMPLETED')}><CheckCircle2 size={17}/> Complete fuel receipt</button>
+                      {crossEvidence&&<p className="receipt-help">Final completion is locked pending shift-wise stock allocation. Saved evidence is retained.</p>}
                       <p className="receipt-help">Shift-level receipt approval and final stock reconciliation remain separate.</p>
                     </fieldset>}
                   </section>
