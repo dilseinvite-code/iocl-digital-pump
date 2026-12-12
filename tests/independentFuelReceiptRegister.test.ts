@@ -48,6 +48,26 @@ describe('Independent fuel receipt document register',()=>{
    expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
    const pdf=await independentReceiptPdf([record],'COCO Test','1001','Receipt document');expect((await PDFDocument.load(pdf)).getPageCount()).toBeGreaterThan(0);
  });
+ it('lists original historical receipts in the same outlet register without duplicating invoices or stock',async()=>{
+   const date='2026-10-15';
+   const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date});
+   expect(opened.status,await opened.clone().text()).toBe(201);
+   const shift=(await opened.json() as any).data;
+   const created=await req('/api/v1/shifts/'+shift.id+'/fuel-receipts','POST',{ttNumber:'TT-ORIGINAL',invoiceNumber:'OLD-001',invoiceDate:date,arrivalAt:date+'T06:30:00+05:30',sealVerified:true,lines:[{tankId:'tank-ro1-1',productId:'prod-ms',invoiceQuantity:'1000.000'}]});
+   expect(created.status,await created.clone().text()).toBe(201);
+   const original=(await created.json() as any).data;
+   const listing=await req(base+'?from='+date+'&to='+date);
+   expect(listing.status,await listing.clone().text()).toBe(200);
+   const data=(await listing.json() as any).data;
+   expect(data.records).toHaveLength(0);expect(data.legacyReceipts).toHaveLength(1);
+   expect(data.legacyReceipts[0]).toMatchObject({id:original.id,outletId:'ro-1001',shiftId:shift.id,businessDate:date,invoiceNumber:'OLD-001',invoiceQuantityMilliunits:1000000,tankCount:1,status:'ARRIVED'});
+   const future=await req(base+'?from=2026-10-16&to=2026-10-16');
+   expect((await future.json() as any).data.legacyReceipts[0].id).toBe(original.id);
+   const other=await req('/api/v1/outlets/ro-1002/independent-fuel-receipts?from='+date+'&to='+date);
+   expect(other.status).toBe(200);expect((await other.json() as any).data.legacyReceipts).toHaveLength(0);
+   expect((await getDb(db).select().from(schema.fuelReceipts)).length).toBe(1);
+   expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
+ });
  it('rejects future and reversed timestamps, duplicate dates and invalid water dip',()=>{
    const now=Date.parse('2026-10-17T00:00:00Z');
    const valid=data();expect(independentReceiptSchema.safeParse(valid).success).toBe(true);expect(independentReceiptError(valid,true,now)).toBeNull();

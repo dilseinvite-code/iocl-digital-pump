@@ -37,3 +37,11 @@ export function independentReceiptError(v:IndependentReceiptInput,review:boolean
   }
   return null;
 }
+
+/** Read-only projection of original shift-linked receipts. Never re-post these
+ * quantities from the independent register. */
+export type LegacyFuelReceiptSummary={
+  id:string;outletId:string;shiftId:string;businessDate:string;ttNumber:string;invoiceNumber:string;
+  invoiceDate:string;arrivalAt:string;status:'ARRIVED'|'VERIFIED'|'DECANTED'|'COMPLETED'|'CANCELLED';
+  tankCount:number;invoiceQuantityMilliunits:number;measuredReceivedQuantityMilliunits:number|null;
+};

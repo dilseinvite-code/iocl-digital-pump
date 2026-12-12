@@ -15,7 +15,7 @@ export const ShiftWorkbenchProvider: React.FC<{children:React.ReactNode; onNavig
     if (next.outletId !== activeOutletId) return;
     setSaved(prev=>{
       const old=prev[next.outletId];
-      if(old?.businessDate===next.businessDate && old?.shiftId===next.shiftId)return prev;
+      if(old?.businessDate===next.businessDate && old?.shiftId===next.shiftId && old?.receiptId===next.receiptId)return prev;
       return {...prev,[next.outletId]:next};
     });
   },[activeOutletId]);
