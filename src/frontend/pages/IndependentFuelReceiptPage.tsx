@@ -12,6 +12,7 @@ const btn='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-se
 const primary='rounded-lg bg-[#17365D] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
 const field=(label:string,child:React.ReactNode)=><label className="block min-w-0 space-y-1 text-xs font-semibold text-slate-700"><span>{label}</span>{child}</label>;
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const defaultFrom=()=>{const oldest=new Date(Date.parse(today()+'T00:00:00Z')-92*86400000).toISOString().slice(0,10);return oldest>INDEPENDENT_RECEIPT_CUTOVER?oldest:INDEPENDENT_RECEIPT_CUTOVER;};
 const blank=():IndependentReceiptInput=>({ttNumber:'',invoiceNumber:'',invoiceDate:today(),arrivalAt:'',startAt:'',endAt:'',seal:'UNKNOWN',sealNote:'',remarks:'',lines:[emptyIndependentLine()]});
 type Register={outletId:string;records:IndependentReceiptRecord[];legacyReceipts?:LegacyFuelReceiptSummary[];tanks:ReceiptTankOption[]};
 export const IndependentFuelReceiptPage:React.FC=()=>{
@@ -19,7 +20,7 @@ export const IndependentFuelReceiptPage:React.FC=()=>{
   const {remember,navigate}=useShiftWorkbench();
   const canOpenLegacy=hasPermission(PERMISSIONS.SHIFTS_READ)&&hasPermission(PERMISSIONS.TANK_STOCK_READ);
   const canWrite=hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE),canReview=canWrite&&hasPermission(PERMISSIONS.SHIFTS_CLOSE);
-  const [from,setFrom]=useState(INDEPENDENT_RECEIPT_CUTOVER),[to,setTo]=useState(today),[loaded,setLoaded]=useState<Register|null>(null),[filter,setFilter]=useState(''),[status,setStatus]=useState('ALL');
+  const [from,setFrom]=useState(defaultFrom),[to,setTo]=useState(today),[loaded,setLoaded]=useState<Register|null>(null),[filter,setFilter]=useState(''),[status,setStatus]=useState('ALL');
   const [draft,setDraft]=useState<IndependentReceiptInput|null>(null),[editing,setEditing]=useState<IndependentReceiptRecord|null>(null),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
   const [originalView,setOriginalView]=useState<OriginalReceiptEvidence|null>(null);
   const formRef=useRef<HTMLElement|null>(null);
@@ -60,9 +61,11 @@ export const IndependentFuelReceiptPage:React.FC=()=>{
     if(r.outletId!==activeOutletId||busy||draft)return;
     const pending=['ARRIVED','VERIFIED','DECANTED'].includes(r.status);
     if(pending&&r.businessDate<INDEPENDENT_RECEIPT_CUTOVER&&canOpenLegacy){remember({outletId:r.outletId,businessDate:r.businessDate,shiftId:r.shiftId,receiptId:r.id});navigate('fuel-receipts');return;}
+    const transfer=pending&&r.businessDate>=INDEPENDENT_RECEIPT_CUTOVER&&canWrite;
+    if(transfer&&!window.confirm('Continue this invoice independently? Its original readings will be preserved and the old receipt editor will be locked. Official stock posting and legacy shift approval remain pending until the DSR cutover.'))return;
     setBusy(true);setError('');setOriginalView(null);
     try{
-      if(pending&&r.businessDate>=INDEPENDENT_RECEIPT_CUTOVER&&canWrite){
+      if(transfer){
         const res=await apiFetch<IndependentReceiptRecord>(endpoint+'/original/'+encodeURIComponent(r.id)+'/continue',{method:'POST',body:JSON.stringify({})});
         if(!alive.current)return;
         if(!res.success||!res.data||res.data.outletId!==activeOutletId){setError(res.error?.message||'Could not continue independently. Original receipt is unchanged.');return;}
