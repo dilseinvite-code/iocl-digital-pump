@@ -14,7 +14,8 @@ type Row={id:string;outlet_id:string;invoice_number:string;arrival_date:string;s
 function decode(r:Row):IndependentReceiptRecord{return {id:r.id,outletId:r.outlet_id,status:r.status,revision:r.revision,payload:JSON.parse(r.payload_json),tanks:JSON.parse(r.tanks_json),createdAt:r.created_at,updatedAt:r.updated_at,reviewedAt:r.reviewed_at,reviewedBy:r.reviewed_by};}
 async function allowed(c:AppContext){
   const outlet=c.req.param('outletId')!;
-  return ScopeService.canAccessOutlet(c.var.user!,outlet,new OutletRepository(getDb(c.env.DB)));
+  const active=await c.env.DB.prepare("SELECT id FROM retail_outlets WHERE id=? AND status='ACTIVE'").bind(outlet).first();
+  return !!active&&ScopeService.canAccessOutlet(c.var.user!,outlet,new OutletRepository(getDb(c.env.DB)));
 }
 async function ready(c:AppContext){return !!await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'").first();}
 async function tanks(c:AppContext){
@@ -49,6 +50,7 @@ async function save(c:AppContext){
   const available=await tanks(c);
   const snapshot=input.lines.map(l=>available.find(t=>t.id===l.tankId));
   if(snapshot.some(t=>!t))return fail(c,400,'INVALID_TANK','Every tank must be an active liquid fuel tank in this outlet.');
+  if(old&&decode(old).tanks.some(previous=>snapshot.some(current=>current?.id===previous.id&&current.productId!==previous.productId)))return fail(c,409,'TANK_PRODUCT_CHANGED','Tank product changed after original entry. Authorized historical master review is required.');
   const duplicate=await raw.prepare("SELECT id FROM fuel_receipts WHERE outlet_id=? AND lower(trim(invoice_number))=lower(?) AND status!='CANCELLED' LIMIT 1").bind(outlet,input.invoiceNumber).first();
   if(duplicate)return fail(c,409,'LEGACY_INVOICE_EXISTS','Invoice exists in the shift-linked register. Continue the original receipt; do not re-enter it.');
   const now=new Date().toISOString(),audit='aud-'+crypto.randomUUID(),status=review?'REVIEWED':'DRAFT',revision=old?old.revision+1:1;
