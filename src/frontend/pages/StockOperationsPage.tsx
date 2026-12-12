@@ -1269,7 +1269,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
-            <button key={tab.id} disabled={workflowBusy} onClick={() => tab.id==='RECEIPTS'?navigate('independent-fuel-receipts'):changeStage(tab.id as StockStage)}
+            <button key={tab.id} disabled={workflowBusy} onClick={() => tab.id==='RECEIPTS'&&currentShift&&currentShift.businessDate>='2026-12-01'?navigate('independent-fuel-receipts'):changeStage(tab.id as StockStage)}
               type="button" aria-current={isActive ? 'step' : undefined} data-active={isActive} data-color={tab.color}
               className="stock-workflow-tile dc-task-tile">
               <div className="stock-tile-top"><span className="dc-card-icon"><Icon size={19} aria-hidden="true"/></span><span className="stock-tile-number">{String(index+1).padStart(2,'0')}</span></div>
