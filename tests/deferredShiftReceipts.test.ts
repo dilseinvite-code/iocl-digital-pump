@@ -87,6 +87,42 @@ describe('Independent fuel receipt and decantation approval',()=>{
     expect((await (await req('/api/v1/shifts/'+nextShift.id)).json() as any).data.status).toBe('OPEN');
   });
 
+  it('captures explicit next-day receipt evidence but prevents legacy stock posting',async()=>{
+    const day='2026-10-15';
+    const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:day});
+    expect(opened.status).toBe(201);
+    const shift=(await opened.json() as any).data,base='/api/v1/shifts/'+shift.id;
+    const ws=(await (await req('/api/v1/outlets/ro-1001/daily-operations?businessDate='+day)).json() as any).data.shifts[0];
+    const tanks=ws.tanks.flatMap((t:any)=>['OPENING','CLOSING'].map(readingType=>({tankId:t.tankId,readingType,source:'MANUAL',productDipMm:'1000.000',waterDipMm:'0.000'})));
+    const nozzles=ws.nozzles.map((n:any)=>({nozzleId:n.nozzleId,openingTotalizer:n.suggestedOpeningTotalizer||'0.000',closingTotalizer:(Number(n.suggestedOpeningTotalizer||'0.000')+100).toFixed(3),testingQuantity:'0.000'}));
+    expect((await req(base+'/tank-readings/batch','POST',{readings:tanks})).status).toBe(200);
+    expect((await req(base+'/readings/batch','POST',{readings:nozzles})).status).toBe(200);
+    expect((await req(base+'/close-operations','POST',{confirm:true,deferReceipts:true})).status).toBe(200);
+    const made=await req(base+'/fuel-receipts','POST',{ttNumber:'TT-CROSS',invoiceNumber:'CROSS-001',invoiceDate:day,arrivalAt:day+'T06:30:00+05:30',sealVerified:true,lines:[{tankId:ws.tanks[0].tankId,productId:ws.tanks[0].productId,invoiceQuantity:'1000.000'}]});
+    expect(made.status).toBe(201);
+    const item=(await made.json() as any).data,line=item.lines[0],rurl='/api/v1/fuel-receipts/'+item.id+'/status',lurl='/api/v1/fuel-receipt-lines/'+line.id;
+    expect((await req(rurl,'PATCH',{status:'VERIFIED'})).status).toBe(200);
+    const pre=await req(base+'/tank-readings','POST',{tankId:line.tankId,readingType:'PRE_RECEIPT',source:'MANUAL',productDipMm:'500.000',recordedAt:day+'T07:00:00+05:30'});
+    expect(pre.status).toBe(201);
+    expect((await req(lurl,'PATCH',{preDecantReadingId:(await pre.json() as any).data.id})).status).toBe(200);
+    const postBody={tankId:line.tankId,readingType:'POST_RECEIPT',source:'MANUAL',productDipMm:'600.000',recordedAt:'2026-10-16T07:30:00+05:30'};
+    expect((await req(base+'/tank-readings','POST',postBody)).status).toBe(400);
+    const post=await req(base+'/tank-readings','POST',{...postBody,receiptLineId:line.id,crossShiftReason:'Delivery finished next day'});
+    expect(post.status,await post.clone().text()).toBe(201);
+    const saved=(await post.json() as any).data;
+    expect(saved.recordedAt).toBe('2026-10-16T02:00:00.000Z');
+    const linked=await req(lurl,'PATCH',{postDecantReadingId:saved.id});expect(linked.status).toBe(200);
+    expect((await linked.json() as any).data.measuredReceivedQuantityMilliunits).toBeNull();
+    expect((await req(rurl,'PATCH',{status:'DECANTED',decantationStartedAt:day+'T07:01:00+05:30',decantationCompletedAt:'2026-10-16T07:20:00+05:30',crossShiftReason:'Delivery finished next day'})).status).toBe(200);
+    const blocked=await req(rurl,'PATCH',{status:'COMPLETED',decantationCompletedAt:'2026-10-16T07:20:00+05:30'});
+    expect(blocked.status).toBe(409);expect((await blocked.json() as any).error.code).toBe('CROSS_SHIFT_STOCK_REVIEW_REQUIRED');
+    expect((await req(rurl,'PATCH',{status:'COMPLETED',decantationCompletedAt:day+'T08:00:00+05:30'})).status).toBe(409);
+    expect((await req(rurl,'PATCH',{status:'CANCELLED',cancellationReason:'Attempt to bypass allocation'})).status).toBe(409);
+    expect((await req(base+'/finalize-receipts','POST',{confirm:true})).status).toBe(409);
+    const recons=await getDb(localD1).select().from(schema.shiftStockReconciliations).where(eq(schema.shiftStockReconciliations.operationalShiftId,shift.id));
+    expect(recons.every(r=>r.receiptQuantityMilliunits===0)).toBe(true);
+  });
+
   it.each(['CSP_MANAGER','DEALER_MANAGER'])('keeps receipt work pending after finance completes; %s can confirm no delivery and close all workstreams', async (managerRole)=>{
     const day='2026-10-15';
     const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:day});

@@ -1,3 +1,4 @@
+import { crossShiftDipMarker, validCrossShiftTime, validCrossShiftReason } from '../../shared/crossShiftReceiptEvidence';
 import { receiptEntryAllowed, physicalTimeInReceivingShift } from '../services/deferredReceiptAccess';
 import { Hono } from 'hono';
 import { getDb } from '../../db';
@@ -152,13 +153,26 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
   const receiptDip=readingType==='PRE_RECEIPT'||readingType==='POST_RECEIPT';
   if(shift.status!=='OPEN' && (!receiptDip || !await receiptEntryAllowed(db,shift)))
     return c.json({success:false,data:null,error:{code:'SHIFT_CLOSED',message:'Only deferred receipt dips can be added after daily readings close.'}},409);
+  if(notes?.startsWith('[CROSS_SHIFT_RECEIPT:'))return c.json({success:false,data:null,error:{code:'VALIDATION_ERROR',message:'Reserved receipt evidence marker.'}},400);
   let physicalReadingAt:string|undefined;
+  let evidenceNote:string|null=null;
   if(shift.status==='CLOSED'){
     const time=parseResult.data.recordedAt;
     const template=await pumpRepo.findShiftTemplateById(shift.shiftTemplateId);
     if(!time||!template) return c.json({success:false,data:null,error:{code:'ACTUAL_DIP_TIME_REQUIRED',message:'Enter the actual physical dip date and time for this receiving shift.'}},400);
-    if(!physicalTimeInReceivingShift(shift.businessDate,template.startTime,template.endTime,time))
-      return c.json({success:false,data:null,error:{code:'DIP_OUTSIDE_RECEIVING_SHIFT',message:'Actual physical dip must fall inside the selected receiving shift. Do not allocate another shift’s delivery here.'}},400);
+    if(!physicalTimeInReceivingShift(shift.businessDate,template.startTime,template.endTime,time)){
+      // Explicit receipt-line-bound capture only. Never credit a later dip to stock automatically.
+      if(!validCrossShiftReason(body.crossShiftReason)||typeof body.receiptLineId!=='string'||!c.var.user?.permissions.includes(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&!c.var.user?.roles.includes('ADMIN'))
+        return c.json({success:false,data:null,error:{code:'DIP_OUTSIDE_RECEIVING_SHIFT',message:'Actual dip is outside the receiving shift. Use cross-shift evidence with a reason on the original receipt.'}},400);
+      const candidate=await c.env.DB.prepare("SELECT fr.id,fr.arrival_at,fr.status,fr.outlet_id,fr.operational_shift_id,l.tank_id,l.pre_decant_reading_id FROM fuel_receipt_tank_lines l JOIN fuel_receipts fr ON fr.id=l.fuel_receipt_id WHERE l.id=?").bind(body.receiptLineId).first<{id:string;arrival_at:string;status:string;outlet_id:string;operational_shift_id:string;tank_id:string;pre_decant_reading_id:string|null}>();
+      if(!candidate||candidate.outlet_id!==shift.outletId||candidate.operational_shift_id!==shift.id||candidate.tank_id!==tankId||!['VERIFIED','DECANTED'].includes(candidate.status)||!validCrossShiftTime(candidate.arrival_at,time))
+        return c.json({success:false,data:null,error:{code:'INVALID_CROSS_SHIFT_EVIDENCE',message:'Check the original pending receipt, tank and actual dip time. It must be after arrival and not in the future.'}},400);
+      if(readingType==='POST_RECEIPT'){
+        const pre=candidate.pre_decant_reading_id?await pumpRepo.findTankReadingById(candidate.pre_decant_reading_id):null;
+        if(!pre||Date.parse(time)<=Date.parse(pre.recordedAt))return c.json({success:false,data:null,error:{code:'INVALID_DECANTATION_TIMESTAMPS',message:'Save the actual PRE dip first. POST must be later.'}},400);
+      }
+      evidenceNote=crossShiftDipMarker(body.receiptLineId)+' '+body.crossShiftReason.trim();
+    }
     physicalReadingAt=new Date(time).toISOString();
   }
 
@@ -265,7 +279,7 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
     calibrationRevision,
     recordedAt: physicalReadingAt || nowIso,
     recordedByUserId: c.var.user!.user.id,
-    notes: notes || null,
+    notes: evidenceNote || notes || null,
     createdAt: nowIso,
     updatedAt: nowIso,
   });

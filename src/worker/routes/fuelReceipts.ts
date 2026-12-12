@@ -1,3 +1,4 @@
+import { crossShiftDipMarker, validCrossShiftTime, validCrossShiftReason } from '../../shared/crossShiftReceiptEvidence';
 import { receiptEntryAllowed, physicalTimeInReceivingShift } from '../services/deferredReceiptAccess';
 import { Hono } from 'hono';
 import { eq, and, ne } from 'drizzle-orm';
@@ -460,14 +461,28 @@ fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FU
   let decStart = decantationStartedAt || receipt.decantationStartedAt;
   let decComp = decantationCompletedAt || receipt.decantationCompletedAt;
 
+  // Never finalize a receipt with cross-shift evidence using the legacy single-shift stock posting.
+  const crossEvidence=await c.env.DB.prepare("SELECT 1 AS found FROM fuel_receipt_tank_lines l JOIN tank_stock_readings tr ON tr.operational_shift_id=? AND tr.tank_id=l.tank_id WHERE l.fuel_receipt_id=? AND instr(tr.notes,'[CROSS_SHIFT_RECEIPT:'||l.id||']')=1 LIMIT 1").bind(receipt.operationalShiftId,id).first();
+  if(crossEvidence&&(status==='COMPLETED'||status==='CANCELLED'))return c.json({success:false,data:null,error:{code:'CROSS_SHIFT_STOCK_REVIEW_REQUIRED',message:'Cross-shift evidence is saved. Shift-wise received quantities must be reviewed and allocated before final completion; no stock has been posted.'}},409);
   if(receivingShift?.status==='CLOSED') {
+    // Check the saved timestamps as well as candidate inputs. A later correction
+    // must not erase the fact that unloading crossed the receiving shift.
+    const savedTemplate=await pumpRepo.findShiftTemplateById(receivingShift.shiftTemplateId);
+    const savedCross=[receipt.decantationStartedAt,receipt.decantationCompletedAt].some(time=>time&&(!savedTemplate||!physicalTimeInReceivingShift(receivingShift.businessDate,savedTemplate.startTime,savedTemplate.endTime,time)));
+    if(savedCross&&(status==='COMPLETED'||status==='CANCELLED'))return c.json({success:false,data:null,error:{code:'CROSS_SHIFT_STOCK_REVIEW_REQUIRED',message:'Saved unloading times cross the receiving shift. Shift-wise allocation review is required before final completion.'}},409);
     if(status==='CANCELLED' && (receipt.status==='DECANTED'||receipt.lines?.some(l=>l.postDecantReadingId)))
       return c.json({success:false,data:null,error:{code:'DECANTED_RECEIPT_CANNOT_CANCEL',message:'Physical delivery evidence exists; obtain authorized review rather than removing it from stock.'}},409);
     if(status==='DECANTED'||status==='COMPLETED'){
       const template=await pumpRepo.findShiftTemplateById(receivingShift.shiftTemplateId);
       const actual= status==='DECANTED'?decStart:decComp;
-      if(!template||!actual||!physicalTimeInReceivingShift(receivingShift.businessDate,template.startTime,template.endTime,actual))
-        return c.json({success:false,data:null,error:{code:'ACTUAL_DECANTATION_TIME_REQUIRED',message:'Enter the actual physical decantation date and time in the receiving shift, not the entry date.'}},400);
+      if(!template||!actual)return c.json({success:false,data:null,error:{code:'ACTUAL_DECANTATION_TIME_REQUIRED',message:'Enter actual unloading date and time.'}},400);
+      const within=(time:string)=>physicalTimeInReceivingShift(receivingShift.businessDate,template.startTime,template.endTime,time);
+      const crosses=!within(actual)||(!!decComp&&!within(decComp));
+      if(crosses){
+        if(status==='COMPLETED')return c.json({success:false,data:null,error:{code:'CROSS_SHIFT_STOCK_REVIEW_REQUIRED',message:'Cross-shift unloading requires shift-wise stock allocation before final completion.'}},409);
+        if(!validCrossShiftReason(body.crossShiftReason)||!decStart||!decComp||!validCrossShiftTime(receipt.arrivalAt,decStart)||!validCrossShiftTime(receipt.arrivalAt,decComp)||Date.parse(decComp)<Date.parse(decStart))
+          return c.json({success:false,data:null,error:{code:'ACTUAL_DECANTATION_TIME_REQUIRED',message:'For cross-shift unloading evidence, provide actual start, end and reason. Times must be chronological and not in the future.'}},400);
+      }
       if(decStart) decStart=new Date(decStart).toISOString();
       if(decComp) decComp=new Date(decComp).toISOString();
       if(status==='COMPLETED'&&(!decStart||!physicalTimeInReceivingShift(receivingShift.businessDate,template.startTime,template.endTime,decStart)))
@@ -527,6 +542,10 @@ fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FU
         }, 400);
       }
 
+      if(receivingShift?.status==='CLOSED'){
+        const template=await pumpRepo.findShiftTemplateById(receivingShift.shiftTemplateId);
+        if(!template||![pre.recordedAt,post.recordedAt].every(time=>physicalTimeInReceivingShift(receivingShift.businessDate,template.startTime,template.endTime,time)))return c.json({success:false,data:null,error:{code:'CROSS_SHIFT_STOCK_REVIEW_REQUIRED',message:'Physical dip timestamps cross shifts. Review shift-wise stock before completion.'}},409);
+      }
       if (post.recordedAt <= pre.recordedAt) {
         return c.json({
           success: false,
@@ -614,7 +633,9 @@ fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FU
     oldValue: { status: receipt.status },
     newValue: {
       status: updated.status,
+      decantationStartedAt: updated.decantationStartedAt,
       decantationCompletedAt: updated.decantationCompletedAt,
+      ...(validCrossShiftReason(body.crossShiftReason)?{crossShiftReason:body.crossShiftReason.trim()}:{}),
       ...(status === 'CANCELLED'
         ? { cancellationReason: cancellationReason || sealExceptionReason || null }
         : {}),
@@ -692,6 +713,7 @@ fuelReceipts.patch('/fuel-receipt-lines/:lineId', requirePermission(PERMISSIONS.
       }, 400);
     }
 
+    if(preReading.notes?.startsWith('[CROSS_SHIFT_RECEIPT:')&&!preReading.notes.startsWith(crossShiftDipMarker(lineId)))return c.json({success:false,data:null,error:{code:'INVALID_DECANTATION_READING',message:'Cross-shift evidence belongs to another receipt line.'}},400);
     const [existingUsage] = await db
       .select()
       .from(schema.fuelReceiptTankLines)
@@ -720,6 +742,7 @@ fuelReceipts.patch('/fuel-receipt-lines/:lineId', requirePermission(PERMISSIONS.
       }, 400);
     }
 
+    if(postReading.notes?.startsWith('[CROSS_SHIFT_RECEIPT:')&&!postReading.notes.startsWith(crossShiftDipMarker(lineId)))return c.json({success:false,data:null,error:{code:'INVALID_DECANTATION_READING',message:'Cross-shift evidence belongs to another receipt line.'}},400);
     const [existingUsage] = await db
       .select()
       .from(schema.fuelReceiptTankLines)
@@ -750,16 +773,20 @@ fuelReceipts.patch('/fuel-receipt-lines/:lineId', requirePermission(PERMISSIONS.
       }, 400);
     }
 
-    measuredReceivedMilli = postReading.netProductVolumeMilliunits - preReading.netProductVolumeMilliunits;
-    if (measuredReceivedMilli < 0) {
-      return c.json({
-        success: false,
-        data: null,
-        error: { code: 'INVALID_DECANTATION_VOLUME', message: 'Measured decantation volume cannot be negative.' },
-      }, 400);
+    // Net dip movement spanning shifts is not independently measured delivery:
+    // sales or other movements may occur between dips. Preserve raw evidence only.
+    const spansShift=[preReading,postReading].some(reading=>reading.notes?.startsWith(crossShiftDipMarker(lineId)));
+    if(!spansShift){
+      measuredReceivedMilli = postReading.netProductVolumeMilliunits - preReading.netProductVolumeMilliunits;
+      if (measuredReceivedMilli < 0) {
+        return c.json({
+          success: false,
+          data: null,
+          error: { code: 'INVALID_DECANTATION_VOLUME', message: 'Measured decantation volume cannot be negative.' },
+        }, 400);
+      }
+      receiptVarianceMilli = measuredReceivedMilli - existingLine.invoiceQuantityMilliunits;
     }
-
-    receiptVarianceMilli = measuredReceivedMilli - existingLine.invoiceQuantityMilliunits;
   }
 
   let densityMilli = density !== undefined ? (density ? parseMilliunits(density) : null) : existingLine.densityMilliunits;
