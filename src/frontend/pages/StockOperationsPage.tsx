@@ -138,7 +138,7 @@ export function evaluateReceiptCompletionReadiness(
         );
       }
       const measuredMilli = postReading.netProductVolumeMilliunits - preReading.netProductVolumeMilliunits;
-      if (measuredMilli < 0) {
+      if (measuredMilli < 0 && ![preReading,postReading].some(r=>r.notes?.startsWith('[CROSS_SHIFT_RECEIPT:'+line.id+']'))) {
         lineIssues.push(
           `${label}: Measured received volume cannot be negative (POST net volume is less than PRE net volume).`
         );

@@ -111,7 +111,8 @@ describe('Independent fuel receipt and decantation approval',()=>{
     expect(post.status,await post.clone().text()).toBe(201);
     const saved=(await post.json() as any).data;
     expect(saved.recordedAt).toBe('2026-10-16T02:00:00.000Z');
-    expect((await req(lurl,'PATCH',{postDecantReadingId:saved.id})).status).toBe(200);
+    const linked=await req(lurl,'PATCH',{postDecantReadingId:saved.id});expect(linked.status).toBe(200);
+    expect((await linked.json() as any).data.measuredReceivedQuantityMilliunits).toBeNull();
     expect((await req(rurl,'PATCH',{status:'DECANTED',decantationStartedAt:day+'T07:01:00+05:30',decantationCompletedAt:'2026-10-16T07:20:00+05:30',crossShiftReason:'Delivery finished next day'})).status).toBe(200);
     const blocked=await req(rurl,'PATCH',{status:'COMPLETED',decantationCompletedAt:'2026-10-16T07:20:00+05:30'});
     expect(blocked.status).toBe(409);expect((await blocked.json() as any).error.code).toBe('CROSS_SHIFT_STOCK_REVIEW_REQUIRED');

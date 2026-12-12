@@ -773,16 +773,20 @@ fuelReceipts.patch('/fuel-receipt-lines/:lineId', requirePermission(PERMISSIONS.
       }, 400);
     }
 
-    measuredReceivedMilli = postReading.netProductVolumeMilliunits - preReading.netProductVolumeMilliunits;
-    if (measuredReceivedMilli < 0) {
-      return c.json({
-        success: false,
-        data: null,
-        error: { code: 'INVALID_DECANTATION_VOLUME', message: 'Measured decantation volume cannot be negative.' },
-      }, 400);
+    // Net dip movement spanning shifts is not independently measured delivery:
+    // sales or other movements may occur between dips. Preserve raw evidence only.
+    const spansShift=[preReading,postReading].some(reading=>reading.notes?.startsWith(crossShiftDipMarker(lineId)));
+    if(!spansShift){
+      measuredReceivedMilli = postReading.netProductVolumeMilliunits - preReading.netProductVolumeMilliunits;
+      if (measuredReceivedMilli < 0) {
+        return c.json({
+          success: false,
+          data: null,
+          error: { code: 'INVALID_DECANTATION_VOLUME', message: 'Measured decantation volume cannot be negative.' },
+        }, 400);
+      }
+      receiptVarianceMilli = measuredReceivedMilli - existingLine.invoiceQuantityMilliunits;
     }
-
-    receiptVarianceMilli = measuredReceivedMilli - existingLine.invoiceQuantityMilliunits;
   }
 
   let densityMilli = density !== undefined ? (density ? parseMilliunits(density) : null) : existingLine.densityMilliunits;
