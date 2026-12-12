@@ -32,7 +32,7 @@ import { displayDsrProductMetric, displayDsrTotalMetric, displayNozzleMeterMetri
 import { receiptWorkstream } from '../utils/receiptWorkstream';
 import { shiftOpeningChoices } from '../utils/shiftOpeningChoices';
 import { getShiftCloseErrorGuidance } from '../utils/shiftCloseFeedback';
-import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
+import { dsrStatusLabel, getDsrWorkflowStatus, shiftCompletionWarnings } from '../../shared/dsrWorkflowStatus';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -1210,6 +1210,8 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   };
 
   const summary = dailySummary;
+  const independentWorkflow=summary?.independentReceiptWorkflow===true;
+  const shiftWarnings=summary?shiftCompletionWarnings(summary):[];
   const badge = statusBadgeConfig(summary?.status || 'NOT_STARTED');
   const workflowStatus = summary ? getDsrWorkflowStatus(summary) : null;
 
@@ -1258,7 +1260,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       detail: summary.completion.reconciliationComplete ? 'Complete' : summary.shiftsCount ? 'Pending' : 'Not started',
       complete: summary.completion.reconciliationComplete,
     },
-  ] : [];
+  ].filter(step=>!independentWorkflow||!['Fuel receipts','Stock reconciliation'].includes(step.label)) : [];
 
   const completeCount=progressStages.filter(step=>step.complete).length;
   const pendingCount=progressStages.filter(step=>!step.complete&&!step.neutral).length;
@@ -1285,7 +1287,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     {label:'Fuel Receipt & Decantation',status:receiptStatus.status,description:receiptStatus.description,icon:Fuel,color:'cyan',testId:'receipt-workstream-status'},
     ...(summary.cng?[{label:'CNG Operations',status:summary.cng.status,description:summary.cng.completedShifts+'/'+summary.cng.expectedShifts+' shifts finalized · sales in KG',icon:Gauge,color:'orange',testId:'cng-workstream-status'}]:[]),
     {label:'Financial reconciliation',status:workflowStatus?dsrStatusLabel(workflowStatus.financial):'STATUS UNAVAILABLE',description:'Collections and accounts are tracked separately.',icon:Wallet,color:'green',testId:'financial-reconciliation-status'},
-    {label:'Overall shift closure',status:receiptStatus.overall,description:'All applicable daily readings, CNG (where available), receipts and finance must be complete. Historical shifts retain their saved closure.',icon:Lock,color:'indigo',testId:'overall-shift-status'},
+    {label:'Overall shift closure',status:receiptStatus.overall,description:independentWorkflow?'Daily readings, finance and applicable CNG determine shift closure. Receipt and DSR stock review are separate.':'All applicable daily readings, CNG (where available), receipts and finance must be complete. Historical shifts retain their saved closure.',icon:Lock,color:'indigo',testId:'overall-shift-status'},
     {label:'Operational DSR',status:workflowStatus?dsrStatusLabel(workflowStatus.operational):badge.label,description:'Fuel readings, receipts, calibration and stock reconciliation.',icon:FileSpreadsheet,color:'blue',testId:'operational-dsr-status'},
   ] : [];
 
@@ -1477,7 +1479,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                 <div className="dc-status-copy"><h3>{label}</h3><StatusPill status={status} testId={testId}/><p>{description}</p>{testId==='receipt-workstream-status'&&canViewReceipts&&<button type="button" className="mt-2 inline-flex items-center gap-1 rounded-lg border border-[#B6D7E5] bg-white px-3 py-2 text-xs font-bold text-[#17365D] disabled:opacity-50" disabled={navigationBusy} onClick={openReceiptWork}>Open receipt workspace <ArrowUpRight size={14}/></button>}{testId==='cng-workstream-status'&&hasPermission(PERMISSIONS.CNG_OPERATIONS_READ)&&activeWorkspace&&<button type="button" disabled={navigationBusy} onClick={()=>followTask('cng-ops')} className="mt-2 border rounded-lg px-3 py-2 text-xs font-bold">Open CNG workspace</button>}</div>
               </div>)}
             </div>
-            <div className="dc-finance-note"><FileSpreadsheet size={17} aria-hidden="true"/><span>The DSR is available while finance is pending. Receipt approval is required before stock reconciliation is final; operational completion does not certify financial reconciliation.</span></div>
+            <div className="dc-finance-note"><FileSpreadsheet size={17} aria-hidden="true"/><span>{independentWorkflow?'Receipt entry and DSR stock reconciliation remain separate from shift closure. Final stock totals are provisional until verified; do not treat closure as stock approval.':'The DSR is available while finance is pending. Receipt approval is required before stock reconciliation is final; operational completion does not certify financial reconciliation.'}</span></div>
           </section>
 
           {summary.cng&&<section className="dc-panel p-4"><h3 className="font-bold text-[#17365D]">CNG sales (KG) · {summary.cng.status}</h3><p className="text-sm">Finalized sales: {summary.cng.completedShifts===0?'Not recorded':formatMilliunits(summary.cng.netSalesKgMilliunits)+' KG · ₹'+(summary.cng.revenuePaise/100).toFixed(2)}</p>{summary.cng.status==='PENDING'&&<p className="text-xs text-amber-700">Partial CNG total. Pending CNG shifts are excluded from finalized revenue.</p>}</section>}
@@ -1508,17 +1510,18 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
             </div>
           </section>
           {/* Missing-data warnings */}
-          {summary.missingFields.length > 0 && (
+          {independentWorkflow&&!!summary.separateStockReviewWarnings?.length&&<details className="rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-semibold text-[#17365D]">Separate DSR / receipt stock review ({summary.separateStockReviewWarnings.length}) — does not block shift closure</summary><ul className="mt-2 list-disc pl-5 text-xs text-slate-600">{summary.separateStockReviewWarnings.map((w,i)=><li key={i}>{w}</li>)}</ul><button type="button" onClick={openReceiptWork} className="mt-2 text-xs font-bold underline">Open independent receipt register</button></details>}
+          {shiftWarnings.length > 0 && (
             <details open className="group rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
               <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-md text-amber-900 focus-visible:outline-2 focus-visible:outline-amber-700">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
-                <span className="flex-1 text-xs font-bold">Missing Data &amp; Completion Warnings ({summary.missingFields.length})</span>
+                <span className="flex-1 text-xs font-bold">Missing Data &amp; Completion Warnings ({shiftWarnings.length})</span>
                 <span className="text-xs font-medium text-amber-800 group-open:hidden">Show details +</span>
                 <span className="hidden text-xs font-medium text-amber-800 group-open:inline">Hide details −</span>
               </summary>
               <div className="mt-3 pl-0 sm:pl-6">
                   <div className="flex flex-wrap gap-1.5">
-                    {summary.missingFields.map((mf, i) => (
+                    {shiftWarnings.map((mf, i) => (
                       <span
                         key={i}
                         className={`text-xs px-2 py-0.5 rounded border font-medium ${

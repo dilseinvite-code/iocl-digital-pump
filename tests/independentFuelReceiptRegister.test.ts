@@ -106,6 +106,20 @@ describe('Independent fuel receipt document register',()=>{
    expect((await req(shiftBase+'/readings/batch','POST',{readings:nozzles})).status).toBe(200);
    const closed=await req(shiftBase+'/close-operations','POST',{confirm:true,deferReceipts:false});expect(closed.status,await closed.clone().text()).toBe(200);
    expect((await closed.json() as any).data.deferredReceiptStatus).toBe('PENDING');
+   const pendingSummary=(await (await req('/api/v1/outlets/ro-1001/fuel/daily-summary?businessDate='+date)).json() as any).data;
+   expect(pendingSummary.independentReceiptWorkflow).toBe(true);
+   expect(pendingSummary.shifts[0].overallClosureStatus).toBe('PENDING');
+   expect(pendingSummary.separateStockReviewWarnings.some((v:string)=>v.includes('TT-DEC'))).toBe(true);
+   expect(pendingSummary.completion.reconciliationComplete).toBe(false);
+   // Explicit fixture-only verified finance evidence exercises the same closed historical state as COCO 33.
+   const financeRepo=(await req(shiftBase+'/finalize-finance','POST',{confirm:true,varianceReason:'Fixture verified collection variance'}));
+   expect(financeRepo.status,await financeRepo.clone().text()).toBe(200);
+   const finished=(await (await req('/api/v1/outlets/ro-1001/fuel/daily-summary?businessDate='+date)).json() as any).data;
+   expect(finished.shifts[0].overallClosureStatus).toBe('CLOSED');
+   expect(finished.shifts[0].deferredReceiptStatus).toBe('PENDING');
+   expect(finished.completion.reconciliationComplete).toBe(false);
+   expect(finished.operationalDsrStatus).not.toBe('COMPLETED');
+   expect((await (await req(shiftBase)).json() as any).data.overallClosureStatus).toBe('CLOSED');
    // Add a second petrol tank after daily readings are closed. Independent receipt
    // documentation does not require a new shift or new operational snapshot.
    const [template]=await getDb(db).select().from(schema.tanks).where(eq(schema.tanks.id,'tank-ro1-1'));

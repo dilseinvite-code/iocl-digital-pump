@@ -35,6 +35,7 @@ export function commandWorkflow(summary: DailyFuelSummary): WorkDeskIndicator[] 
 
 export function commandAttention(summary: DailyFuelSummary) {
   const status = getDsrWorkflowStatus(summary);
+  if(summary.independentReceiptWorkflow&&summary.shiftsCount>0&&summary.shifts.length===summary.shiftsCount&&summary.shifts.every(s=>s.overallClosureStatus==='CLOSED'))return {tone:'clear',title:'Recorded shifts closed',detail:status.operational==='COMPLETED'?'Shift closure and DSR are complete.':'Daily readings and finance closed. Receipt and DSR stock review remain separate.',action:'dsr-reports'};
   if (summary.shiftsCount === 0) return {tone:'attention',title:'No shift recorded',detail:'Review the business date and open the shift workspace when ready.',action:'daily-ops'};
   if (status.operational === 'BLOCKED' || summary.missingFields.length || status.operational === 'IN_PROGRESS') return {
     tone:'attention',title:'Review fuel operations',detail:summary.missingFields.length ? summary.missingFields.length+' saved completion '+(summary.missingFields.length===1?'warning':'warnings')+' to review.' : 'Review the saved readings and stock reconciliation.',action:'daily-ops'};

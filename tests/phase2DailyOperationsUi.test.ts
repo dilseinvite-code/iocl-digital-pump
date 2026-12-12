@@ -45,7 +45,10 @@ describe('Phase 2 Modern Enterprise Light: Daily Operations & DSR', () => {
 
   it('keeps all missing-data warning details available and collapsible', () => {
     expect(source).toContain('<details open className="group rounded-xl');
-    expect(source).toContain('summary.missingFields.map((mf, i)');
+    expect(source).toContain('shiftWarnings.map((mf, i)');
+    expect(source).toContain('shiftCompletionWarnings(summary)');
+    expect(source).toContain('summary.separateStockReviewWarnings.map((w,i)');
+    expect(source).toContain('does not block shift closure');
     expect(source).toContain('TANK CALIBRATION REQUIRED');
   });
 

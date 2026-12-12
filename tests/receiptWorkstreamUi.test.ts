@@ -20,6 +20,11 @@ describe('independent receipt workstream visibility',()=>{
     expect(receiptWorkstream(day([shift('CLOSED','REVIEW_REQUIRED')]))).toMatchObject({status:'REVIEW REQUIRED',overall:'REVIEW REQUIRED'});
     expect(receiptWorkstream(day([shift('OPEN')],'COMPLETED',false))).toMatchObject({status:'STATUS UNAVAILABLE',overall:'STATUS UNAVAILABLE'});
   });
+  it('uses verified independent-period shift closure without claiming TT or stock approval',()=>{
+    const row={...shift('CLOSED','PENDING'),overallClosureStatus:'CLOSED' as const};
+    expect(receiptWorkstream({...day([row]),independentReceiptWorkflow:true})).toMatchObject({status:'INDEPENDENT',overall:'CLOSED'});
+    expect(receiptWorkstream({...day([{...row,overallClosureStatus:'REVIEW_REQUIRED'}]),independentReceiptWorkflow:true})).toMatchObject({status:'INDEPENDENT',overall:'REVIEW REQUIRED'});
+  });
   it('queues only outlet-scoped open, pending, or review-required shifts, never completed history',()=>{
     const row=(id:string,outletId:string,status:OperationalShift['status'],deferredReceiptStatus?:OperationalShift['deferredReceiptStatus'])=>({id,outletId,status,deferredReceiptStatus} as OperationalShift);
     const list=[row('a','ro','OPEN'),row('b','ro','CLOSED','PENDING'),row('c','ro','CLOSED'),row('d','ro','CLOSED','COMPLETED'),row('e','other','OPEN'),row('f','ro','CLOSED','REVIEW_REQUIRED')];

@@ -13,12 +13,12 @@ export function getWorkDeskIndicators(summary: DailyFuelSummary): WorkDeskIndica
   return [
     count('Opening tank dips',c.openingTankReadings,c.expectedTanks),
     count('Nozzle meters / unavailable',c.nozzleMeterReadings + c.unavailableNozzles,c.expectedNozzles),
-    {label:'Fuel receipts',detail:c.totalReceipts===0?'None recorded':c.completedReceipts+' / '+c.totalReceipts,
-      state:c.totalReceipts===0?'unrecorded':c.pendingReceipts===0 && c.completedReceipts===c.totalReceipts?'complete':'pending'},
+    {label:summary.independentReceiptWorkflow?'Independent fuel receipts':'Fuel receipts',detail:summary.independentReceiptWorkflow?'Separate register':c.totalReceipts===0?'None recorded':c.completedReceipts+' / '+c.totalReceipts,
+      state:summary.independentReceiptWorkflow?'unrecorded':c.totalReceipts===0?'unrecorded':c.pendingReceipts===0 && c.completedReceipts===c.totalReceipts?'complete':'pending'},
     count('Closing tank dips',c.closingTankReadings,c.expectedTanks),
-    {label:'Stock reconciliation',detail:!hasShifts?'No shift recorded':c.reconciliationComplete?'Recorded complete':'Pending',
-      state:!hasShifts?'unrecorded':c.reconciliationComplete?'complete':'pending'},
-    {label:'Shift closure',detail:!hasShifts?'No shift recorded':summary.shifts.filter(s=>s.status!=='OPEN').length+' / '+summary.shiftsCount+' not open',
-      state:!hasShifts?'unrecorded':summary.shifts.length===summary.shiftsCount && summary.shifts.every(s=>s.status==='CLOSED'||s.status==='LOCKED')?'complete':'pending'}
+    {label:summary.independentReceiptWorkflow?'DSR stock review':'Stock reconciliation',detail:summary.independentReceiptWorkflow?(c.reconciliationComplete?'Saved legacy stock review':'Separate verification pending'):!hasShifts?'No shift recorded':c.reconciliationComplete?'Recorded complete':'Pending',
+      state:summary.independentReceiptWorkflow?'unrecorded':!hasShifts?'unrecorded':c.reconciliationComplete?'complete':'pending'},
+    {label:'Shift closure',detail:summary.independentReceiptWorkflow?summary.shifts.filter(s=>s.overallClosureStatus==='CLOSED').length+' / '+summary.shiftsCount+' closed':!hasShifts?'No shift recorded':summary.shifts.filter(s=>s.status!=='OPEN').length+' / '+summary.shiftsCount+' not open',
+      state:!hasShifts?'unrecorded':summary.shifts.length===summary.shiftsCount && summary.shifts.every(s=>summary.independentReceiptWorkflow?s.overallClosureStatus==='CLOSED':s.status==='CLOSED'||s.status==='LOCKED')?'complete':'pending'}
   ];
 }
