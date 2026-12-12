@@ -5,7 +5,7 @@ import {ScopeService} from '../services/scopeService';
 import {requireAuth,type AppContext,type EnvBindings} from '../middleware/auth';
 import {requirePermission} from '../middleware/permission';
 import {PERMISSIONS} from '../../shared/constants';
-import {independentReceiptSchema,independentReceiptError,validReceiptDate,type IndependentReceiptRecord,type ReceiptTankOption} from '../../shared/independentFuelReceipt';
+import {independentReceiptSchema,independentReceiptError,validReceiptDate,type IndependentReceiptRecord,type ReceiptTankOption,type LegacyFuelReceiptSummary} from '../../shared/independentFuelReceipt';
 const routes=new Hono<{Bindings:EnvBindings}>();
 routes.use('*',requireAuth as any);
 const fail=(c:AppContext,status:400|403|404|409|503,code:string,message:string)=>c.json({success:false,data:null,error:{code,message}},status);
@@ -28,7 +28,18 @@ routes.get(base,requirePermission(PERMISSIONS.FUEL_RECEIPTS_READ) as any,async(c
   if(!validReceiptDate(from)||!validReceiptDate(to)||from>to||(Date.parse(to)-Date.parse(from))/86400000>92)return fail(c,400,'INVALID_DATE_RANGE','Choose a valid date range of up to 93 days.');
   const rows=(await c.env.DB.prepare("SELECT * FROM independent_fuel_receipts WHERE outlet_id=? AND (status='DRAFT' OR arrival_date BETWEEN ? AND ? OR EXISTS(SELECT 1 FROM json_each(payload_json,'$.lines') l, json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date') BETWEEN ? AND ?)) ORDER BY arrival_date DESC,created_at DESC LIMIT 501").bind(c.req.param('outletId')!,from,to,from,to).all<Row>()).results;
   if(rows.length>500)return fail(c,409,'TOO_MANY_RECORDS','Too many matching drafts or receipts. Reduce the date range.');
-  return c.json({success:true,data:{outletId:c.req.param('outletId'),records:rows.map(decode),tanks:await tanks(c)},error:null});
+  // Read original records rather than copying invoices into the new register.
+  // Include receiving business date and actual IST arrival date (as well as pending work).
+  const legacy=(await c.env.DB.prepare(`SELECT r.id,r.outlet_id AS outletId,r.operational_shift_id AS shiftId,s.business_date AS businessDate,
+    r.tt_number AS ttNumber,r.invoice_number AS invoiceNumber,r.invoice_date AS invoiceDate,r.arrival_at AS arrivalAt,r.status,
+    COUNT(l.id) AS tankCount,COALESCE(SUM(l.invoice_quantity_milliunits),0) AS invoiceQuantityMilliunits,
+    CASE WHEN COUNT(l.id)>0 AND COUNT(l.measured_received_quantity_milliunits)=COUNT(l.id) THEN SUM(l.measured_received_quantity_milliunits) ELSE NULL END AS measuredReceivedQuantityMilliunits
+    FROM fuel_receipts r JOIN operational_shifts s ON s.id=r.operational_shift_id AND s.outlet_id=r.outlet_id
+    LEFT JOIN fuel_receipt_tank_lines l ON l.fuel_receipt_id=r.id
+    WHERE r.outlet_id=? AND (r.status IN ('ARRIVED','VERIFIED','DECANTED') OR s.business_date BETWEEN ? AND ? OR date(r.arrival_at,'+05:30') BETWEEN ? AND ? OR r.invoice_date BETWEEN ? AND ?)
+    GROUP BY r.id ORDER BY s.business_date DESC,r.created_at DESC LIMIT 501`).bind(c.req.param('outletId')!,from,to,from,to,from,to).all<LegacyFuelReceiptSummary>()).results;
+  if(legacy.length>500)return fail(c,409,'TOO_MANY_LEGACY_RECEIPTS','More than 500 original receipts match. Reduce the date range or review outstanding receipt backlog.');
+  return c.json({success:true,data:{outletId:c.req.param('outletId'),records:rows.map(decode),legacyReceipts:legacy,tanks:await tanks(c)},error:null});
 });
 async function save(c:AppContext){
   const outlet=c.req.param('outletId')!,id=c.req.param('id')||'ifr-'+crypto.randomUUID(),actor=c.var.user!.user.id;

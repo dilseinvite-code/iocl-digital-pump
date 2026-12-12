@@ -348,6 +348,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const {selection, remember, navigate} = useShiftWorkbench();
   const {hasPermission,userCtx} = useAuth();
   const initialSelection = useRef(selection);
+  const originalReceiptTarget=useRef(receiptOnly&&selection?.receiptId?{id:selection.receiptId,shiftId:selection.shiftId}:null);
   const selectedRef = useRef('');
   const mounted = useRef(true);
   const listRequest = useRef(0);
@@ -524,6 +525,14 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       const scoped = (rows: {operationalShiftId:string;outletId:string}[]) => rows.every(r=>r.operationalShiftId===shiftId && r.outletId===selectedOutletId);
       const verified=snapsRes.success && readingsRes.success && receiptsRes.success && !!snapsRes.data && !!readingsRes.data && !!receiptsRes.data && scoped(snapsRes.data) && scoped(readings) && scoped(received);
       setReadyShiftId(verified?shiftId:'');
+      const target=originalReceiptTarget.current;
+      if(verified&&target?.shiftId===shiftId){
+        originalReceiptTarget.current=null;
+        const receipt=received.find(r=>r.id===target.id&&r.outletId===selectedOutletId);
+        setReceiptFilter('ALL');
+        if(receipt)openManageReceiptModal(receipt);
+        else setErrorMsg('Original receipt is no longer available in the selected receiving shift.');
+      }
       if(!verified)setErrorMsg('Could not load all saved shift records. Refresh before entering data.');
       setLoading(false);
     }
@@ -1433,7 +1442,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-3">
             <div className="dc-detail-title">
               <span className="dc-detail-icon" data-color="green"><Fuel size={20} aria-hidden="true"/></span>
-              <div><h2>Tanker Fuel Deliveries</h2><p>One invoice for one or more tanks. Record before/after dips and complete each delivery.</p></div>
+              <div><h2>Tanker Fuel Deliveries</h2><p>Original stock-linked records and authorized corrections. Open the unified register for independent receipt documents.</p>{receiptOnly&&<button type="button" disabled={workflowBusy} className="text-xs font-semibold underline text-[#17365D]" onClick={()=>navigate('independent-fuel-receipts')}>Back to Fuel Receipt &amp; Decantation register</button>}</div>
             </div>
             {receiptWritable(currentShift) && hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) && (
               <button

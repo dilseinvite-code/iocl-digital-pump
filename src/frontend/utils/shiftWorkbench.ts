@@ -1,7 +1,7 @@
 import type { OperationalShift } from '../../shared/types';
 
-export type WorkbenchSelection = { outletId: string; businessDate: string; shiftId: string | null };
-export type WorkbenchPage = 'daily-ops' | 'stock-ops' | 'fuel-receipts' | 'financials' | 'dsr-reports' | 'cng-ops';
+export type WorkbenchSelection = { outletId: string; businessDate: string; shiftId: string | null; receiptId?: string };
+export type WorkbenchPage = 'daily-ops' | 'stock-ops' | 'fuel-receipts' | 'independent-fuel-receipts' | 'financials' | 'dsr-reports' | 'cng-ops';
 
 export function resolveWorkbenchShift(shifts: OperationalShift[], outletId: string, selection: WorkbenchSelection | null, fallback: 'open' | 'latest' = 'open'): OperationalShift | null {
   const allowed = shifts.filter(s => s.outletId === outletId);
