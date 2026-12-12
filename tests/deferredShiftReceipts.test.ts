@@ -115,6 +115,8 @@ describe('Independent fuel receipt and decantation approval',()=>{
     expect((await req(rurl,'PATCH',{status:'DECANTED',decantationStartedAt:day+'T07:01:00+05:30',decantationCompletedAt:'2026-10-16T07:20:00+05:30',crossShiftReason:'Delivery finished next day'})).status).toBe(200);
     const blocked=await req(rurl,'PATCH',{status:'COMPLETED',decantationCompletedAt:'2026-10-16T07:20:00+05:30'});
     expect(blocked.status).toBe(409);expect((await blocked.json() as any).error.code).toBe('CROSS_SHIFT_STOCK_REVIEW_REQUIRED');
+    expect((await req(rurl,'PATCH',{status:'COMPLETED',decantationCompletedAt:day+'T08:00:00+05:30'})).status).toBe(409);
+    expect((await req(rurl,'PATCH',{status:'CANCELLED',cancellationReason:'Attempt to bypass allocation'})).status).toBe(409);
     expect((await req(base+'/finalize-receipts','POST',{confirm:true})).status).toBe(409);
     const recons=await getDb(localD1).select().from(schema.shiftStockReconciliations).where(eq(schema.shiftStockReconciliations.operationalShiftId,shift.id));
     expect(recons.every(r=>r.receiptQuantityMilliunits===0)).toBe(true);

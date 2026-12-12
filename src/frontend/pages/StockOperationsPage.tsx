@@ -1940,7 +1940,8 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                       <button type="button" className="receipt-primary" disabled={!canEdit||manageActionBusy||!readiness.allLinesHaveReadings||qualityDirty||dipDirty||!decantStartInput} onClick={()=>handleTransitionReceiptStatus(rcpt,'DECANTED')}>Confirm unloading completed <ArrowRight size={16}/></button>
                     </fieldset>}
                     {rcpt.status==='DECANTED'&&<fieldset disabled={!canFinalize||manageActionBusy} className="space-y-2">
-                      {rcpt.decantationStartedAt&&<p className="receipt-help">Unloading started: {new Date(rcpt.decantationStartedAt).toLocaleString()}</p>}
+                      {rcpt.decantationStartedAt&&<p className="receipt-help">Unloading started: {new Date(rcpt.decantationStartedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST</p>}
+                      {rcpt.decantationCompletedAt&&<p className="receipt-help">Saved unloading end: {new Date(rcpt.decantationCompletedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST</p>}
                       <label className="receipt-field">Actual unloading end {deferredReceiptPending?'(required)':'(if omitted, system records current time)'}<input type="datetime-local" value={decantCompleteInput} onChange={e=>setDecantCompleteInput(e.target.value)}/></label>
                       {!canFinalize&&canEdit&&<p className="receipt-help">Outlet manager must complete a closed-shift receipt.</p>}
                       <button type="button" className="receipt-primary receipt-green" disabled={crossEvidence||!canFinalize||manageActionBusy||!readiness.canComplete||qualityDirty||dipDirty||(deferredReceiptPending&&!decantCompleteInput)} onClick={()=>handleTransitionReceiptStatus(rcpt,'COMPLETED')}><CheckCircle2 size={17}/> Complete fuel receipt</button>

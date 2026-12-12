@@ -153,6 +153,7 @@ tankStock.post('/shifts/:shiftId/tank-readings', requirePermission(PERMISSIONS.T
   const receiptDip=readingType==='PRE_RECEIPT'||readingType==='POST_RECEIPT';
   if(shift.status!=='OPEN' && (!receiptDip || !await receiptEntryAllowed(db,shift)))
     return c.json({success:false,data:null,error:{code:'SHIFT_CLOSED',message:'Only deferred receipt dips can be added after daily readings close.'}},409);
+  if(notes?.startsWith('[CROSS_SHIFT_RECEIPT:'))return c.json({success:false,data:null,error:{code:'VALIDATION_ERROR',message:'Reserved receipt evidence marker.'}},400);
   let physicalReadingAt:string|undefined;
   let evidenceNote:string|null=null;
   if(shift.status==='CLOSED'){

@@ -465,6 +465,11 @@ fuelReceipts.patch('/fuel-receipts/:id/status', requirePermission(PERMISSIONS.FU
   const crossEvidence=await c.env.DB.prepare("SELECT 1 AS found FROM fuel_receipt_tank_lines l JOIN tank_stock_readings tr ON tr.operational_shift_id=? AND tr.tank_id=l.tank_id WHERE l.fuel_receipt_id=? AND instr(tr.notes,'[CROSS_SHIFT_RECEIPT:'||l.id||']')=1 LIMIT 1").bind(receipt.operationalShiftId,id).first();
   if(crossEvidence&&(status==='COMPLETED'||status==='CANCELLED'))return c.json({success:false,data:null,error:{code:'CROSS_SHIFT_STOCK_REVIEW_REQUIRED',message:'Cross-shift evidence is saved. Shift-wise received quantities must be reviewed and allocated before final completion; no stock has been posted.'}},409);
   if(receivingShift?.status==='CLOSED') {
+    // Check the saved timestamps as well as candidate inputs. A later correction
+    // must not erase the fact that unloading crossed the receiving shift.
+    const savedTemplate=await pumpRepo.findShiftTemplateById(receivingShift.shiftTemplateId);
+    const savedCross=[receipt.decantationStartedAt,receipt.decantationCompletedAt].some(time=>time&&(!savedTemplate||!physicalTimeInReceivingShift(receivingShift.businessDate,savedTemplate.startTime,savedTemplate.endTime,time)));
+    if(savedCross&&(status==='COMPLETED'||status==='CANCELLED'))return c.json({success:false,data:null,error:{code:'CROSS_SHIFT_STOCK_REVIEW_REQUIRED',message:'Saved unloading times cross the receiving shift. Shift-wise allocation review is required before final completion.'}},409);
     if(status==='CANCELLED' && (receipt.status==='DECANTED'||receipt.lines?.some(l=>l.postDecantReadingId)))
       return c.json({success:false,data:null,error:{code:'DECANTED_RECEIPT_CANNOT_CANCEL',message:'Physical delivery evidence exists; obtain authorized review rather than removing it from stock.'}},409);
     if(status==='DECANTED'||status==='COMPLETED'){
