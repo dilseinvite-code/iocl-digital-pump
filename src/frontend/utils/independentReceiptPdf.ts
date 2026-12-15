@@ -32,11 +32,11 @@ export async function independentReceiptPdf(records:IndependentReceiptRecord[],o
   }
   function newPage(){
     page=doc.addPage([W,H]);y=H-M;
-    rect(M,y,TW,62,pale);
+    rect(M,y,TW,56,pale);
     txt('DIGITAL OUTLET MANAGER',M+10,y-8,10,true,navy);
     txt('FUEL RECEIPT & DECANTATION RECORD',M+10,y-22,15,true,navy);
     txt('Internal receiving document - not an original IOCL invoice or official DSR posting',M+10,y-43,8,false,muted);
-    y-=70;
+    y-=62;
     for(const s of wrap(outlet+'  |  RO '+roCode,TW,10,true)){txt(s,M,y,10,true);y-=12;}
     for(const s of wrap(range+'  |  All operational event times IST',TW,8)){txt(s,M,y,8,false,muted);y-=10;}
     if(active){for(const s of wrap('TT: '+active.payload.ttNumber+'  |  Invoice: '+active.payload.invoiceNumber+'  |  '+active.status,TW,9,true)){txt(s,M,y,9,true);y-=11;}}
@@ -52,7 +52,7 @@ export async function independentReceiptPdf(records:IndependentReceiptRecord[],o
     for(let i=0;i<items.length;i+=columns){
       const cells=items.slice(i,i+columns);
       const wrapped=cells.map(([label,value])=>({label:wrap(label,w-14,7.5,true),value:wrap(show(value),w-14,9)}));
-      const h=Math.max(33,...wrapped.map(c=>12+c.label.length*9+c.value.length*11));
+      const h=Math.max(29,...wrapped.map(c=>9+c.label.length*9+c.value.length*11));
       ensure(h);
       for(let j=0;j<columns;j++){
         const x=M+j*w;rect(x,y,w,h);
@@ -66,7 +66,7 @@ export async function independentReceiptPdf(records:IndependentReceiptRecord[],o
     const ws=widths.map(w=>w*TW);
     const row=(cells:string[],head=false)=>{
       const wrapped=cells.map((c,i)=>wrap(c,ws[i]-12,8.5,head));
-      const h=Math.max(22,...wrapped.map(c=>c.length*10+10));ensure(h);
+      const h=Math.max(20,...wrapped.map(c=>c.length*10+10));ensure(h);
       let x=M;for(let i=0;i<ws.length;i++){
         rect(x,y,ws[i],h,head?pale:white);
         (wrapped[i]||[]).forEach((s,j)=>txt(s,x+6,y-5-j*10,8.5,head,head?navy:ink));x+=ws[i];
@@ -74,7 +74,7 @@ export async function independentReceiptPdf(records:IndependentReceiptRecord[],o
     };
     ensure(44);row(headers,true);
     for(const cells of rows){
-      const h=Math.max(22,...cells.map((c,i)=>wrap(c,ws[i]-12,8.5).length*10+10));
+      const h=Math.max(20,...cells.map((c,i)=>wrap(c,ws[i]-12,8.5).length*10+10));
       if(y-h<48){newPage();row(headers,true);}
       row(cells);
     }
@@ -90,7 +90,7 @@ export async function independentReceiptPdf(records:IndependentReceiptRecord[],o
       const t=r.tanks.find(t=>t.id===l.tankId);
       return [String(t?.tankNumber??l.tankId),t?.productName||'Fuel',l.quantityBasis==='INVOICE'?'Historical invoice':'Measured / verified basis',litres(l.invoiceQty)];
     }).concat([['TOTAL','','',formatMilliunits(total)+' L']]),[.13,.32,.32,.23]);
-    y-=9;
+    y-=5;
     for(const l of p.lines){
       const t=r.tanks.find(t=>t.id===l.tankId),historical=l.quantityBasis==='INVOICE';
       section('03  |  RECEIVING TANK '+(t?.tankNumber??l.tankId)+' - '+(t?.productName||'Fuel'));
@@ -105,7 +105,7 @@ export async function independentReceiptPdf(records:IndependentReceiptRecord[],o
       fields([['Quantity evidence / register reference',l.source]],1);
       section('04  |  ACTUAL DATE-WISE RECEIPT ALLOCATION');
       table(['Receipt date','Basis','Quantity (L)'],l.allocations.length?l.allocations.map(a=>[show(a.date),historical?'Invoice - provisional':'Measured basis',litres(a.qty)]):[['Not recorded','-','Not recorded']],[.30,.43,.27]);
-      y-=8;
+      y-=4;
     }
     section('05  |  DOCUMENT CONTROL & REVIEW');
     fields([['Revision',r.revision],['Reviewed at (stored timestamp)',r.reviewedAt||'Pending'],['Reviewer ID',r.reviewedBy||'Pending']],3);
