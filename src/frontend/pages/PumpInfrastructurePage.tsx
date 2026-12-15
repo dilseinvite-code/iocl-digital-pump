@@ -151,6 +151,7 @@ export const PumpInfrastructurePage: React.FC = () => {
   const [shiftTemplates, setShiftTemplates] = useState<ShiftTemplate[]>([]);
 
   const [loadingData, setLoadingData] = useState(false);
+  const [calibrationSummaryLoading, setCalibrationSummaryLoading] = useState(false);
   const [forecourtLoadedOutlet, setForecourtLoadedOutlet] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -287,6 +288,7 @@ export const PumpInfrastructurePage: React.FC = () => {
   const outletLoadSequence = useRef(0);
   const loadOutletData = async () => {
     const sequence = ++outletLoadSequence.current;
+    setCalibrationSummaryLoading(false);
     setForecourtLoadedOutlet(null);
     if (!selectedOutletId) {
       setLoadingData(false);
@@ -328,32 +330,7 @@ export const PumpInfrastructurePage: React.FC = () => {
     if (sequence !== outletLoadSequence.current) return;
     const failures: string[] = [];
     if (pRes.success && pRes.data) setOutletProducts(pRes.data); else failures.push('products');
-    if (tRes.success && tRes.data) {
-      setTanks(tRes.data);
-      if (canReadTankCalibration && tRes.data.length > 0) {
-        const calEntries = await Promise.all(tRes.data.map(async tank => {
-          const res = (await apiFetch<TankCalibrationPoint[]>(
-            `/api/v1/tanks/${tank.id}/calibration`, { cache: 'no-store' }
-          )) as any;
-          if (!res.success || !Array.isArray(res.data)) return null;
-          const pts: TankCalibrationPoint[] = res.data;
-          const chart: TankCalibrationChart | null = res.activeChart ?? res.selectedChart ?? res.charts?.[0] ?? null;
-          return { id: tank.id, pts, status: chart?.status ?? null, count: chart?.pointsCount ?? pts.length };
-        }));
-        if (sequence !== outletLoadSequence.current) return;
-        const calMap: Record<string, TankCalibrationPoint[]> = {};
-        const statusMap: Record<string, {status: TankCalibrationChart['status'] | null; pointsCount: number}> = {};
-        for (const entry of calEntries) {
-          if (!entry) continue; // failed fetch is unknown, never confirmed missing
-          calMap[entry.id] = entry.pts;
-          statusMap[entry.id] = { status: entry.status, pointsCount: entry.count };
-        }
-        setTankCalibrationByTankId(calMap);
-        setTankChartStatusByTankId(statusMap);
-      }
-    } else {
-      failures.push('tanks');
-    }
+    if (tRes.success && tRes.data) setTanks(tRes.data); else failures.push('tanks');
     if (dRes.success && dRes.data) setDispensers(dRes.data); else failures.push('dispensers');
     if (nRes.success && nRes.data) setNozzles(nRes.data); else failures.push('nozzles');
     if (diagRes.success && diagRes.data) setNozzleDiagnostics(diagRes.data);
@@ -366,7 +343,36 @@ export const PumpInfrastructurePage: React.FC = () => {
       setError(`Failed to load ${failures.join(', ')} for the selected outlet.`);
     }
 
+    // Infrastructure is usable as soon as the core topology and diagnostics arrive.
+    // Card badges need only chart metadata, not every dip-to-volume point.
     setLoadingData(false);
+    const calibrationTanks = canReadTankCalibration && tRes.success && tRes.data ? tRes.data : [];
+    if (!calibrationTanks.length) {
+      setCalibrationSummaryLoading(false);
+      return;
+    }
+    setCalibrationSummaryLoading(true);
+    try {
+      const statusMap: Record<string, {status: TankCalibrationChart['status'] | null; pointsCount: number}> = {};
+      // Bound concurrency; a slow calibration lookup must not delay the workspace.
+      for (let i=0; i<calibrationTanks.length; i+=4) {
+        if (sequence !== outletLoadSequence.current) return;
+        const entries = await Promise.all(calibrationTanks.slice(i,i+4).map(async tank => {
+          const res = await apiFetch<{activeChart: TankCalibrationChart | null; charts: TankCalibrationChart[]}>(
+            `/api/v1/tanks/${tank.id}/calibration/charts`, {cache:'no-store'}
+          );
+          if (!res.success || !res.data || !Array.isArray(res.data.charts)) return null;
+          const chart = res.data.activeChart ?? res.data.charts[0] ?? null;
+          return {id:tank.id,status:chart?.status ?? null,count:chart?.pointsCount ?? 0};
+        }));
+        if (sequence !== outletLoadSequence.current) return;
+        for (const entry of entries) if (entry) statusMap[entry.id]={status:entry.status,pointsCount:entry.count};
+        // Do not overwrite a newer chart-modal result while the background request finishes.
+        setTankChartStatusByTankId(prev=>({...statusMap,...prev}));
+      }
+    } finally {
+      if (sequence === outletLoadSequence.current) setCalibrationSummaryLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -1559,6 +1565,7 @@ export const PumpInfrastructurePage: React.FC = () => {
             <div className="ml-auto flex items-center gap-2">
               <button
                 onClick={loadOutletData}
+                disabled={loadingData}
                 className="flex items-center gap-1 text-[11px] text-[#64748B] hover:text-[#17365D] px-2 py-1 rounded bg-[#F1F5F9] border border-[#D7E0EA]"
               >
                 <RefreshCw className={`w-3 h-3 ${loadingData ? 'animate-spin text-orange-500' : ''}`} />
@@ -1750,7 +1757,7 @@ export const PumpInfrastructurePage: React.FC = () => {
             {tanks.filter(t=>showRemovedTanks||t.status!=='DECOMMISSIONED').map(t => {
               const safeFillPercent = Math.min(100, Math.round((t.safeFillCapacityLitres / t.capacityLitres) * 100));
               const summary = tankChartStatusByTankId[t.id];
-              const calStatus = getTankCardCalibrationStatus(summary, loadingData, canReadTankCalibration);
+              const calStatus = getTankCardCalibrationStatus(summary, loadingData || calibrationSummaryLoading, canReadTankCalibration);
 
               return (
                 <div key={t.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
@@ -1803,7 +1810,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 ${calStatus.badgeClass}`}
                       >
-                        {!summary && canReadTankCalibration && loadingData ? (
+                        {!summary && canReadTankCalibration && (loadingData || calibrationSummaryLoading) ? (
                           <RefreshCw className="w-3 h-3 shrink-0 animate-spin" />
                         ) : calStatus.isConfigured ? (
                           <CheckCircle className="w-3 h-3 shrink-0" />
