@@ -1,7 +1,7 @@
 import { AppDatabase } from '../../db';
 import * as schema from '../../db/schema';
 import { eq, and, isNull, gte } from 'drizzle-orm';
-import { Session } from '../../shared/types';
+import { Session, User } from '../../shared/types';
 
 export class SessionRepository {
   constructor(private db: AppDatabase) {}
@@ -67,6 +67,23 @@ export class SessionRepository {
       userAgent: s.userAgent,
       revokedAt: s.revokedAt,
     };
+  }
+
+  // One database round trip instead of separate session and account lookups.
+  // A LEFT JOIN preserves the distinction between an expired session and an inactive/missing user.
+  async findActiveSessionWithUser(tokenHash:string,nowIso:string):Promise<{session:Session;user:User|null}|null>{
+    const [row]=await this.db.select({
+      session:schema.sessions,
+      user:{
+        id:schema.users.id,empCode:schema.users.empCode,name:schema.users.name,
+        email:schema.users.email,phone:schema.users.phone,status:schema.users.status,
+        createdAt:schema.users.createdAt,updatedAt:schema.users.updatedAt,
+      }
+    }).from(schema.sessions)
+      .leftJoin(schema.users,eq(schema.sessions.userId,schema.users.id))
+      .where(and(eq(schema.sessions.tokenHash,tokenHash),isNull(schema.sessions.revokedAt),gte(schema.sessions.expiresAt,nowIso)))
+      .limit(1);
+    return row?{session:row.session,user:row.user}:null;
   }
 
   async updateLastSeen(sessionId: string, nowIso: string): Promise<void> {
