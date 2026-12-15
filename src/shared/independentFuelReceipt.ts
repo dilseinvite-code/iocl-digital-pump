@@ -5,7 +5,9 @@ const dateValid=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.
 export const istMillis=(s:string)=>/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)&&dateValid(s.slice(0,10))&&Number(s.slice(11,13))<24&&Number(s.slice(14,16))<60?Date.parse(s+':00+05:30'):NaN;
 export const validReceiptDate=dateValid;
 const qty=text(24).refine(v=>!v||(/^\d+(\.\d{1,3})?$/.test(v)&&Number.isSafeInteger(parseMilliunits(v))));
-const line=z.object({tankId:text(128).min(1),invoiceQty:qty,preDip:qty,preWater:qty,preAt:text(16),postDip:qty,postWater:qty,postAt:text(16),density:qty,invoiceDensity:qty,temperature:text(24),receivedQty:qty,source:text(300),allocations:z.array(z.object({date:text(10),qty})).max(31)});
+export const HISTORICAL_INVOICE_BASIS_THROUGH='2026-12-15';
+export const historicalInvoiceBasisAllowed=(arrivalAt:string)=>arrivalAt.slice(0,10)>='2026-12-01'&&arrivalAt.slice(0,10)<=HISTORICAL_INVOICE_BASIS_THROUGH;
+const line=z.object({quantityBasis:z.enum(['MEASURED','INVOICE']).optional(),missingDipReason:text(500).optional(),tankId:text(128).min(1),invoiceQty:qty,preDip:qty,preWater:qty,preAt:text(16),postDip:qty,postWater:qty,postAt:text(16),density:qty,invoiceDensity:qty,temperature:text(24),receivedQty:qty,source:text(300),allocations:z.array(z.object({date:text(10),qty})).max(31)});
 export const independentReceiptSchema=z.object({ttNumber:text(64).min(1),invoiceNumber:text(128).min(1),invoiceDate:text(10).refine(dateValid),arrivalAt:text(16).refine(v=>Number.isFinite(istMillis(v))),startAt:text(16),endAt:text(16),seal:z.enum(['INTACT','EXCEPTION','UNKNOWN']),sealNote:text(500),remarks:text(1000),lines:z.array(line).min(1).max(16)});
 export type IndependentReceiptInput=z.infer<typeof independentReceiptSchema>;
 export type IndependentLine=IndependentReceiptInput['lines'][number];
@@ -25,15 +27,21 @@ export function independentReceiptError(v:IndependentReceiptInput,review:boolean
     if(l.preDip&&l.preWater&&parseMilliunits(l.preWater)>parseMilliunits(l.preDip)||l.postDip&&l.postWater&&parseMilliunits(l.postWater)>parseMilliunits(l.postDip))return 'Water dip cannot exceed product dip.';
     if(l.preAt&&l.postAt&&istMillis(l.postAt)<=istMillis(l.preAt))return 'POST dip must be after PRE dip.';
     if(!review)continue;
-    if(![l.preDip,l.preWater,l.preAt,l.postDip,l.postWater,l.postAt,l.density,l.invoiceDensity,l.temperature,l.receivedQty,l.source].every(Boolean)||!/^[-]?\d+(\.\d{1,3})?$/.test(l.temperature)||parseMilliunits(l.density)<=0||parseMilliunits(l.invoiceDensity)<=0||parseMilliunits(l.receivedQty)<=0)return 'Complete actual dips, quality, verified received litres and quantity evidence for every tank.';
-    if(istMillis(l.preAt)>istMillis(v.endAt)||istMillis(l.postAt)<istMillis(v.startAt))return 'Tank readings do not overlap the actual unloading interval.';
+    const invoiceBasis=l.quantityBasis==='INVOICE';
+    if(invoiceBasis){
+      if(!historicalInvoiceBasisAllowed(v.arrivalAt)||v.endAt.slice(0,10)>HISTORICAL_INVOICE_BASIS_THROUGH)return 'Invoice basis is restricted to historical unloading through 15 December 2026.';
+      if(!l.missingDipReason||l.missingDipReason.trim().length<10||!l.source)return 'Enter the missing dip reason and delivery evidence/reference for invoice basis.';
+      if(l.receivedQty)return 'Leave verified received quantity blank for invoice basis; do not represent invoice litres as measured.';
+      if([l.preDip,l.preWater,l.preAt,l.postDip,l.postWater,l.postAt].every(Boolean))return 'Complete dip evidence is available; use measured basis after verification.';
+    }else if(![l.preDip,l.preWater,l.preAt,l.postDip,l.postWater,l.postAt,l.density,l.invoiceDensity,l.temperature,l.receivedQty,l.source].every(Boolean)||!/^[-]?\d+(\.\d{1,3})?$/.test(l.temperature)||parseMilliunits(l.density)<=0||parseMilliunits(l.invoiceDensity)<=0||parseMilliunits(l.receivedQty)<=0)return 'Complete actual dips, quality, verified received litres and quantity evidence for every tank.';
+    if((l.preAt&&istMillis(l.preAt)>istMillis(v.endAt))||(l.postAt&&istMillis(l.postAt)<istMillis(v.startAt)))return 'Tank readings do not overlap the actual unloading interval.';
     if(!l.allocations.length||new Set(l.allocations.map(a=>a.date)).size!==l.allocations.length)return 'Enter unique actual receipt dates and quantities for every tank.';
     let total=0;
     for(const a of l.allocations){
       if(!dateValid(a.date)||a.date<v.startAt.slice(0,10)||a.date>v.endAt.slice(0,10)||!a.qty||parseMilliunits(a.qty)<=0)return 'Receipt allocation dates must be inside the actual unloading period, with positive litres.';
       total+=parseMilliunits(a.qty);
     }
-    if(!Number.isSafeInteger(total)||total!==parseMilliunits(l.receivedQty))return 'Date allocation total must match verified received litres for each tank.';
+    if(!Number.isSafeInteger(total)||total!==parseMilliunits(invoiceBasis?l.invoiceQty:l.receivedQty))return 'Date allocation total must match the selected quantity basis for each tank.';
   }
   return null;
 }

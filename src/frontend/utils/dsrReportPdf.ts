@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont, type RGB }
 import type { DailyFuelSummary } from '../../shared/types';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
 import { formatPaiseToMoney } from '../../shared/financialUtils';
+import { provisionalIndependentDsrRows } from './dailyReadingPresentation';
 import { formatMilliunits } from '../../shared/precision';
 import { dsrPeriodProducts, dsrProductColumns } from './dsrReport';
 import { DSR_LOGO_PNG_BASE64 } from './dsrLogoPng';
@@ -326,8 +327,16 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     activeDay=undefined;
     const heading='Independent incoming fuel | Separate ledger';
     start(heading);
-    note('Reviewed independent actual receipt-date allocations. Not included in official stock totals. Do not count a receipt twice.',heading,amber);
+    note('Reviewed receipt-date allocations may include historical invoice basis. Not included in official stock totals. Do not count a receipt twice.',heading,amber);
     table({title:'Reviewed independent incoming evidence',headers:['Actual receipt date','Product','Reviewed incoming (L)'],rows:report.days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>({cells:[d.businessDate,p.productName,savedQuantity(p.quantityMilliunits)]})):[{cells:[d.businessDate,'No reviewed independent entries','0.000']}]):[{cells:[d.businessDate,'Evidence unavailable','Not recorded']}]),weights:[1.2,2,1.3],numeric:[2],heading});
+  }
+  const provisionalRows=provisionalIndependentDsrRows(report.days);
+  if(provisionalRows.length){
+    activeDay=undefined;
+    const heading='Provisional combined stock gain / loss';
+    start(heading);
+    note('Opening + completed legacy receipts + reviewed independent receipts - net sales. Physical closing minus book closing gives provisional gain/loss. Pending receipts are excluded. Not an official stock posting.',heading,amber);
+    table({title:'Provisional combined DSR (litres)',headers:['Date','Product','Independent (L)','Combined receipts (L)','Book close (L)','Gain/loss (L)','Evidence'],rows:provisionalRows.map(cells=>({cells})),weights:[1.15,1.6,1,1.15,1,1,1.7],numeric:[2,3,4,5],heading});
   }
   const pages=pdf.getPages();
   pages.forEach((p,i)=>{

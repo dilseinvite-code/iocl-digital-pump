@@ -73,3 +73,38 @@ export function getTankSaveErrorGuidance(error?: { code?: string; message?: stri
   }
   return original || 'Could not save tank readings. Refresh and try again.';
 }
+
+/** Read-only provisional DSR supplement. The API excludes independent records
+ * matched to completed legacy invoices. Never post these quantities to stock. */
+export function provisionalIndependentDsrRows(days:DailyFuelSummary[]):string[][] {
+  const rows:string[][]=[];
+  const totals=new Map<string,{name:string;receipts:number;variance:number;covered:number;expected:number;invoice:number}>();
+  const selected=days.filter(d=>d.businessDate>='2026-12-01');
+  if(!selected.some(d=>d.independentIncoming?.status==='AVAILABLE'&&d.independentIncoming.byProduct.some(p=>p.quantityMilliunits>0)))return rows;
+  const fmt=(n:number)=>formatMilliunits(n);
+  for(const d of selected){
+    const ledger=d.independentIncoming;
+    const products=new Map(d.byProduct.filter(p=>p.unit==='LITRE').map(p=>[p.productId,p]));
+    const ids=new Set([...products.keys(),...(ledger?.byProduct||[]).map(p=>p.productId)]);
+    for(const id of ids){
+      const p=products.get(id),incoming=ledger?.byProduct.find(x=>x.productId===id);
+      const name=p?.productName||incoming?.productName||id;
+      const known=ledger?.status==='AVAILABLE';
+      const independent=known?(incoming?.quantityMilliunits||0):null;
+      const invoice=incoming?.invoiceBasisMilliunits||0;
+      const legacy=p&&isDsrMetricRecorded(p,'receipts')?p.receiptsMilliunits:null;
+      const received=independent!==null&&legacy!==null?legacy+independent:null;
+      // Require real boundary readings and all meter pairs, not merely zero-valued aggregates.
+      const hasDips=!!p&&p.tankReadings.some(t=>t.readingType==='OPENING')&&p.tankReadings.some(t=>t.readingType==='CLOSING');
+      const complete=!!p&&hasDips&&p.nozzleReadings.length>0&&p.nozzleReadings.every(n=>n.openingTotalizerMilliunits!==null&&n.closingTotalizerMilliunits!==null)&&isDsrMetricRecorded(p,'variance');
+      const book=complete&&received!==null&&p?p.openingStockMilliunits+received-p.netSalesMilliunits:null;
+      const variance=book!==null&&p?p.physicalClosingMilliunits-book:null;
+      const a=totals.get(id)||{name,receipts:0,variance:0,covered:0,expected:0,invoice:0};
+      a.expected++;a.invoice+=invoice;if(received!==null)a.receipts+=received;
+      if(variance!==null){a.covered++;a.variance+=variance;}totals.set(id,a);
+      rows.push([d.businessDate,name,independent===null?'Not recorded':fmt(independent),received===null?'Not recorded':fmt(received),book===null?'Not recorded':fmt(book),variance===null?'Not recorded':(variance>0?'+':'')+fmt(variance),invoice>0?'Includes invoice basis':'Reviewed quantities only']);
+    }
+  }
+  if(selected.length>1)for(const a of totals.values())rows.push(['Period subtotal',a.name,'-', '-', '-',a.covered?(a.variance>0?'+':'')+fmt(a.variance):'Not recorded',a.covered+'/'+selected.length+' days; '+(a.invoice?'includes invoice basis':'reviewed quantities only')]);
+  return rows;
+}

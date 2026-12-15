@@ -10,6 +10,8 @@ import * as schema from '../src/db/schema';
 import {emptyIndependentLine,independentReceiptError,independentReceiptSchema,type IndependentReceiptInput} from '../src/shared/independentFuelReceipt';
 import {independentReceiptPdf} from '../src/frontend/utils/independentReceiptPdf';
 import {PDFDocument} from 'pdf-lib';
+import {provisionalIndependentDsrRows} from '../src/frontend/utils/dailyReadingPresentation';
+import type {DailyFuelSummary} from '../src/shared/types';
 describe('Independent fuel receipt document register',()=>{
  let db:ReturnType<typeof createLocalD1Database>,file:string,token:string;
  const base='/api/v1/outlets/ro-1001/independent-fuel-receipts';
@@ -140,4 +142,18 @@ describe('Independent fuel receipt document register',()=>{
    const duplicate=data();duplicate.lines[0].allocations[1].date='2026-10-15';expect(independentReceiptError(duplicate,true,now)).toContain('unique');
    expect(independentReceiptError(valid,true,Date.parse('2026-10-14T00:00:00Z'))).toContain('future');
  });
+});
+
+describe('Historical invoice basis',()=>{
+ const d=():IndependentReceiptInput=>({ttNumber:'TT-1',invoiceNumber:'INV-1',invoiceDate:'2026-12-01',arrivalAt:'2026-12-01T20:30',startAt:'2026-12-01T20:45',endAt:'2026-12-01T21:10',seal:'INTACT',sealNote:'',remarks:'',lines:[{...emptyIndependentLine(),tankId:'tank-ro1-1',invoiceQty:'8100',quantityBasis:'INVOICE',missingDipReason:'Historical dips unavailable',source:'Original invoice and delivery register',allocations:[{date:'2026-12-01',qty:'8100'}]}]});
+ const now=Date.parse('2026-12-20T00:00:00Z');
+ it('accepts historical invoice evidence without fabricating dips or measured quantity',()=>{const v=d();expect(independentReceiptError(independentReceiptSchema.parse(v),true,now)).toBeNull();});
+ it('rejects false measured quantities, missing reason, and mismatched allocations',()=>{let v=d();v.lines[0].receivedQty='8100';expect(independentReceiptError(v,true,now)).not.toBeNull();v=d();v.lines[0].missingDipReason='';expect(independentReceiptError(v,true,now)).not.toBeNull();v=d();v.lines[0].allocations[0].qty='8099';expect(independentReceiptError(v,true,now)).not.toBeNull();});
+ it('does not relax the standard measured review or allow future regular receipts to use the historical exception',()=>{let v=d();v.lines[0].quantityBasis='MEASURED';expect(independentReceiptError(v,true,now)).not.toBeNull();v=d();v.arrivalAt='2026-12-16T20:30';v.startAt='2026-12-16T20:45';v.endAt='2026-12-16T21:10';v.lines[0].allocations[0].date='2026-12-16';expect(independentReceiptError(v,true,now)).not.toBeNull();});
+});
+
+describe('Provisional combined DSR',()=>{
+ const day=()=>({businessDate:'2026-12-01',independentIncoming:{status:'AVAILABLE',reviewedReceiptCount:1,byProduct:[{productId:'prod-ms',productName:'Petrol',quantityMilliunits:8100000,invoiceBasisMilliunits:8100000}]},byProduct:[{productId:'prod-ms',productName:'Petrol',unit:'LITRE',status:'COMPLETE',missingFields:[],receiptsMilliunits:0,openingStockMilliunits:5000000,netSalesMilliunits:3000000,physicalClosingMilliunits:10080000,tankReadings:[{readingType:'OPENING'},{readingType:'CLOSING'}],nozzleReadings:[{openingTotalizerMilliunits:0,closingTotalizerMilliunits:3000000}]}]}) as unknown as DailyFuelSummary;
+ it('computes invoice-basis daily variance from shift readings without modifying the official summary',()=>{const d=day();const rows=provisionalIndependentDsrRows([d]);expect(rows[0]).toEqual(['2026-12-01','Petrol','8100.000','8100.000','10100.000','-20.000','Includes invoice basis']);expect(d.byProduct[0].receiptsMilliunits).toBe(0);});
+ it('does not show gain/loss when a closing dip or meter is missing',()=>{let d=day();d.byProduct[0].missingFields=['No closing tank reading'];expect(provisionalIndependentDsrRows([d])[0][5]).toBe('Not recorded');d=day();d.byProduct[0].nozzleReadings[0].closingTotalizerMilliunits=null;expect(provisionalIndependentDsrRows([d])[0][5]).toBe('Not recorded');});
 });
