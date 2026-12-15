@@ -2905,7 +2905,7 @@ export interface DailyFuelSummary {
   /** Subset of missingFields pertaining to final receipt/stock review, not shift closure. */
   separateStockReviewWarnings?: string[];
   /** Reviewed independent incoming evidence; separate from official stock totals until cutover. */
-  independentIncoming?: {status:'AVAILABLE'|'UNAVAILABLE';byProduct:Array<{productId:string;productName:string;quantityMilliunits:number}>;reviewedReceiptCount:number};
+  independentIncoming?: {status:'AVAILABLE'|'UNAVAILABLE';byProduct:Array<{productId:string;productName:string;quantityMilliunits:number;invoiceBasisMilliunits?:number}>;reviewedReceiptCount:number};
   cng?: CngDailyDsr;
   deferredShiftClosureAvailable?: boolean;
   deferredReceiptClosureAvailable?: boolean;
