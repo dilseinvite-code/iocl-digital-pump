@@ -141,3 +141,11 @@ describe('Independent fuel receipt document register',()=>{
    expect(independentReceiptError(valid,true,Date.parse('2026-10-14T00:00:00Z'))).toContain('future');
  });
 });
+
+describe('Historical invoice basis',()=>{
+ const d=():IndependentReceiptInput=>({ttNumber:'TT-1',invoiceNumber:'INV-1',invoiceDate:'2026-12-01',arrivalAt:'2026-12-01T20:30',startAt:'2026-12-01T20:45',endAt:'2026-12-01T21:10',seal:'INTACT',sealNote:'',remarks:'',lines:[{...emptyIndependentLine(),tankId:'tank-ro1-1',invoiceQty:'8100',quantityBasis:'INVOICE',missingDipReason:'Historical dips unavailable',source:'Original invoice and delivery register',allocations:[{date:'2026-12-01',qty:'8100'}]}]});
+ const now=Date.parse('2026-12-20T00:00:00Z');
+ it('accepts historical invoice evidence without fabricating dips or measured quantity',()=>{const v=d();expect(independentReceiptError(independentReceiptSchema.parse(v),true,now)).toBeNull();});
+ it('rejects false measured quantities, missing reason, and mismatched allocations',()=>{let v=d();v.lines[0].receivedQty='8100';expect(independentReceiptError(v,true,now)).not.toBeNull();v=d();v.lines[0].missingDipReason='';expect(independentReceiptError(v,true,now)).not.toBeNull();v=d();v.lines[0].allocations[0].qty='8099';expect(independentReceiptError(v,true,now)).not.toBeNull();});
+ it('does not relax the standard measured review or allow future regular receipts to use the historical exception',()=>{let v=d();v.lines[0].quantityBasis='MEASURED';expect(independentReceiptError(v,true,now)).not.toBeNull();v=d();v.arrivalAt='2026-12-16T20:30';v.startAt='2026-12-16T20:45';v.endAt='2026-12-16T21:10';v.lines[0].allocations[0].date='2026-12-16';expect(independentReceiptError(v,true,now)).not.toBeNull();});
+});
