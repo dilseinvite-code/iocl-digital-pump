@@ -139,7 +139,9 @@ export async function apiFetch<T = unknown>(
   }
 
   const fetchPromise = (async (): Promise<ApiResponse<T>> => {
-    const defaultHeaders: Record<string, string> = isFormData
+    // A bodyless GET/HEAD has no JSON body. Do not force a cross-origin preflight
+    // merely because of Content-Type. Explicit caller headers still take precedence.
+    const defaultHeaders: Record<string, string> = isFormData || ((method === 'GET' || method === 'HEAD') && options.body == null)
       ? {}
       : { 'Content-Type': 'application/json' };
 

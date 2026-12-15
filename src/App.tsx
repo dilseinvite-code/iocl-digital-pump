@@ -1,36 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { AuthProvider, useAuth } from './frontend/context/AuthContext';
 import { ActiveOutletProvider, useActiveOutlet } from './frontend/context/ActiveOutletContext';
 import { ShiftWorkbenchProvider } from './frontend/context/ShiftWorkbenchContext';
 import { LoginPage } from './frontend/pages/LoginPage';
-import { PublicFuelPage } from './frontend/pages/PublicFuelPage';
+const PublicFuelPage = lazy(() => import('./frontend/pages/PublicFuelPage').then(m => ({ default: m.PublicFuelPage })));
 import { DashboardShell } from './frontend/components/layout/DashboardShell';
-import { DashboardPage } from './frontend/pages/DashboardPage';
-import { OutletsPage } from './frontend/pages/OutletsPage';
-import { UsersPage } from './frontend/pages/UsersPage';
-import { ScopesPage } from './frontend/pages/ScopesPage';
-import { HierarchyPage } from './frontend/pages/HierarchyPage';
-import { RbacPage } from './frontend/pages/RbacPage';
-import { AuditPage } from './frontend/pages/AuditPage';
-import { DocumentsPage } from './frontend/pages/DocumentsPage';
-import { ProductsPage } from './frontend/pages/ProductsPage';
-import { PumpInfrastructurePage } from './frontend/pages/PumpInfrastructurePage';
-import { IndependentFuelReceiptPage } from './frontend/pages/IndependentFuelReceiptPage';
-import { StockOperationsPage } from './frontend/pages/StockOperationsPage';
-import { CngOperationsPage } from './frontend/pages/CngOperationsPage';
-import { FinancialOperationsPage } from './frontend/pages/FinancialOperationsPage';
-import { LubeOperationsPage } from './frontend/pages/LubeOperationsPage';
-import { EquipmentOperationsPage } from './frontend/pages/EquipmentOperationsPage';
-import { UtilitiesOperationsPage } from './frontend/pages/UtilitiesOperationsPage';
-import { MunicipalTaxesPage } from './frontend/pages/MunicipalTaxesPage';
-import { NfrOperationsPage } from './frontend/pages/NfrOperationsPage';
-import { PayrollPage } from './frontend/pages/PayrollPage';
-import { WorkforceOperationsPage } from './frontend/pages/WorkforceOperationsPage';
-import { OrganizationMastersPage } from './frontend/pages/OrganizationMastersPage';
-import { ReportsPage } from './frontend/pages/ReportsPage';
-import { DsrReportsPage } from './frontend/pages/DsrReportsPage';
-import { BusinessDateProgressPage } from './frontend/pages/BusinessDateProgressPage';
-import { DailyOperationsPage } from './frontend/pages/DailyOperationsPage';
+const DashboardPage = lazy(() => import('./frontend/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const OutletsPage = lazy(() => import('./frontend/pages/OutletsPage').then(m => ({ default: m.OutletsPage })));
+const UsersPage = lazy(() => import('./frontend/pages/UsersPage').then(m => ({ default: m.UsersPage })));
+const ScopesPage = lazy(() => import('./frontend/pages/ScopesPage').then(m => ({ default: m.ScopesPage })));
+const HierarchyPage = lazy(() => import('./frontend/pages/HierarchyPage').then(m => ({ default: m.HierarchyPage })));
+const RbacPage = lazy(() => import('./frontend/pages/RbacPage').then(m => ({ default: m.RbacPage })));
+const AuditPage = lazy(() => import('./frontend/pages/AuditPage').then(m => ({ default: m.AuditPage })));
+const DocumentsPage = lazy(() => import('./frontend/pages/DocumentsPage').then(m => ({ default: m.DocumentsPage })));
+const ProductsPage = lazy(() => import('./frontend/pages/ProductsPage').then(m => ({ default: m.ProductsPage })));
+const PumpInfrastructurePage = lazy(() => import('./frontend/pages/PumpInfrastructurePage').then(m => ({ default: m.PumpInfrastructurePage })));
+const IndependentFuelReceiptPage = lazy(() => import('./frontend/pages/IndependentFuelReceiptPage').then(m => ({ default: m.IndependentFuelReceiptPage })));
+const StockOperationsPage = lazy(() => import('./frontend/pages/StockOperationsPage').then(m => ({ default: m.StockOperationsPage })));
+const CngOperationsPage = lazy(() => import('./frontend/pages/CngOperationsPage').then(m => ({ default: m.CngOperationsPage })));
+const FinancialOperationsPage = lazy(() => import('./frontend/pages/FinancialOperationsPage').then(m => ({ default: m.FinancialOperationsPage })));
+const LubeOperationsPage = lazy(() => import('./frontend/pages/LubeOperationsPage').then(m => ({ default: m.LubeOperationsPage })));
+const EquipmentOperationsPage = lazy(() => import('./frontend/pages/EquipmentOperationsPage').then(m => ({ default: m.EquipmentOperationsPage })));
+const UtilitiesOperationsPage = lazy(() => import('./frontend/pages/UtilitiesOperationsPage').then(m => ({ default: m.UtilitiesOperationsPage })));
+const MunicipalTaxesPage = lazy(() => import('./frontend/pages/MunicipalTaxesPage').then(m => ({ default: m.MunicipalTaxesPage })));
+const NfrOperationsPage = lazy(() => import('./frontend/pages/NfrOperationsPage').then(m => ({ default: m.NfrOperationsPage })));
+const PayrollPage = lazy(() => import('./frontend/pages/PayrollPage').then(m => ({ default: m.PayrollPage })));
+const WorkforceOperationsPage = lazy(() => import('./frontend/pages/WorkforceOperationsPage').then(m => ({ default: m.WorkforceOperationsPage })));
+const OrganizationMastersPage = lazy(() => import('./frontend/pages/OrganizationMastersPage').then(m => ({ default: m.OrganizationMastersPage })));
+const ReportsPage = lazy(() => import('./frontend/pages/ReportsPage').then(m => ({ default: m.ReportsPage })));
+const DsrReportsPage = lazy(() => import('./frontend/pages/DsrReportsPage').then(m => ({ default: m.DsrReportsPage })));
+const BusinessDateProgressPage = lazy(() => import('./frontend/pages/BusinessDateProgressPage').then(m => ({ default: m.BusinessDateProgressPage })));
+const DailyOperationsPage = lazy(() => import('./frontend/pages/DailyOperationsPage').then(m => ({ default: m.DailyOperationsPage })));
 import { PERMISSIONS } from './shared/constants';
 
 const ROUTE_TAB_MAP: Record<string, string> = {
@@ -106,7 +106,7 @@ function MainAppContent() {
     }
   }, []);
 
-  const handleSetActiveTab = (tab: string) => {
+  const handleSetActiveTab = useCallback((tab: string) => {
     setActiveTab(tab);
     if (typeof window !== 'undefined') {
       const targetPath = TAB_ROUTE_MAP[tab] || '/dashboard';
@@ -114,7 +114,7 @@ function MainAppContent() {
         window.history.pushState({}, '', targetPath);
       }
     }
-  };
+  }, []);
 
   // Enforce RBAC navigation check for direct deep links
   useEffect(() => {
@@ -177,6 +177,7 @@ function MainAppContent() {
     <ActiveOutletProvider key={userCtx.user.id}>
       <ShiftWorkbenchProvider onNavigate={handleSetActiveTab}>
       <DashboardShell activeTab={activeTab} setActiveTab={handleSetActiveTab}>
+        <Suspense fallback={<div role="status" className="p-5 text-sm text-slate-600">Loading workspace…</div>}>
         {activeTab === 'dashboard' && <DashboardPage onNavigate={handleSetActiveTab} />}
         {activeTab === 'date-progress' && <OutletScopedPage><BusinessDateProgressPage onNavigate={handleSetActiveTab}/></OutletScopedPage>}
         {activeTab === 'daily-ops' && <OutletScopedPage><DailyOperationsPage onNavigate={handleSetActiveTab} /></OutletScopedPage>}
@@ -204,6 +205,7 @@ function MainAppContent() {
         {activeTab === 'rbac' && <RbacPage />}
         {activeTab === 'audit' && <AuditPage />}
         {activeTab === 'documents' && <OutletScopedPage><DocumentsPage /></OutletScopedPage>}
+        </Suspense>
       </DashboardShell>
       </ShiftWorkbenchProvider>
     </ActiveOutletProvider>

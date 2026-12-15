@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { UserContext, RoleCode, PermissionCode } from '../../shared/types';
 import { apiFetch, setAuthToken, clearApiCache } from '../services/api';
 
@@ -101,15 +101,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUserCtx(null);
   };
 
-  const hasPermission = (perm: PermissionCode): boolean => {
+  const hasPermission = useCallback((perm: PermissionCode): boolean => {
     if (!userCtx) return false;
     return userCtx.isGlobalAdmin || userCtx.permissions.includes(perm);
-  };
+  }, [userCtx]);
 
-  const hasRole = (role: RoleCode): boolean => {
+  const hasRole = useCallback((role: RoleCode): boolean => {
     if (!userCtx) return false;
     return userCtx.isGlobalAdmin || userCtx.roles.includes(role);
-  };
+  }, [userCtx]);
 
   return (
     <AuthContext.Provider
