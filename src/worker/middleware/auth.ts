@@ -88,8 +88,8 @@ export async function requireAuth(c: AppContext, next: Next) {
   const tokenHash = await hashToken(sessionToken);
   const nowIso = new Date().toISOString();
 
-  const session = await sessionRepo.findActiveSessionByTokenHash(tokenHash, nowIso);
-  if (!session) {
+  const identity = await sessionRepo.findActiveSessionWithUser(tokenHash, nowIso);
+  if (!identity) {
     finishAuth();
     return c.json({
       success: false,
@@ -98,7 +98,7 @@ export async function requireAuth(c: AppContext, next: Next) {
     }, 401);
   }
 
-  const user = await userRepo.findById(session.userId);
+  const { session, user } = identity;
   if (!user || user.status !== 'ACTIVE') {
     finishAuth();
     return c.json({
@@ -109,9 +109,8 @@ export async function requireAuth(c: AppContext, next: Next) {
   }
 
   // Parallelize roles, permissions, scopes, and active outlet assignments in a single concurrent batch
-  const [roles, permissions, rawScopes, rawOutletAssignments] = await Promise.all([
-    userRepo.getUserRoles(user.id),
-    userRepo.getUserPermissions(user.id),
+  const [{roles,permissions}, rawScopes, rawOutletAssignments] = await Promise.all([
+    userRepo.getUserRolesAndPermissions(user.id),
     scopeRepo.getUserScopes(user.id),
     outletRepo.getUserOutletAssignments(user.id),
   ]);
