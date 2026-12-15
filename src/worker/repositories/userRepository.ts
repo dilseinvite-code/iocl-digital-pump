@@ -1,6 +1,6 @@
 import { AppDatabase } from '../../db';
 import * as schema from '../../db/schema';
-import { eq, inArray, and } from 'drizzle-orm';
+import { eq, inArray, and, sql } from 'drizzle-orm';
 import { User, RoleCode, PermissionCode } from '../../shared/types';
 
 export class UserRepository {
@@ -156,6 +156,30 @@ export class UserRepository {
       createdAt: string;
       updatedAt: string;
     }>;
+  }
+
+  // Auth path: retrieve roles, inherited grants and explicit overrides in a
+  // single SQL statement. No permissions are cached across requests.
+  async getUserRolesAndPermissions(userId:string):Promise<{roles:RoleCode[];permissions:PermissionCode[]}>{
+    const rows=await this.db.all<{kind:'ROLE'|'INHERITED'|'OVERRIDE';code:string;effect:string|null}>(sql`
+      SELECT 'ROLE' AS kind,r.code AS code,NULL AS effect
+      FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=${userId}
+      UNION ALL
+      SELECT 'INHERITED',p.code,NULL
+      FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id
+      JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=${userId}
+      UNION ALL
+      SELECT 'OVERRIDE',p.code,upo.effect
+      FROM user_permission_overrides upo JOIN permissions p ON p.id=upo.permission_id WHERE upo.user_id=${userId}
+    `);
+    const roles=rows.filter(r=>r.kind==='ROLE').map(r=>r.code as RoleCode);
+    const effective=new Set<PermissionCode>(rows.filter(r=>r.kind==='INHERITED').map(r=>r.code as PermissionCode));
+    for(const row of rows){
+      if(row.kind!=='OVERRIDE')continue;
+      if(row.effect==='ALLOW')effective.add(row.code as PermissionCode);
+      else if(row.effect==='DENY')effective.delete(row.code as PermissionCode);
+    }
+    return {roles,permissions:[...effective]};
   }
 
   async getUserPermissions(userId: string): Promise<PermissionCode[]> {

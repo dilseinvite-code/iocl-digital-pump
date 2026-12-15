@@ -3,6 +3,9 @@ import app from '../src/worker/app';
 import { createLocalD1Database } from '../src/db/localD1';
 import { getDb } from '../src/db';
 import { seedDatabase } from '../src/db/seed';
+import { UserRepository } from '../src/worker/repositories/userRepository';
+import { SessionRepository } from '../src/worker/repositories/sessionRepository';
+import { hashToken } from '../src/worker/middleware/auth';
 import fs from 'fs';
 import {
   apiFetch,
@@ -61,6 +64,35 @@ describe('Performance Hardening & Instrumentation Suite', () => {
     } catch (e) {}
 
     clearApiCache();
+  });
+
+  it('combined authentication lookup preserves fresh role, override and session semantics', async () => {
+    const db=getDb(localD1),users=new UserRepository(db),sessions=new SessionRepository(db);
+    const user=await users.findByEmail('admin@iocl.in');
+    expect(user).not.toBeNull();
+    const id=user!.id;
+    const compare=async()=>{
+      const combined=await users.getUserRolesAndPermissions(id);
+      expect([...combined.roles].sort()).toEqual([...(await users.getUserRoles(id))].sort());
+      expect([...combined.permissions].sort()).toEqual([...(await users.getUserPermissions(id))].sort());
+      return combined;
+    };
+    const before=await compare();
+    const permission=await users.getPermissionByCode(before.permissions[0]);
+    expect(permission).not.toBeNull();
+    await users.setUserPermissionOverride({userId:id,permissionId:permission!.id,effect:'DENY',assignedByUserId:id});
+    expect((await compare()).permissions).not.toContain(before.permissions[0]);
+    await users.setUserPermissionOverride({userId:id,permissionId:permission!.id,effect:'ALLOW',assignedByUserId:id});
+    expect((await compare()).permissions).toContain(before.permissions[0]);
+    const tokenHash=await hashToken('performance-fixture-token');
+    const now=new Date().toISOString();
+    await sessions.createSession({id:'perf-fixture-session',userId:id,tokenHash,createdAt:now,lastSeenAt:now,expiresAt:'2099-01-01T00:00:00.000Z'});
+    const identity=await sessions.findActiveSessionWithUser(tokenHash,now);
+    expect(identity?.user).toEqual(user);
+    expect(identity?.session).toEqual(await sessions.findActiveSessionByTokenHash(tokenHash,now));
+    expect(await sessions.findActiveSessionWithUser(tokenHash,'2100-01-01T00:00:00.000Z')).toBeNull();
+    await sessions.revokeSession(tokenHash,now);
+    expect(await sessions.findActiveSessionWithUser(tokenHash,now)).toBeNull();
   });
 
   it('1. Backend emits Server-Timing header without leaking SQL queries or table details', async () => {
