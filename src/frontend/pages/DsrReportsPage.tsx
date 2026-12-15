@@ -9,6 +9,7 @@ import type { DailyFuelSummary, OperationalShift } from '../../shared/types';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
 import { getLocalDateInputValue, getLocalMonthInputValue } from '../../shared/utils/dateUtils';
 import { formatPaiseToMoney } from '../../shared/financialUtils';
+import { provisionalIndependentDsrRows } from '../utils/dailyReadingPresentation';
 import { formatMilliunits } from '../../shared/precision';
 import { dsrDates, dsrPeriodProducts, dsrProductColumns, dsrProductValues, type DsrPeriod } from '../utils/dsrReport';
 import { consolidateDsr, periodProductCells, periodProductHeaders, periodQuantity, type DsrReportFormat } from '../utils/dsrConsolidated';
@@ -230,7 +231,8 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
           </details>;
         })}
       </section>
-      {days.some(d=>d.independentIncoming)&&<section className="ops-panel p-4 space-y-3"><SectionTitle title="Independent incoming fuel — separate ledger" description="Reviewed actual receipt-date quantities, not yet included in official stock totals. Do not count them twice."/><QuantityTable label="Independent incoming fuel" minWidth={500} headers={['Actual receipt date','Product','Reviewed incoming (L)']} rows={days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>[d.businessDate,p.productName,formatMilliunits(p.quantityMilliunits)]):[[d.businessDate,'No reviewed independent entries','0.000']]):[[d.businessDate,'Evidence unavailable','Not recorded']])}/></section>}
+      {days.some(d=>d.independentIncoming)&&<section className="ops-panel p-4 space-y-3"><SectionTitle title="Independent incoming fuel — separate ledger" description="Reviewed receipt-date quantities (may include historical invoice basis), not included in official stock totals. Do not count them twice."/><QuantityTable label="Independent incoming fuel" minWidth={500} headers={['Actual receipt date','Product','Reviewed incoming (L)']} rows={days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>[d.businessDate,p.productName,formatMilliunits(p.quantityMilliunits)]):[[d.businessDate,'No reviewed independent entries','0.000']]):[[d.businessDate,'Evidence unavailable','Not recorded']])}/></section>}
+      {provisionalIndependentDsrRows(days).length>0&&<section className="ops-panel p-4 space-y-3"><SectionTitle title="Provisional combined stock gain / loss" description="Read-only calculation from opening and closing dips, net sales, completed legacy receipts and reviewed independent receipts. Not official stock posting. Missing measurements remain unrecorded; pending receipts are excluded."/><QuantityTable label="Provisional combined DSR" headers={['Date','Product','Independent (L)','Combined receipts (L)','Book close (L)','Gain / loss (L)','Evidence']} rows={provisionalIndependentDsrRows(days)} varianceColumn={5}/></section>}
       <div className="flex items-start gap-2 px-1 text-xs text-slate-600"><ShieldCheck size={15} className="shrink-0 text-[#195c9d]"/><p>Retrieved {formatDsrIst(retrievedAt)}. This report reflects currently saved operational data, not an immutable historical snapshot. Operational completeness does not certify collections or final shift closure. No data is written.</p></div>
     </>}
   </div>;
