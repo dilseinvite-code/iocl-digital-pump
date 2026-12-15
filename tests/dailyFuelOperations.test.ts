@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { createLocalD1Database } from '../src/db/localD1';
@@ -6,6 +6,7 @@ import { getDb } from '../src/db';
 import { seedDatabase } from '../src/db/seed';
 import { MonthlyOperationsReportService } from '../src/worker/services/monthlyOperationsReportService';
 import app from '../src/worker/app';
+import { PumpRepository } from '../src/worker/repositories/pumpRepository';
 import * as schema from '../src/db/schema';
 import { deferredShiftFinance } from '../src/db/deferredShiftFinanceTable';
 
@@ -186,6 +187,25 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     const summary = (await (await req('/api/v1/outlets/ro-1001/fuel/daily-summary?businessDate=2026-10-15')).json() as any).data;
     expect(summary.deferredShiftClosureAvailable).toBe(false);
     expect(summary.shifts[0].status).toBe('OPEN');
+  });
+
+  it('bootstrap reuses calibration reads within a request but retrieves fresh evidence on the next request', async () => {
+    const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:'2026-10-15'});
+    expect(opened.status).toBe(201);
+    const calibration=vi.spyOn(PumpRepository.prototype,'listCalibrationPoints');
+    try {
+      const path='/api/v1/outlets/ro-1001/daily-operations?businessDate=2026-10-15';
+      const first=await req(path);
+      expect(first.status).toBe(200);
+      const body=(await first.json() as any).data;
+      const ids=[...new Set<string>(body.shifts.flatMap((shift:any)=>shift.tanks.map((tank:any)=>tank.tankId)))];
+      expect(ids.length).toBeGreaterThan(0);
+      for(const id of ids)expect(calibration.mock.calls.filter(([tankId])=>tankId===id)).toHaveLength(1);
+      calibration.mockClear();
+      const second=await req(path);
+      expect(second.status).toBe(200);
+      for(const id of ids)expect(calibration.mock.calls.filter(([tankId])=>tankId===id)).toHaveLength(1);
+    }finally{calibration.mockRestore();}
   });
 
   it('2. daily-summary for open shift with partial readings -> IN_PROGRESS', async () => {

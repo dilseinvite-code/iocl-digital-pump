@@ -40,6 +40,19 @@ import { deferredFinanceAvailable, deferredFinanceStates } from './deferredShift
 import { INDEPENDENT_RECEIPT_CUTOVER } from '../../shared/independentFuelReceipt';
 import { financialDayStatus, financialShiftStatus, operationalDsrStatus, independentShiftClosure } from '../../shared/dsrWorkflowStatus';
 
+// Request-local only: share identical reads across a bootstrap and its daily summary.
+// Never cache stock, permissions, or calibration across requests.
+function memoizeRead<T>(load:(id:string)=>Promise<T>):(id:string)=>Promise<T>{
+  const pending=new Map<string,Promise<T>>();
+  return (id:string)=>{
+    const existing=pending.get(id);
+    if(existing)return existing;
+    const promise=load(id);
+    pending.set(id,promise);
+    return promise;
+  };
+}
+
 async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string):Promise<DailyFuelSummary['independentIncoming']>{
   try{
     if(!(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length)return undefined;
@@ -475,7 +488,8 @@ export class FuelDailyOperationsService {
   static async getDailySummary(
     db: DrizzleD1Database<typeof schema>,
     outletId: string,
-    businessDate: string
+    businessDate: string,
+    sharedCalibrationPoints?: (tankId:string)=>ReturnType<PumpRepository['listCalibrationPoints']>
   ): Promise<DailyFuelSummary> {
     const [outlet] = await db
       .select()
@@ -485,21 +499,18 @@ export class FuelDailyOperationsService {
       throw new Error('Outlet not found');
     }
 
-    const independentIncoming=await independentIncomingForDate(db,outletId,businessDate);
-    const independentReceiptWorkflow=businessDate>=INDEPENDENT_RECEIPT_CUTOVER&&(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length===1;
     const separateStockReviewWarnings:string[]=[];
-    const deferredReceiptClosureAvailable = await deferredReceiptsAvailable(db).catch(()=>false);
-    const deferredShiftClosureAvailable = await deferredFinanceAvailable(db).catch(() => false);
-    const shiftsRaw = await db
-      .select()
-      .from(operationalShifts)
-      .where(
-        and(
-          eq(operationalShifts.outletId, outletId),
-          eq(operationalShifts.businessDate, businessDate)
-        )
-      )
-      .orderBy(asc(operationalShifts.startedAt), asc(operationalShifts.id));
+    const [independentIncoming, independentReceiptWorkflow, deferredReceiptClosureAvailable, deferredShiftClosureAvailable, shiftsRaw] = await Promise.all([
+      independentIncomingForDate(db,outletId,businessDate),
+      businessDate>=INDEPENDENT_RECEIPT_CUTOVER
+        ? db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`).then(rows=>rows.length===1)
+        : Promise.resolve(false),
+      deferredReceiptsAvailable(db).catch(()=>false),
+      deferredFinanceAvailable(db).catch(()=>false),
+      db.select().from(operationalShifts)
+        .where(and(eq(operationalShifts.outletId,outletId),eq(operationalShifts.businessDate,businessDate)))
+        .orderBy(asc(operationalShifts.startedAt),asc(operationalShifts.id)),
+    ]);
 
     const shifts = [...shiftsRaw].sort((a, b) => {
       const tA = new Date(a.startedAt).getTime();
@@ -627,27 +638,20 @@ export class FuelDailyOperationsService {
     // Only fetch the presence of persisted financial reconciliation evidence.
     // No collection amounts or finance details are exposed through this DSR.
     // If this lookup fails, keep the operational report available and mark finance unknown.
-    const financialEvidence = await db
-      .select({ shiftId: shiftFinancialReconciliations.operationalShiftId })
-      .from(shiftFinancialReconciliations)
-      .where(and(eq(shiftFinancialReconciliations.outletId, outletId),
-        inArray(shiftFinancialReconciliations.operationalShiftId, shiftIds)))
-      .then(rows => new Set(rows.map(row => row.shiftId)), () => null);
-
-    const receiptStates = await deferredReceiptStates(db,shiftIds).catch(()=>null);
-    const historicalStates=await historicalReceiptStates(db,shiftIds).catch(()=>null);
-    const deferredStates = await deferredFinanceStates(db, shiftIds).catch(() => null);
-
-    // Check active calibration points for all unique tanks in snapshots
     const repo = new PumpRepository(db);
     const uniqueTankIds = Array.from(new Set(tankSnapshots.map((t) => t.tankId)));
-    const calibrationCountByTankId = new Map<string, number>();
-    await Promise.all(
-      uniqueTankIds.map(async (tid) => {
-        const pts = await repo.listCalibrationPoints(tid);
-        calibrationCountByTankId.set(tid, pts.length);
-      })
-    );
+    const loadCalibrationPoints=sharedCalibrationPoints ?? ((tankId:string)=>repo.listCalibrationPoints(tankId));
+    const [financialEvidence,receiptStates,historicalStates,deferredStates,calibrationEntries]=await Promise.all([
+      db.select({shiftId:shiftFinancialReconciliations.operationalShiftId})
+        .from(shiftFinancialReconciliations)
+        .where(and(eq(shiftFinancialReconciliations.outletId,outletId),inArray(shiftFinancialReconciliations.operationalShiftId,shiftIds)))
+        .then(rows=>new Set(rows.map(row=>row.shiftId)),()=>null),
+      deferredReceiptStates(db,shiftIds).catch(()=>null),
+      historicalReceiptStates(db,shiftIds).catch(()=>null),
+      deferredFinanceStates(db,shiftIds).catch(()=>null),
+      Promise.all(uniqueTankIds.map(async tid=>[tid,(await loadCalibrationPoints(tid)).length] as const)),
+    ]);
+    const calibrationCountByTankId = new Map<string,number>(calibrationEntries);
 
     const completedReceiptLines = receiptLinesList
       .filter((r) => r.receipt.status === 'COMPLETED')
@@ -1178,10 +1182,13 @@ export class FuelDailyOperationsService {
       throw new Error('Outlet not found');
     }
 
+    const loadCalibrationPoints=memoizeRead(tankId=>repo.listCalibrationPoints(tankId));
+    const loadPreviousTankClosing=memoizeRead(tankId=>repo.findLatestClosedTankClosingReading(outletId,tankId));
+    const loadPreviousNozzleClosing=memoizeRead(nozzleId=>repo.getLatestClosedReadingForNozzle(nozzleId));
     const [shiftTemplates, shifts, dailySummary] = await Promise.all([
       repo.listShiftTemplatesByOutlet(outletId),
       repo.listOperationalShiftsByOutletAndDate(outletId, businessDate),
-      this.getDailySummary(db, outletId, businessDate),
+      this.getDailySummary(db, outletId, businessDate, loadCalibrationPoints),
     ]);
 
     if (shifts.length === 0) {
@@ -1220,8 +1227,8 @@ export class FuelDailyOperationsService {
         const tankRows: DailyOperationsTankEntryRow[] = await Promise.all(
           tankSnapshots.map(async (ts) => {
             const [calPoints, prevTankClosing] = await Promise.all([
-              repo.listCalibrationPoints(ts.tankId),
-              repo.findLatestClosedTankClosingReading(outletId, ts.tankId),
+              loadCalibrationPoints(ts.tankId),
+              loadPreviousTankClosing(ts.tankId),
             ]);
             const hasCalibrationChart = calPoints.length >= 2;
             const openingReading =
@@ -1262,7 +1269,7 @@ export class FuelDailyOperationsService {
 
         const nozzleRows: DailyOperationsNozzleEntryRow[] = await Promise.all(
           nozzleSnapshots.map(async (ns) => {
-            const prevClosed = await repo.getLatestClosedReadingForNozzle(ns.nozzleId);
+            const prevClosed = await loadPreviousNozzleClosing(ns.nozzleId);
             return {
               nozzleId: ns.nozzleId,
               nozzleNumber: ns.nozzleNumber,

@@ -122,6 +122,9 @@ app.use('*', async (c, next) => {
       c.header('Access-Control-Allow-Credentials', 'true');
       c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, Cookie, Idempotency-Key');
+      // Cache only the browser's preflight permission check, never API data.
+      c.header('Access-Control-Max-Age', '600');
+      c.header('Vary', 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers');
       c.header('Access-Control-Expose-Headers', 'Server-Timing');
       return c.body(null, 204);
     }

@@ -345,6 +345,7 @@ describe('Performance Hardening & Instrumentation Suite', () => {
     const allowHeaders = preflightRes.headers.get('Access-Control-Allow-Headers') || '';
     expect(allowHeaders).toBe('Content-Type, Authorization, Cookie, Idempotency-Key');
     expect(allowHeaders).not.toContain('x-skip-cache');
+    expect(preflightRes.headers.get('Access-Control-Max-Age')).toBe('600');
 
     // 2. GET /api/v1/outlets/ro-1001/daily-operations
     const dailyOpsRes = await app.fetch(
