@@ -96,6 +96,8 @@ async function main(){
     const firstResponse=new Promise(resolve=>{releaseFirst=resolve;});
     let shiftAttempts=0, operationsUi=false, stockUi=false, cngUi=false, lubeUi=false, financeUi=false, performanceUi=false, remainingUi=false, signedOut=false, hierarchyEditUi=false, managerUi=false;
     const editedUnits={states:[{id:"fixture-state",code:"ST-01",name:"Fixture State",status:"ACTIVE",createdAt:"2000-01-01T00:00:00Z",updatedAt:"2000-01-01T00:00:00Z"},{id:"fixture-other-state",code:"ST-02",name:"Other State",status:"ACTIVE",createdAt:"2000-01-01T00:00:00Z",updatedAt:"2000-01-01T00:00:00Z"}],divisions:[{id:"fixture-division",stateId:"fixture-state",stateName:"Fixture State",code:"DIV-01",name:"Fixture Division",status:"ACTIVE",createdAt:"2000-01-01T00:00:00Z",updatedAt:"2000-01-01T00:00:00Z"}],"sales-areas":[{id:"fixture-area",divisionId:"fixture-division",divisionName:"Fixture Division",stateId:"fixture-state",code:"SA-01",name:"Fixture Area",status:"ACTIVE",createdAt:"2000-01-01T00:00:00Z",updatedAt:"2000-01-01T00:00:00Z"}]};
+    let nfrFixture=false, releaseNfrVendor;
+    const nfrVendorGate=new Promise(resolve=>{releaseNfrVendor=resolve;});
     const hierarchyPatches=[], hierarchyDeletes=[], managerRequests=[], managerUsers=[];
     const screenshotDir=process.env.QA_SCREENSHOT_DIR;
     if(screenshotDir)await fs.mkdir(screenshotDir,{recursive:true});
@@ -154,6 +156,11 @@ async function main(){
       if(path==='/api/v1/users'||path==='/api/v1/hierarchy/states')return route.fulfill({json:ok([])});
       // Additional workspaces use explicit empty list fixtures where applicable;
       // unknown record/summary endpoints return a controlled unavailable response.
+      if(nfrFixture&&/\/nfr\/(summary|spaces|vendors|leases|rent-dues)$/.test(path)){
+        if(path.endsWith('/vendors')){await nfrVendorGate;return route.fulfill({status:503,json:fail('Fixture vendors unavailable')});}
+        if(path.endsWith('/summary'))return route.fulfill({status:503,json:fail('Fixture summary unavailable')});
+        return route.fulfill({json:ok([])});
+      }
       if(remainingUi){
         if(['/api/v1/products','/api/v1/scopes','/api/v1/hierarchy/divisions','/api/v1/hierarchy/sales-areas','/api/v1/org/departments','/api/v1/org/officers','/api/v1/org/service-providers','/api/v1/roles','/api/v1/roles/permissions','/api/v1/audit-logs'].includes(path))return route.fulfill({json:ok([])});
         return route.fulfill({status:503,json:fail('Fixture module records unavailable')});
@@ -899,6 +906,20 @@ async function main(){
       assert.equal(await page.getByRole('button',{name:'Download PDF',exact:true}).count(),0);
       // Check all remaining reachable workspaces in a controlled API-empty/error state.
       remainingUi=true; auth.isGlobalAdmin=true;auth.isGlobalScope=true;auth.primaryScope='GLOBAL';auth.roles=['ADMIN'];
+      // NFR must accept the first outlet's response without requiring a selector change,
+      // and a slow or failed secondary endpoint must not block a successful spaces list.
+      nfrFixture=true;
+      try{
+        await page.goto(base+'/nfr');
+        await page.getByRole('heading',{name:'No NFR Spaces Found'}).waitFor({timeout:10000});
+        assert.equal(await page.getByText('Loading commercial spaces...', {exact:true}).count(),0);
+        await page.getByRole('button',{name:/Vendors/}).click();
+        releaseNfrVendor();
+        await page.getByRole('alert').filter({hasText:'Could not load vendors'}).waitFor({timeout:10000});
+        await page.getByRole('button',{name:/NFR Spaces/}).click();
+        await page.getByRole('heading',{name:'No NFR Spaces Found'}).waitFor();
+        console.log('PASS NFR initial retrieval, independent panels and explicit failed-request state');
+      }finally{releaseNfrVendor();nfrFixture=false;}
       const remaining=[
         ['equipment',true],['utilities',true],['municipal-taxes',true],['nfr',true],['workforce',true],['documents',true],['pump-infrastructure',true],
         ['outlets',false],['products',false],['users',false],['scopes',false],['hierarchy',false],['organization',false],['rbac',false],['audit',false],
