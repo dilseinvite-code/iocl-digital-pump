@@ -91,6 +91,9 @@ export const WorkforceOperationsPage: React.FC = () => {
 
   // Stale Request Protection Ref
   const activeOutletReqRef = useRef<string>('');
+  const loadSequences=useRef({core:0,staff:0,designations:0,roster:0});
+  const scopeRef=useRef(selectedOutletId);
+  scopeRef.current=selectedOutletId;
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<HrWorkspaceTab>('staff');
@@ -197,6 +200,8 @@ export const WorkforceOperationsPage: React.FC = () => {
       if (!outletId || !canReadHr) return;
 
       activeOutletReqRef.current = outletId;
+      const seq=++loadSequences.current.core;
+      const current=()=>scopeRef.current===outletId&&activeOutletReqRef.current===outletId&&loadSequences.current.core===seq;
       setIsLoadingCore(true);
 
       const summaryPromise = apiFetch<HrManpowerSummary>(
@@ -226,7 +231,7 @@ export const WorkforceOperationsPage: React.FC = () => {
           shiftTemplatesPromise,
         ]);
 
-        if (activeOutletReqRef.current !== outletId) return;
+        if (!current()) return;
 
         if (summaryRes.status === 'fulfilled' && summaryRes.value.success && summaryRes.value.data) {
           setSummary(summaryRes.value.data);
@@ -274,11 +279,11 @@ export const WorkforceOperationsPage: React.FC = () => {
           setShiftTemplates([]);
         }
       } catch (err: any) {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           showFeedback('error', getHrErrorMessage(err));
         }
       } finally {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           setIsLoadingCore(false);
         }
       }
@@ -296,23 +301,25 @@ export const WorkforceOperationsPage: React.FC = () => {
       }
 
       activeOutletReqRef.current = outletId;
+      const seq=++loadSequences.current.staff;
+      const current=()=>scopeRef.current===outletId&&activeOutletReqRef.current===outletId&&loadSequences.current.staff===seq;
       setIsLoadingStaff(true);
       const query = buildHrStaffQueryParams(staffFilters);
 
       try {
         const res = await apiFetch<HrStaff[]>(`/api/v1/outlets/${outletId}/hr/staff${query}`);
-        if (activeOutletReqRef.current !== outletId) return;
+        if (!current()) return;
         if (res.success && Array.isArray(res.data)) {
           setStaffList(res.data);
         } else {
           setStaffList([]);
         }
       } catch (err: any) {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           showFeedback('error', getHrErrorMessage(err));
         }
       } finally {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           setIsLoadingStaff(false);
         }
       }
@@ -325,6 +332,8 @@ export const WorkforceOperationsPage: React.FC = () => {
       if (!outletId || !canReadHr) return;
 
       activeOutletReqRef.current = outletId;
+      const seq=++loadSequences.current.designations;
+      const current=()=>scopeRef.current===outletId&&activeOutletReqRef.current===outletId&&loadSequences.current.designations===seq;
       setIsLoadingDesignations(true);
       const query = buildHrDesignationQueryParams(desigFilters);
 
@@ -332,18 +341,18 @@ export const WorkforceOperationsPage: React.FC = () => {
         const res = await apiFetch<HrDesignation[]>(
           `/api/v1/hr/designations${query}`
         );
-        if (activeOutletReqRef.current !== outletId) return;
+        if (!current()) return;
         if (res.success && Array.isArray(res.data)) {
           setDesignationList(res.data);
         } else {
           setDesignationList([]);
         }
       } catch (err: any) {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           showFeedback('error', getHrErrorMessage(err));
         }
       } finally {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           setIsLoadingDesignations(false);
         }
       }
@@ -361,6 +370,8 @@ export const WorkforceOperationsPage: React.FC = () => {
       }
 
       activeOutletReqRef.current = outletId;
+      const seq=++loadSequences.current.roster;
+      const current=()=>scopeRef.current===outletId&&activeOutletReqRef.current===outletId&&loadSequences.current.roster===seq;
       setIsLoadingRoster(true);
       const query = buildHrRosterQueryParams(rosterFilters);
 
@@ -368,18 +379,18 @@ export const WorkforceOperationsPage: React.FC = () => {
         const res = await apiFetch<HrRosterAssignment[]>(
           `/api/v1/outlets/${outletId}/hr/roster${query}`
         );
-        if (activeOutletReqRef.current !== outletId) return;
+        if (!current()) return;
         if (res.success && Array.isArray(res.data)) {
           setRosterList(res.data);
         } else {
           setRosterList([]);
         }
       } catch (err: any) {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           showFeedback('error', getHrErrorMessage(err));
         }
       } finally {
-        if (activeOutletReqRef.current === outletId) {
+        if (current()) {
           setIsLoadingRoster(false);
         }
       }
@@ -391,11 +402,8 @@ export const WorkforceOperationsPage: React.FC = () => {
   useEffect(() => {
     if (selectedOutletId) {
       loadHrCoreData(selectedOutletId);
-      loadFilteredStaff(selectedOutletId, filters.staff);
-      loadFilteredDesignations(selectedOutletId, filters.designations);
-      loadFilteredRoster(selectedOutletId, filters.roster);
     }
-  }, [selectedOutletId, loadHrCoreData, loadFilteredStaff, loadFilteredDesignations, loadFilteredRoster]);
+  }, [selectedOutletId, loadHrCoreData]);
 
   // Effect for staff filter changes
   useEffect(() => {
