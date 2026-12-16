@@ -73,6 +73,11 @@ export interface TankDraftRow {
   errorMessage: string | null;
 }
 
+// Retain only local unsaved rows belonging to a still-editable shift.
+export function keepUnsavedReadingDraft<T extends {saveStatus:TankDraftRow['saveStatus']}>(saved:T,local:T|undefined,editable:boolean):T{
+  return editable&&local&&['DIRTY','SAVING','ERROR'].includes(local.saveStatus)?local:saved;
+}
+
 export interface NozzleDraftRow {
   openingTotalizer: string;
   closingTotalizer: string;
@@ -141,20 +146,12 @@ export function buildInitialNozzleDraftsMap(
     const sId = ws.shift.id;
     for (const n of ws.nozzles) {
       const key = `${sId}:${n.nozzleId}`;
-      if (n.reading) {
-        // Never overwrite previously saved readings or actual saved testing quantities
-        nextNozzleDrafts[key] = createInitialNozzleDraftRow(n, ws.shift.status);
-      } else {
-        const existing = existingDrafts?.[key];
-        if (
-          existing &&
-          existing.saveStatus !== 'SAVED' &&
-          (existing.saveStatus === 'DIRTY' || existing.testingConfirmed)
-        ) {
-          nextNozzleDrafts[key] = existing;
-        } else {
-          nextNozzleDrafts[key] = createInitialNozzleDraftRow(n, ws.shift.status);
-        }
+      const existing=existingDrafts?.[key];
+      const editable=ws.shift.status==='OPEN'&&!n.unavailability;
+      const saved=createInitialNozzleDraftRow(n,ws.shift.status);
+      nextNozzleDrafts[key]=keepUnsavedReadingDraft(saved,existing,editable);
+      if(editable&&!n.reading&&existing?.testingConfirmed&&existing.saveStatus!=='SAVED'&&nextNozzleDrafts[key]===saved){
+        nextNozzleDrafts[key]=existing;
       }
     }
   }
@@ -380,7 +377,8 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       }
     }
 
-    setTankDrafts(nextTankDrafts);
+    const editableTankKeys=new Set(shifts.filter(ws=>ws.shift.status==='OPEN').flatMap(ws=>ws.tanks.map(t=>`${ws.shift.id}:${t.tankId}`)));
+    setTankDrafts(prev=>Object.fromEntries(Object.entries(nextTankDrafts).map(([key,saved])=>[key,keepUnsavedReadingDraft(saved,prev[key],editableTankKeys.has(key))])));
     setNozzleDrafts((prev) => buildInitialNozzleDraftsMap(shifts, prev));
   }, []);
 
@@ -2899,7 +2897,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         <div className="dc-admin-inner"><DailyOperationsTestDataResetPanel
           outlets={outlets}
           selectedOutletId={selectedOutletId}
-          onResetCompleted={() => loadBootstrap(selectedOutletId, businessDate, false)}
+          onResetCompleted={() => {setTankDrafts({});setNozzleDrafts({});return loadBootstrap(selectedOutletId, businessDate, false);}}
         /></div>
       </details>}
 
