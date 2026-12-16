@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { RetailOutlet } from '../../shared/types';
 import { apiFetch } from '../services/api';
 import { useAuth } from './AuthContext';
@@ -13,6 +13,7 @@ interface ActiveOutletContextType {
   setActiveOutletId: (outletId: string) => void;
   refreshAccessibleOutlets: () => Promise<void>;
   loading: boolean;
+  refreshing: boolean;
   outletLoadError: string | null;
   archivedNotice: string | null;
   clearArchivedNotice: () => void;
@@ -32,10 +33,15 @@ export const ActiveOutletProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return null;
   });
   const [loading, setLoading] = useState(true);
+  const [refreshing,setRefreshing]=useState(false);
+  const verifiedRef=useRef(false);
+  const requestSequence=useRef(0);
+  const activeIdRef=useRef(activeOutletIdState);
   const [outletLoadError, setOutletLoadError] = useState<string | null>(null);
   const [archivedNotice, setArchivedNotice] = useState<string | null>(null);
 
   const setActiveOutletId = useCallback((id: string) => {
+    activeIdRef.current=id;
     setActiveOutletIdState(id);
     if (typeof window !== 'undefined') {
       try {
@@ -45,43 +51,56 @@ export const ActiveOutletProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, []);
 
   const refreshAccessibleOutlets = useCallback(async () => {
+    const sequence=++requestSequence.current;
+    const current=()=>sequence===requestSequence.current;
     setOutletLoadError(null);
     if (!userCtx) {
+      verifiedRef.current=false;
       setAccessibleOutlets([]);
       setActiveOutletIdState(null);
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    // Keep an already verified workspace mounted during a background outlet-list refresh.
+    if(!verifiedRef.current)setLoading(true);
+    setRefreshing(true);
     try {
-      const res = await apiFetch<RetailOutlet[]>('/api/v1/outlets');
+      const res = await apiFetch<RetailOutlet[]>('/api/v1/outlets',{cache:'no-store'});
+      if(!current())return;
       if (!res.success || !Array.isArray(res.data)) {
         setAccessibleOutlets([]);
         setActiveOutletIdState(null);
+        verifiedRef.current=false;
+        activeIdRef.current=null;
         setOutletLoadError(res.error?.message || 'Unable to retrieve accessible outlets.');
         return;
       }
       const activeOnly = res.data.filter((o) => o.status === 'ACTIVE');
-      setAccessibleOutlets(activeOnly);
+      verifiedRef.current=true;
+      setAccessibleOutlets(prev=>JSON.stringify(prev)===JSON.stringify(activeOnly)?prev:activeOnly);
       if (activeOnly.length === 0) {
+        activeIdRef.current=null;
         setActiveOutletIdState(null);
         try { sessionStorage.removeItem(ACTIVE_OUTLET_STORAGE_KEY); } catch {}
       } else {
         let currentSaved: string | null = null;
         try { currentSaved = sessionStorage.getItem(ACTIVE_OUTLET_STORAGE_KEY); } catch {}
-        const targetId = currentSaved || activeOutletIdState;
+        const targetId = activeIdRef.current || currentSaved;
         const match = activeOnly.find((o) => o.id === targetId);
         setActiveOutletId((match || activeOnly[0]).id);
       }
     } catch {
+      if(!current())return;
+      verifiedRef.current=false;
+      activeIdRef.current=null;
       setAccessibleOutlets([]);
       setActiveOutletIdState(null);
       setOutletLoadError('Unable to retrieve accessible outlets. Check your connection.');
     } finally {
-      setLoading(false);
+      if(current()){setLoading(false);setRefreshing(false);}
     }
-  }, [userCtx, activeOutletIdState, setActiveOutletId]);
+  }, [userCtx, setActiveOutletId]);
 
   useEffect(() => {
     if (userCtx) {
@@ -92,11 +111,15 @@ export const ActiveOutletProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setOutletLoadError(null);
       setLoading(false);
     }
-  }, [userCtx]);
+    return ()=>{requestSequence.current++;};
+  }, [userCtx,refreshAccessibleOutlets]);
 
   useEffect(() => {
     const handleOutletArchivedEvent = async (e: Event) => {
-      const res = await apiFetch<RetailOutlet[]>('/api/v1/outlets');
+      const sequence=++requestSequence.current;
+      const res = await apiFetch<RetailOutlet[]>('/api/v1/outlets',{cache:'no-store'});
+      if(sequence!==requestSequence.current)return;
+      setLoading(false);setRefreshing(false);
       if (res.success && res.data) {
         const remainingActive = res.data.filter((o) => o.status === 'ACTIVE');
         if (remainingActive.length === 0) {
@@ -123,20 +146,10 @@ export const ActiveOutletProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const activeOutlet =
     accessibleOutlets.find((o) => o.id === activeOutletIdState) || null;
 
+  const clearArchivedNotice=useCallback(()=>setArchivedNotice(null),[]);
+  const value=useMemo(()=>({activeOutletId:activeOutletIdState,activeOutlet,accessibleOutlets,setActiveOutletId,refreshAccessibleOutlets,loading,refreshing,outletLoadError,archivedNotice,clearArchivedNotice}),[activeOutletIdState,activeOutlet,accessibleOutlets,setActiveOutletId,refreshAccessibleOutlets,loading,refreshing,outletLoadError,archivedNotice,clearArchivedNotice]);
   return (
-    <ActiveOutletContext.Provider
-      value={{
-        activeOutletId: activeOutletIdState,
-        activeOutlet,
-        accessibleOutlets,
-        setActiveOutletId,
-        refreshAccessibleOutlets,
-        loading,
-        outletLoadError,
-        archivedNotice,
-        clearArchivedNotice: () => setArchivedNotice(null),
-      }}
-    >
+    <ActiveOutletContext.Provider value={value}>
       {children}
     </ActiveOutletContext.Provider>
   );
