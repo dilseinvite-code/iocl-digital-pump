@@ -5,7 +5,7 @@ let sessionGeneration=0;
 let cacheGeneration=0;
 
 export function setAuthToken(token: string | null) {
-  if(authToken!==token){clearApiCache();authToken=token;}
+  if(authToken!==token){sessionGeneration++;clearApiCache();authToken=token;}
 }
 
 export function getAuthToken(): string | null {
@@ -37,12 +37,14 @@ export function generateIdempotencyKey(): string {
   return `idem-${Date.now()}-${Math.random().toString(36).substring(2, 12)}`;
 }
 
+// Cookie-only authentication can change even if the bearer token is null.
+export function resetApiSession():void{sessionGeneration++;clearApiCache();}
+
 export function clearPendingIdempotencyKeys(): void {
   pendingIdempotencyKeys.clear();
 }
 
 export function clearApiCache(): void {
-  sessionGeneration++;
   invalidateReadCache();
   pendingIdempotencyKeys.clear();
 }
