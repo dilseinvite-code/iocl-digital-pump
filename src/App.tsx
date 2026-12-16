@@ -194,7 +194,7 @@ function MainAppContent() {
         {activeTab === 'equipment-ops' && <EquipmentOperationsPage />}
         {activeTab === 'utilities-ops' && <UtilitiesOperationsPage />}
         {activeTab === 'municipal-taxes' && <MunicipalTaxesPage />}
-        {activeTab === 'nfr-ops' && <NfrOperationsPage />}
+        {activeTab === 'nfr-ops' && <OutletScopedPage><NfrOperationsPage /></OutletScopedPage>}
         {activeTab === 'financials' && <OutletScopedPage><FinancialOperationsPage /></OutletScopedPage>}
         {activeTab === 'reports' && <ReportsPage />}
         {activeTab === 'dsr-reports' && <OutletScopedPage><DsrReportsPage /></OutletScopedPage>}
