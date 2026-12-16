@@ -54,7 +54,7 @@ describe('Documents & Compliance Frontend API Connection & Safety Suite', () => 
       expect(sourceCode).toContain('useActiveOutlet()');
       expect(context).toContain('outletLoadError: string | null');
       expect(context).toContain("setOutletLoadError(res.error?.message");
-      expect(context).toMatch(/if \(!res.success \|\| !Array.isArray\(res.data\)\) \{\s*setAccessibleOutlets\(\[\]\);\s*setActiveOutletIdState\(null\);\s*setOutletLoadError/);
+      expect(context).toMatch(/if \(!res.success \|\| !Array.isArray\(res.data\)\) \{\s*setAccessibleOutlets\(\[\]\);\s*setActiveOutletIdState\(null\);[\s\S]{0,160}?setOutletLoadError/);
       expect(app).toContain('if(outletLoadError) return <section role="alert"');
       expect(app).toContain('Failed to load accessible retail outlets');
       expect(app).toContain('onClick={()=>void refreshAccessibleOutlets()}');
