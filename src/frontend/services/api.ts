@@ -1,9 +1,11 @@
 import { ApiResponse } from '../../shared/types';
 
 let authToken: string | null = null;
+let sessionGeneration=0;
+let cacheGeneration=0;
 
 export function setAuthToken(token: string | null) {
-  authToken = token;
+  if(authToken!==token){clearApiCache();authToken=token;}
 }
 
 export function getAuthToken(): string | null {
@@ -40,45 +42,27 @@ export function clearPendingIdempotencyKeys(): void {
 }
 
 export function clearApiCache(): void {
-  requestQueryCache.clear();
-  inFlightGetRequests.clear();
+  sessionGeneration++;
+  invalidateReadCache();
   pendingIdempotencyKeys.clear();
 }
 
-function isCacheableEndpoint(endpoint: string): boolean {
-  if (
-    endpoint.includes('/auth/me') ||
-    endpoint.includes('/auth/login') ||
-    endpoint.includes('/auth/logout') ||
-    endpoint.includes('/auth/demo-login') ||
-    endpoint.includes('/daily-operations') ||
-    endpoint.includes('/fuel/daily-summary') ||
-    endpoint.includes('/shifts') ||
-    endpoint.includes('/reports') || endpoint.includes('/cng/')
-  ) {
-    return false;
-  }
-  return (
-    endpoint.includes('/api/v1/outlets') ||
-    endpoint.includes('/api/v1/hierarchy') ||
-    endpoint.includes('/api/v1/products') ||
-    endpoint.includes('/api/v1/roles') ||
-    endpoint.includes('/api/v1/scopes') ||
-    endpoint.includes('/api/v1/users') ||
-    endpoint.includes('/api/v1/hr/designations') ||
-    endpoint.includes('/api/v1/shift-templates')
-  );
+// Only explicitly listed reference data can use the short-lived client cache.
+function isCacheableEndpoint(endpoint:string):boolean{
+  const path=endpoint.split('?')[0];
+  return path==='/api/v1/outlets'||path==='/api/v1/products'||
+    path==='/api/v1/shift-templates'||path==='/api/v1/hr/designations'||
+    /^\/api\/v1\/hierarchy\/(states|divisions|sales-areas)$/.test(path);
+}
+function invalidateReadCache():void{
+  cacheGeneration++;
+  requestQueryCache.clear();
+  inFlightGetRequests.clear();
 }
 
-function invalidateCacheForPath(endpoint: string): void {
-  const cleanEndpoint = endpoint.split('?')[0];
-  const segments = cleanEndpoint.split('/').filter(Boolean);
-  const prefix = segments.slice(0, 3).join('/');
-  for (const key of Array.from(requestQueryCache.keys())) {
-    if (key.includes(prefix) || (prefix === 'api/v1/hierarchy' && (key.includes('api/v1/outlets') || key.includes('api/v1/scopes')))) {
-      requestQueryCache.delete(key);
-    }
-  }
+export interface ApiRequestOptions extends RequestInit {
+  /** Optional override for read requests only. Writes retain existing semantics. */
+  timeoutMs?:number;
 }
 
 function getBodySignature(body: BodyInit | null | undefined): string {
@@ -102,10 +86,13 @@ function getBodySignature(body: BodyInit | null | undefined): string {
 
 export async function apiFetch<T = unknown>(
   endpoint: string,
-  options: RequestInit = {}
+  options: ApiRequestOptions = {}
 ): Promise<ApiResponse<T>> {
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const method = (options.method || 'GET').toUpperCase();
+  const {timeoutMs,...fetchOptions}=options;
+  const read=method==='GET'||method==='HEAD';
+  const startedSession=sessionGeneration,startedCache=cacheGeneration;
 
   const callerHeaders: Record<string, string> = {
     ...((options.headers as Record<string, string>) || {}),
@@ -121,9 +108,11 @@ export async function apiFetch<T = unknown>(
   delete callerHeaders['X-Skip-Cache'];
 
   const dedupeKey = `${method}:${endpoint}:${authToken || 'anonymous'}`;
+  // A caller-owned signal or custom request options cannot share another caller's request.
+  const shareable=method==='GET'&&!skipCache&&!options.signal&&timeoutMs===undefined&&Object.keys(fetchOptions).every(k=>k==='method'||k==='headers')&&Object.keys(callerHeaders).length===0;
 
   // Check TTL query cache for GET requests on master data
-  if (method === 'GET' && !skipCache && isCacheableEndpoint(endpoint)) {
+  if (shareable && isCacheableEndpoint(endpoint)) {
     const cached = requestQueryCache.get(dedupeKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
       return cached.data as ApiResponse<T>;
@@ -131,7 +120,7 @@ export async function apiFetch<T = unknown>(
   }
 
   // Deduplicate in-flight concurrent GET requests
-  if (method === 'GET' && !skipCache) {
+  if (shareable) {
     const inFlight = inFlightGetRequests.get(dedupeKey);
     if (inFlight) {
       return inFlight as Promise<ApiResponse<T>>;
@@ -171,7 +160,7 @@ export async function apiFetch<T = unknown>(
     }
 
     const config: RequestInit = {
-      ...options,
+      ...fetchOptions,
       credentials: 'include',
       headers: {
         ...defaultHeaders,
@@ -183,8 +172,21 @@ export async function apiFetch<T = unknown>(
       ? endpoint
       : `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
+    const controller=read?new AbortController():null;
+    let timedOut=false;
+    const abortFromCaller=()=>controller?.abort();
+    if(controller){
+      if(options.signal?.aborted)controller.abort();
+      else options.signal?.addEventListener('abort',abortFromCaller,{once:true});
+      config.signal=controller.signal;
+      if(!isCacheableEndpoint(endpoint))config.cache='no-store';
+    }
+    const limit=timeoutMs??(endpoint.includes('/reports/')?120000:45000);
+    const timer=controller?setTimeout(()=>{timedOut=true;controller.abort();},limit):undefined;
+    const staleSession=():ApiResponse<T>=>({success:false,data:null,error:{code:'REQUEST_SUPERSEDED',message:'Session changed. Please refresh.'}});
     try {
       const res = await fetch(requestUrl, config);
+      if(startedSession!==sessionGeneration)return staleSession();
       const contentType = res.headers.get('content-type') || '';
 
       // Clear logical key once the server has definitively processed the request (2xx or 4xx),
@@ -195,11 +197,12 @@ export async function apiFetch<T = unknown>(
 
       // Invalidate relevant query cache entries upon successful state mutation
       if (method !== 'GET' && res.status < 400) {
-        invalidateCacheForPath(endpoint);
+        invalidateReadCache();
       }
 
       if (contentType.includes('application/json')) {
         const json = (await res.json()) as ApiResponse<T>;
+        if(startedSession!==sessionGeneration)return staleSession();
         if (
           !json.success &&
           json.error?.code === 'OUTLET_ARCHIVED' &&
@@ -209,7 +212,7 @@ export async function apiFetch<T = unknown>(
           window.dispatchEvent(new CustomEvent('iocl:outlet-archived', { detail: { ...json.error, endpoint } }));
         }
 
-        if (json.success && method === 'GET' && !skipCache && isCacheableEndpoint(endpoint)) {
+        if (json.success && shareable && startedCache===cacheGeneration && isCacheableEndpoint(endpoint)) {
           requestQueryCache.set(dedupeKey, {
             data: json,
             timestamp: Date.now(),
@@ -233,18 +236,18 @@ export async function apiFetch<T = unknown>(
         success: false,
         data: null,
         error: {
-          code: 'NETWORK_ERROR',
-          message: err.message || 'Failed to connect to backend server',
+          code: timedOut?'REQUEST_TIMEOUT':controller?.signal.aborted?'REQUEST_CANCELLED':'NETWORK_ERROR',
+          message: timedOut?'Data retrieval timed out. Please retry.':controller?.signal.aborted?'Request cancelled.':err.message || 'Failed to connect to backend server',
         },
       };
     } finally {
-      if (method === 'GET') {
-        inFlightGetRequests.delete(dedupeKey);
-      }
+      if(timer!==undefined)clearTimeout(timer);
+      options.signal?.removeEventListener('abort',abortFromCaller);
+      if(shareable&&startedCache===cacheGeneration)inFlightGetRequests.delete(dedupeKey);
     }
   })();
 
-  if (method === 'GET' && !skipCache) {
+  if (shareable) {
     inFlightGetRequests.set(dedupeKey, fetchPromise);
   }
 
