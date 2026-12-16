@@ -59,7 +59,8 @@ export const NfrOperationsPage: React.FC = () => {
   const setSelectedOutletId = setActiveOutletId;
 
   // Stale Request Protection Ref
-  const activeOutletReqRef = useRef<string>('');
+  const requestSequence = useRef(0);
+  const requestController = useRef<AbortController | null>(null);
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<NfrWorkspaceTab>('spaces');
@@ -73,7 +74,10 @@ export const NfrOperationsPage: React.FC = () => {
 
   // Loading States
   const [isLoadingSummary, setIsLoadingSummary] = useState<boolean>(false);
-  const [isLoadingList, setIsLoadingList] = useState<boolean>(false);
+  const [pendingLists, setPendingLists] = useState<Record<NfrWorkspaceTab,boolean>>({spaces:false,vendors:false,leases:false,'rent-dues':false});
+  const [loadErrors,setLoadErrors]=useState<Partial<Record<NfrWorkspaceTab|'summary',string>>>({});
+  const isLoadingList=pendingLists[activeTab];
+  const isRefreshing=isLoadingSummary||Object.values(pendingLists).some(Boolean);
 
   // Feedback Notification
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
@@ -136,63 +140,49 @@ export const NfrOperationsPage: React.FC = () => {
     setActiveTab(nextTab);
   };
 
-  // Function to load all workspace data for current outlet and filters
+  // A generation is created on EVERY initial load, filter change or refresh.
+  // Each section finishes independently, and obsolete requests cannot overwrite new data.
   const loadWorkspaceData = useCallback(async (outletId: string, currentFilters: NfrFilterState) => {
     if (!outletId) return;
-
+    const sequence=++requestSequence.current;
+    requestController.current?.abort();
+    const controller=new AbortController();
+    requestController.current=controller;
+    const current=()=>requestSequence.current===sequence;
+    setLoadErrors({});
     setIsLoadingSummary(true);
-    setIsLoadingList(true);
-
-    try {
-      const spaceQuery = buildNfrSpaceQueryParams(currentFilters.spaces);
-      const vendorQuery = buildNfrVendorQueryParams(currentFilters.vendors);
-      const leaseQuery = buildNfrLeaseQueryParams(currentFilters.leases);
-      const dueQuery = buildNfrRentDueQueryParams(currentFilters.rentDues);
-
-      const [summaryRes, spacesRes, vendorsRes, leasesRes, duesRes] = await Promise.allSettled([
-        apiFetch<NfrSummary>(`/api/v1/outlets/${outletId}/nfr/summary`),
-        apiFetch<NfrSpace[]>(`/api/v1/outlets/${outletId}/nfr/spaces${spaceQuery}`),
-        apiFetch<NfrVendor[]>(`/api/v1/outlets/${outletId}/nfr/vendors${vendorQuery}`),
-        apiFetch<NfrLease[]>(`/api/v1/outlets/${outletId}/nfr/leases${leaseQuery}`),
-        apiFetch<NfrRentDue[]>(`/api/v1/outlets/${outletId}/nfr/rent-dues${dueQuery}`),
+    setPendingLists({spaces:true,vendors:true,leases:true,'rent-dues':true});
+    const load=async <T,>(key:NfrWorkspaceTab|'summary',path:string,apply:(data:T)=>void,validate:(data:unknown)=>boolean)=>{
+      try {
+        const res=await apiFetch<T>(`/api/v1/outlets/${outletId}/nfr/${path}`,{cache:'no-store',signal:controller.signal});
+        if(!current())return;
+        if(!res.success||res.data==null||!validate(res.data))throw new Error(controller.signal.aborted?'Request timed out. Please retry.':res.error?.message||'Could not retrieve saved records.');
+        apply(res.data);
+      }catch(err){
+        if(current())setLoadErrors(prev=>({...prev,[key]:err instanceof Error?err.message:'Could not retrieve saved records.'}));
+      }finally{
+        if(current()){
+          if(key==='summary')setIsLoadingSummary(false);
+          else setPendingLists(prev=>({...prev,[key]:false}));
+        }
+      }
+    };
+    const timeout=setTimeout(()=>controller.abort(),30000);
+    try{
+      await Promise.all([
+        load<NfrSummary>('summary','summary',setSummary,data=>typeof data==='object'&&!Array.isArray(data)),
+        load<NfrSpace[]>('spaces','spaces'+buildNfrSpaceQueryParams(currentFilters.spaces),setSpaces,Array.isArray),
+        load<NfrVendor[]>('vendors','vendors'+buildNfrVendorQueryParams(currentFilters.vendors),setVendors,Array.isArray),
+        load<NfrLease[]>('leases','leases'+buildNfrLeaseQueryParams(currentFilters.leases),setLeases,Array.isArray),
+        load<NfrRentDue[]>('rent-dues','rent-dues'+buildNfrRentDueQueryParams(currentFilters.rentDues),setRentDues,Array.isArray),
       ]);
+    }finally{clearTimeout(timeout);}
+  }, []);
 
-      // Guard against stale response if user switched outlets during fetch
-      if (activeOutletReqRef.current !== outletId) {
-        return;
-      }
-
-      if (summaryRes.status === 'fulfilled' && summaryRes.value.success && summaryRes.value.data) {
-        setSummary(summaryRes.value.data);
-      }
-      if (spacesRes.status === 'fulfilled' && spacesRes.value.success && Array.isArray(spacesRes.value.data)) {
-        setSpaces(spacesRes.value.data);
-      }
-      if (vendorsRes.status === 'fulfilled' && vendorsRes.value.success && Array.isArray(vendorsRes.value.data)) {
-        setVendors(vendorsRes.value.data);
-      }
-      if (leasesRes.status === 'fulfilled' && leasesRes.value.success && Array.isArray(leasesRes.value.data)) {
-        setLeases(leasesRes.value.data);
-      }
-      if (duesRes.status === 'fulfilled' && duesRes.value.success && Array.isArray(duesRes.value.data)) {
-        setRentDues(duesRes.value.data);
-      }
-    } catch (err: any) {
-      if (activeOutletReqRef.current === outletId) {
-        showFeedback('error', 'Error refreshing NFR workspace records.');
-      }
-    } finally {
-      if (activeOutletReqRef.current === outletId) {
-        setIsLoadingSummary(false);
-        setIsLoadingList(false);
-      }
-    }
-  }, [showFeedback]);
-
-  // 2. Fetch data whenever selected outlet or relevant filter changes
   useEffect(() => {
     if (!selectedOutletId || !canReadNfr) return;
-    loadWorkspaceData(selectedOutletId, filters);
+    void loadWorkspaceData(selectedOutletId, filters);
+    return ()=>{requestSequence.current++;requestController.current?.abort();};
   }, [selectedOutletId, filters, canReadNfr, loadWorkspaceData]);
 
   // Handle Outlet Change with Instant State Reset
@@ -200,7 +190,8 @@ export const NfrOperationsPage: React.FC = () => {
     if (newOutletId === selectedOutletId) return;
 
     // Immediately set ref before updating state to drop any in-flight requests
-    activeOutletReqRef.current = newOutletId;
+    requestSequence.current++;
+    requestController.current?.abort();
 
     // Clear all panel data and open states immediately
     setSummary(null);
@@ -300,12 +291,12 @@ export const NfrOperationsPage: React.FC = () => {
             <button
               type="button"
               onClick={handleRefresh}
-              disabled={isLoadingSummary || isLoadingList}
+              disabled={isRefreshing}
               title="Refresh NFR Workspace"
               className="p-2 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#475569] border border-[#D7E0EA] rounded-xl transition disabled:opacity-50"
             >
               <RefreshCw
-                className={`w-4 h-4 ${isLoadingSummary || isLoadingList ? 'animate-spin text-amber-700' : ''}`}
+                className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-amber-700' : ''}`}
               />
             </button>
           </div>
@@ -332,7 +323,7 @@ export const NfrOperationsPage: React.FC = () => {
       <WorkspaceCommandContext module="nfr" />
 
       {/* NFR Financial & Operational Summary */}
-      <NfrSummaryPanel summary={summary} loading={isLoadingSummary} />
+      {loadErrors.summary ? <div role="alert" className="rounded-xl border border-red-200 bg-white p-4 text-sm text-red-800">NFR summary unavailable: {loadErrors.summary} <button type="button" onClick={handleRefresh} className="ml-2 underline font-semibold">Retry</button></div> : <NfrSummaryPanel summary={summary} loading={isLoadingSummary} />}
 
       {/* Tabs Bar */}
       <div className="bg-white border border-[#E2E8F0] rounded-2xl p-1.5 shadow-sm">
@@ -348,7 +339,7 @@ export const NfrOperationsPage: React.FC = () => {
             }`}
           >
             <Layers className="w-4 h-4" />
-            <span>NFR Spaces ({spaces.length})</span>
+            <span>NFR Spaces ({pendingLists['spaces']?'…':loadErrors['spaces']?'Unavailable':spaces.length})</span>
           </button>
 
           <button
@@ -362,7 +353,7 @@ export const NfrOperationsPage: React.FC = () => {
             }`}
           >
             <Users className="w-4 h-4" />
-            <span>Vendors ({vendors.length})</span>
+            <span>Vendors ({pendingLists['vendors']?'…':loadErrors['vendors']?'Unavailable':vendors.length})</span>
           </button>
 
           <button
@@ -376,7 +367,7 @@ export const NfrOperationsPage: React.FC = () => {
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>Lease Agreements ({leases.length})</span>
+            <span>Lease Agreements ({pendingLists['leases']?'…':loadErrors['leases']?'Unavailable':leases.length})</span>
           </button>
 
           <button
@@ -390,13 +381,13 @@ export const NfrOperationsPage: React.FC = () => {
             }`}
           >
             <CreditCard className="w-4 h-4" />
-            <span>Rent Dues & Collections ({rentDues.length})</span>
+            <span>Rent Dues & Collections ({pendingLists['rent-dues']?'…':loadErrors['rent-dues']?'Unavailable':rentDues.length})</span>
           </button>
         </div>
       </div>
 
       {/* Tab Panels */}
-      <div>
+      {loadErrors[activeTab] ? <div role="alert" className="rounded-xl border border-red-200 bg-white p-4 text-sm text-red-800">Could not load {activeTab}: {loadErrors[activeTab]} <button type="button" onClick={handleRefresh} className="ml-2 underline font-semibold">Retry</button></div> : <div>
         {activeTab === 'spaces' && (
           <NfrSpacesPanel
             spaces={spaces}
@@ -523,7 +514,7 @@ export const NfrOperationsPage: React.FC = () => {
             }}
           />
         )}
-      </div>
+      </div>}
 
       {/* Space Modal (Create/Edit) */}
       <NfrSpaceModal
