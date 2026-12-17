@@ -1284,7 +1284,8 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   };
   const statusCards=summary&&receiptStatus ? [
     {label:'Daily readings',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed daily readings are locked.',icon:Lock,color:'indigo',testId:'daily-readings-status'},
-    {label:independentWorkflow?'Daily stock & receipts':'Fuel Receipt & Decantation',status:receiptStatus.status,description:receiptStatus.description,icon:Fuel,color:'cyan',testId:independentWorkflow?'daily-stock-workstream-status':'receipt-workstream-status'},
+    ...(!independentWorkflow?[{label:'Fuel Receipt & Decantation',status:receiptStatus.status,description:receiptStatus.description,icon:Fuel,color:'cyan',testId:'receipt-workstream-status'}]:[]),
+    ...(independentWorkflow?[{label:'Daily stock & receipts',status:receiptStatus.status,description:receiptStatus.description,icon:Fuel,color:'cyan',testId:'daily-stock-workstream-status'}]:[]),
     ...(summary.cng?[{label:'CNG Operations',status:summary.cng.status,description:summary.cng.completedShifts+'/'+summary.cng.expectedShifts+' shifts finalized · sales in KG',icon:Gauge,color:'orange',testId:'cng-workstream-status'}]:[]),
     {label:'Financial reconciliation',status:workflowStatus?dsrStatusLabel(workflowStatus.financial):'STATUS UNAVAILABLE',description:'Collections and accounts are tracked separately.',icon:Wallet,color:'green',testId:'financial-reconciliation-status'},
     {label:'Overall shift closure',status:receiptStatus.overall,description:independentWorkflow?'Daily readings, finance and applicable CNG determine shift closure. Receipt and DSR stock review are separate.':'All applicable daily readings, CNG (where available), receipts and finance must be complete. Historical shifts retain their saved closure.',icon:Lock,color:'indigo',testId:'overall-shift-status'},
