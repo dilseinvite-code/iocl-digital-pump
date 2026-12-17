@@ -18,6 +18,18 @@ describe('Reviewed daily stock cutover',()=>{
   const day={businessDate:'2026-12-02',dailyStockReconciliation:{status:'CALCULATED'},independentIncoming:{status:'AVAILABLE',byProduct:[{quantityMilliunits:3880000}]},byProduct:result.products} as unknown as DailyFuelSummary;
   expect(provisionalIndependentDsrRows([day])).toEqual([]);
  });
+ it('handles verified legacy plus independent allocations and explicit no-delivery evidence',()=>{
+  const e=fixture();
+  e.allocations.push({id:'original',tankId:'t',productId:'ms',quantityMilliunits:120000,invoiceBasis:false});
+  const mixed=calculateReviewedDayStock(e);
+  expect(mixed.status).toBe('CALCULATED');
+  if(mixed.status==='CALCULATED')expect(mixed.products[0]).toMatchObject({receiptsMilliunits:4000000,theoreticalClosingMilliunits:6000000,varianceMilliunits:-120000});
+  e.allocations=[];
+  const noDelivery=calculateReviewedDayStock({...e,noDeliveryConfirmed:true});
+  expect(noDelivery.status).toBe('CALCULATED');
+  if(noDelivery.status==='CALCULATED')expect(noDelivery.products[0].receiptsMilliunits).toBe(0);
+  expect(calculateReviewedDayStock({...e,noDeliveryConfirmed:true,unresolvedReceipts:true}).status).toBe('PENDING');
+ });
  it('does not finalize unresolved, invoice-only, legacy, incomplete or open-shift evidence',()=>{
   for(const mutate of [
    (e:ReturnType<typeof fixture>)=>{e.unresolvedReceipts=true;},
