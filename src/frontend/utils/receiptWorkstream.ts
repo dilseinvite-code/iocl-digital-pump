@@ -1,10 +1,13 @@
 import type { DailyFuelSummary, OperationalShift } from '../../shared/types';
 
 /** Presentation of verified server status; never infer approval from an empty receipt list. */
-export function receiptWorkstream(summary: Pick<DailyFuelSummary,'shifts'|'shiftsCount'|'deferredReceiptClosureAvailable'|'financialReconciliationStatus'|'independentReceiptWorkflow'>) {
+export function receiptWorkstream(summary: Pick<DailyFuelSummary,'shifts'|'shiftsCount'|'deferredReceiptClosureAvailable'|'financialReconciliationStatus'|'independentReceiptWorkflow'|'dailyStockReconciliation'>) {
   const shifts=summary.shifts;
   if(summary.independentReceiptWorkflow){
     const overall=!summary.shiftsCount?'NOT STARTED':shifts.length!==summary.shiftsCount?'STATUS UNAVAILABLE':shifts.some(s=>s.overallClosureStatus==='REVIEW_REQUIRED')?'REVIEW REQUIRED':shifts.every(s=>s.overallClosureStatus==='CLOSED')?'CLOSED':shifts.some(s=>!s.overallClosureStatus)?'STATUS UNAVAILABLE':'PENDING';
+    const stock=summary.dailyStockReconciliation;
+    if(stock?.status==='CALCULATED')return {status:'DAILY STOCK RECONCILED',description:'Verified daily stock calculation complete. Historical shift approval records are unchanged.',overall};
+    if(stock?.status==='PENDING')return {status:'DAILY STOCK PENDING',description:stock.reason,overall};
     return {status:'INDEPENDENT',description:'Record and review tanker deliveries in the independent register. Receipt and final stock review do not block shift closure.',overall};
   }
   if (!summary.shiftsCount) return {status:'NOT STARTED',description:'Open a shift to record deliveries. No separate approval has been started.',overall:'NOT STARTED'};
@@ -29,4 +32,26 @@ export function receiptShiftStatus(shift: Pick<OperationalShift,'status'|'deferr
 }
 export function receiptWorkQueue(shifts: OperationalShift[],outletId:string) {
   return shifts.filter(s=>s.outletId===outletId&&(s.status==='OPEN'||s.deferredReceiptStatus==='PENDING'||s.deferredReceiptStatus==='REVIEW_REQUIRED'));
+}
+
+/** Only use a fresh, outlet/date/shift-matched day response. Never overwrite
+ * the original shift approval field or infer completion from an empty register. */
+export function verifiedStockDay(shift:OperationalShift|undefined,day:DailyFuelSummary|null|undefined){
+  if(!shift||!day||!shift.independentReceiptWorkflow||day.independentReceiptWorkflow!==true||day.outletId!==shift.outletId||day.businessDate!==shift.businessDate||day.shiftsCount!==day.shifts.length||!day.shifts.some(s=>s.id===shift.id&&s.businessDate===shift.businessDate&&s.status===shift.status))return undefined;
+  return day;
+}
+export function stockDayState(shift:OperationalShift|undefined,day:DailyFuelSummary|null|undefined):'CALCULATED'|'PENDING'|'UNVERIFIED'|'LEGACY'{
+  if(!shift?.independentReceiptWorkflow)return 'LEGACY';
+  const verified=verifiedStockDay(shift,day);
+  if(!verified)return 'UNVERIFIED';
+  if(verified.dailyStockReconciliation?.status==='PENDING')return 'PENDING';
+  if(verified.dailyStockReconciliation?.status==='CALCULATED'&&verified.completion.reconciliationComplete&&verified.shifts.every(s=>s.status==='CLOSED'||s.status==='LOCKED'))return 'CALCULATED';
+  return 'UNVERIFIED';
+}
+export function stockShiftLabel(shift:OperationalShift,day:DailyFuelSummary|null|undefined,receiptOnly=false){
+  const state=stockDayState(shift,day);
+  if(state==='CALCULATED')return shift.status+' · DAILY STOCK RECONCILED';
+  if(state==='PENDING')return shift.status+' · DAILY STOCK PENDING';
+  if(state==='UNVERIFIED')return shift.status+' · CHECK DAILY STOCK';
+  return receiptOnly?receiptShiftStatus(shift):shift.deferredReceiptStatus==='PENDING'?'READINGS CLOSED · RECEIPTS PENDING':shift.deferredReceiptStatus==='REVIEW_REQUIRED'?'RECEIPTS REVIEW REQUIRED':shift.status;
 }
