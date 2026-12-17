@@ -327,9 +327,11 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     activeDay=undefined;
     const heading='Independent incoming fuel | Separate ledger';
     start(heading);
-    note('Reviewed receipt-date allocations may include historical invoice basis. Not included in official stock totals. Do not count a receipt twice.',heading,amber);
+    note('Reviewed receipt-date allocations may include historical invoice basis. Dates marked daily stock calculated already include receipts in the main DSR; remaining dates are provisional. Do not count twice.',heading,amber);
     table({title:'Reviewed independent incoming evidence',headers:['Actual receipt date','Product','Reviewed incoming (L)'],rows:report.days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>({cells:[d.businessDate,p.productName,savedQuantity(p.quantityMilliunits)]})):[{cells:[d.businessDate,'No reviewed independent entries','0.000']}]):[{cells:[d.businessDate,'Evidence unavailable','Not recorded']}]),weights:[1.2,2,1.3],numeric:[2],heading});
   }
+  const calculatedDates=report.days.filter(d=>d.dailyStockReconciliation?.status==='CALCULATED').map(d=>d.businessDate);
+  if(calculatedDates.length){activeDay=undefined;const heading='Daily stock calculated from reviewed measured receipts';start(heading);note('Already included in main DSR totals. Saved historical shift reconciliations are unchanged. Dates: '+calculatedDates.join(', '),heading);}
   const provisionalRows=provisionalIndependentDsrRows(report.days);
   if(provisionalRows.length){
     activeDay=undefined;
