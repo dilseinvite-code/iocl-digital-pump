@@ -7,7 +7,7 @@ import {getDb} from '../src/db';
 import {seedDatabase} from '../src/db/seed';
 import app from '../src/worker/app';
 import * as schema from '../src/db/schema';
-import {emptyIndependentLine,independentReceiptError,independentReceiptSchema,type IndependentReceiptInput} from '../src/shared/independentFuelReceipt';
+import {emptyIndependentLine,independentReceiptError,independentReceiptIssues,independentReceiptSchema,type IndependentReceiptInput} from '../src/shared/independentFuelReceipt';
 import {independentReceiptPdf} from '../src/frontend/utils/independentReceiptPdf';
 import {PDFDocument} from 'pdf-lib';
 import {provisionalIndependentDsrRows} from '../src/frontend/utils/dailyReadingPresentation';
@@ -30,6 +30,34 @@ describe('Independent fuel receipt document register',()=>{
  });
  afterEach(()=>{try{db.close();}catch{}for(const ext of ['', '-wal','-shm'])try{fs.unlinkSync(file+ext);}catch{}});
  const data=():IndependentReceiptInput=>({ttNumber:'TT-INDEPENDENT',invoiceNumber:'INV-INDEPENDENT-1',invoiceDate:'2026-10-15',arrivalAt:'2026-10-15T21:00',startAt:'2026-10-15T21:20',endAt:'2026-10-16T01:00',seal:'INTACT',sealNote:'',remarks:'Delivery spans midnight',lines:[{...emptyIndependentLine(),tankId:'tank-ro1-1',invoiceQty:'1000',preDip:'500',preWater:'0',preAt:'2026-10-15T21:10',postDip:'600',postWater:'0',postAt:'2026-10-16T01:15',density:'740',invoiceDensity:'740',temperature:'25',receivedQty:'1000',source:'Verified unloading record ref 123',allocations:[{date:'2026-10-15',qty:'600'},{date:'2026-10-16',qty:'400'}]}]});
+ it('identifies each tank allocation mismatch without weakening review validation',()=>{
+   const now=Date.parse('2026-12-17T12:00:00Z');
+   const d=data();
+   d.lines=['4000','5000','5000'].map((invoiceQty,i)=>({...d.lines[0],tankId:'tank-'+i,invoiceQty,receivedQty:['3880','4776','4690'][i],allocations:[{date:'2026-10-15',qty:invoiceQty}]}));
+   const issues=independentReceiptIssues(d,true,now);
+   expect(issues.map(x=>x.path)).toEqual(['lines.0.allocations','lines.1.allocations','lines.2.allocations']);
+   expect(issues[0].message).toContain('4000.000 L');
+   expect(issues[0].message).toContain('3880.000 L');
+   expect(independentReceiptError(d,true,now)).toContain('Date allocation total');
+   d.lines.forEach(l=>{l.allocations[0].qty=l.receivedQty;});
+   expect(independentReceiptIssues(d,true,now)).toEqual([]);
+ });
+ it('reports missing measured fields and missing allocations; permits incomplete drafts',()=>{
+   const d=data();const now=Date.parse('2026-10-17T00:00:00Z');
+   d.lines[0].preWater='';d.lines[0].postWater='';d.lines[0].receivedQty='';d.lines[0].allocations=[];
+   expect(independentReceiptIssues(d,true,now).map(i=>i.path)).toEqual(['lines.0.preWater','lines.0.postWater','lines.0.receivedQty','lines.0.allocations']);
+   expect(independentReceiptIssues(d,false,now)).toEqual([]);
+   d.lines[0].allocations=[{date:'2026-10-15',qty:'1000'}];
+   expect(independentReceiptIssues(d,true,now).map(i=>i.path)).toContain('lines.0.receivedQty');
+ });
+ it('keeps recorded zero water dips valid and uses invoice basis only with historical evidence',()=>{
+   const d=data();const now=Date.parse('2026-12-17T00:00:00Z');
+   expect(independentReceiptIssues(d,true,now)).toEqual([]);
+   d.arrivalAt='2026-12-02T21:00';d.startAt='2026-12-02T21:20';d.endAt='2026-12-02T22:00';
+   const l=d.lines[0];l.quantityBasis='INVOICE';l.preAt='';l.postAt='';l.preDip='';l.postDip='';l.receivedQty='';l.missingDipReason='Historical dip records missing';l.allocations=[{date:'2026-12-02',qty:'1000'}];
+   expect(independentReceiptIssues(d,true,now)).toEqual([]);
+   l.receivedQty='1000';expect(independentReceiptIssues(d,true,now).map(i=>i.path)).toContain('lines.0.receivedQty');
+ });
  it('saves, edits and reviews cross-day evidence with no operational shift; rejects duplicate and stale edits',async()=>{
    expect((await req(base+'?from=2026-10-15&to=2026-10-16','GET',undefined,'')).status).toBe(401);
    const empty=await req(base+'?from=2026-10-15&to=2026-10-16');expect(empty.status).toBe(200);
