@@ -100,6 +100,37 @@ describe('Independent fuel receipt document register',()=>{
    expect((await getDb(db).select().from(schema.fuelReceipts)).length).toBe(1);
    expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
  });
+ it('recalculates a closed December daily DSR from reviewed measured receipts without rewriting the shift',async()=>{
+   const date='2026-12-02',dayPath='/api/v1/outlets/ro-1001/fuel/daily-summary?businessDate='+date;
+   const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date});
+   expect(opened.status,await opened.clone().text()).toBe(201);
+   const shift=(await opened.json() as any).data,shiftBase='/api/v1/shifts/'+shift.id;
+   const ws=(await (await req('/api/v1/outlets/ro-1001/daily-operations?businessDate='+date)).json() as any).data.shifts[0];
+   const tanks=ws.tanks.flatMap((t:any)=>['OPENING','CLOSING'].map(readingType=>({tankId:t.tankId,readingType,source:'MANUAL',productDipMm:'1000.000',waterDipMm:'0.000'})));
+   const nozzles=ws.nozzles.map((n:any)=>({nozzleId:n.nozzleId,openingTotalizer:n.suggestedOpeningTotalizer||'0.000',closingTotalizer:(Number(n.suggestedOpeningTotalizer||'0.000')+100).toFixed(3),testingQuantity:'0.000'}));
+   expect((await req(shiftBase+'/tank-readings/batch','POST',{readings:tanks})).status).toBe(200);
+   expect((await req(shiftBase+'/readings/batch','POST',{readings:nozzles})).status).toBe(200);
+   const closed=await req(shiftBase+'/close-operations','POST',{confirm:true,deferReceipts:false});
+   expect(closed.status,await closed.clone().text()).toBe(200);
+   const before=(await (await req(dayPath)).json() as any).data;
+   const d=data();d.invoiceDate=date;d.arrivalAt=date+'T06:30';d.startAt=date+'T07:00';d.endAt=date+'T08:00';
+   Object.assign(d.lines[0],{preAt:date+'T06:55',postAt:date+'T08:05',receivedQty:'980',allocations:[{date,qty:'980'}]});
+   const created=await req(base,'POST',{payload:d});expect(created.status,await created.clone().text()).toBe(201);
+   const saved=(await created.json() as any).data;
+   const draft=(await (await req(dayPath)).json() as any).data;expect(draft.dailyStockReconciliation?.status).toBe('PENDING');
+   const reviewed=await req(base+'/'+saved.id,'PATCH',{payload:d,expectedRevision:1,reason:'Measured receipt verified',review:true,confirm:true});expect(reviewed.status,await reviewed.clone().text()).toBe(200);
+   const after=(await (await req(dayPath)).json() as any).data;
+   expect(after.dailyStockReconciliation?.status,JSON.stringify(after.missingFields)).toBe('CALCULATED');
+   expect(after.byProduct.find((p:any)=>p.productId==='prod-ms').receiptsMilliunits).toBe(980000);
+   expect(after.totals.receiptsMilliunits).toBe(980000);
+   expect(after.shifts[0].status).toBe('CLOSED');
+   expect(after.shifts[0].reconciliationComplete).toBe(before.shifts[0].reconciliationComplete);
+   expect(after.completion.reconciliationComplete).toBe(true);
+   expect(after.missingFields.some((m:string)=>m==='Shift #1 stock reconciliation pending')).toBe(false);
+   expect((await getDb(db).select().from(schema.fuelReceipts)).length).toBe(0);
+   expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
+   expect((await (await req(dayPath)).json() as any).data.totals.receiptsMilliunits).toBe(980000);
+ });
  it('continues December original pending receipts independently with evidence, original ID and no stock posting',async()=>{
    const date='2026-12-01';
    const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date});
