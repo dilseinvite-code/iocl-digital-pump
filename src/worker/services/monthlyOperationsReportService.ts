@@ -502,7 +502,9 @@ export class MonthlyOperationsReportService {
         WHERE i.outlet_id=${outletId} AND i.status='REVIEWED'
         AND json_extract(a.value,'$.date') BETWEEN ${startDate} AND ${endDate}
         AND json_extract(a.value,'$.date')>='2026-12-01'`) as Array<{businessDate:string}>;
-      const dates=candidates.map(x=>x.businessDate).filter(d=>shiftsByDate.has(d)).sort();
+      const declarations=await db.all(sql`SELECT DISTINCT json_extract(new_value_json,'$.businessDate') AS businessDate FROM audit_logs WHERE entity_type='DAILY_STOCK' AND action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(new_value_json,'$.outletId')=${outletId} AND json_extract(new_value_json,'$.businessDate') BETWEEN ${startDate} AND ${endDate}`) as Array<{businessDate:string}>;
+      const legacyDates=receiptLinesList.map((r:any)=>shifts.find(s=>s.id===r.receipt.operationalShiftId)?.businessDate).filter((d:any):d is string=>typeof d==='string'&&d>='2026-12-01');
+      const dates=[...new Set([...candidates.map(x=>x.businessDate),...declarations.map(x=>x.businessDate),...legacyDates])].filter(d=>shiftsByDate.has(d)).sort();
       for(let i=0;i<dates.length;i+=2){
         await Promise.all(dates.slice(i,i+2).map(async date=>{
           const summary=await FuelDailyOperationsService.getDailySummary(db,outletId,date);
