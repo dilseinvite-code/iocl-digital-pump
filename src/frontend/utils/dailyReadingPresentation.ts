@@ -79,7 +79,7 @@ export function getTankSaveErrorGuidance(error?: { code?: string; message?: stri
 export function provisionalIndependentDsrRows(days:DailyFuelSummary[]):string[][] {
   const rows:string[][]=[];
   const totals=new Map<string,{name:string;receipts:number;variance:number;covered:number;expected:number;invoice:number}>();
-  const selected=days.filter(d=>d.businessDate>='2026-12-01');
+  const selected=days.filter(d=>d.businessDate>='2026-12-01'&&d.dailyStockReconciliation?.status!=='CALCULATED');
   if(!selected.some(d=>d.independentIncoming?.status==='AVAILABLE'&&d.independentIncoming.byProduct.some(p=>p.quantityMilliunits>0)))return rows;
   const fmt=(n:number)=>formatMilliunits(n);
   for(const d of selected){
