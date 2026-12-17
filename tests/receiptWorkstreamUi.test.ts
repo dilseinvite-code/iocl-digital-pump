@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { DailyShiftSummaryItem, DailyFuelSummary, OperationalShift } from '../src/shared/types';
-import { receiptWorkstream, receiptWorkQueue, receiptShiftStatus } from '../src/frontend/utils/receiptWorkstream';
+import { receiptWorkstream, receiptWorkQueue, receiptShiftStatus, stockDayState, stockShiftLabel } from '../src/frontend/utils/receiptWorkstream';
 
 const shift=(status:DailyShiftSummaryItem['status'],deferredReceiptStatus?:DailyShiftSummaryItem['deferredReceiptStatus'])=>({status,deferredReceiptStatus} as DailyShiftSummaryItem);
 const day=(shifts:DailyShiftSummaryItem[],finance:DailyFuelSummary['financialReconciliationStatus']='COMPLETED',available=true)=>({shifts,shiftsCount:shifts.length,financialReconciliationStatus:finance,deferredReceiptClosureAvailable:available});
@@ -31,4 +31,22 @@ describe('independent receipt workstream visibility',()=>{
     expect(receiptWorkQueue(list,'ro').map(s=>s.id)).toEqual(['a','b','f']);
     expect(receiptShiftStatus(list[2])).toBe('HISTORICAL · READ-ONLY');
   });
+});
+
+describe('Date-level stock status synchronization',()=>{
+ const row={id:'s1',outletId:'ro',businessDate:'2026-12-02',status:'CLOSED',deferredReceiptStatus:'PENDING',independentReceiptWorkflow:true} as OperationalShift;
+ const daily={outletId:'ro',businessDate:row.businessDate,shiftsCount:1,shifts:[{id:row.id,businessDate:row.businessDate,status:'CLOSED',overallClosureStatus:'CLOSED'}],independentReceiptWorkflow:true,dailyStockReconciliation:{status:'CALCULATED',basis:'REVIEWED_MEASURED',tanks:[]},completion:{reconciliationComplete:true}} as unknown as DailyFuelSummary;
+ it('uses verified daily result without rewriting shift approval',()=>{
+   expect(stockDayState(row,daily)).toBe('CALCULATED');
+   expect(stockShiftLabel(row,daily)).toBe('CLOSED · DAILY STOCK RECONCILED');
+   expect(receiptWorkstream(daily).status).toBe('DAILY STOCK RECONCILED');
+   expect(row.deferredReceiptStatus).toBe('PENDING');
+ });
+ it('does not claim completion for wrong outlet, wrong date, wrong shift, missing response or actual pending',()=>{
+   for(const d of [null,{...daily,outletId:'other'},{...daily,businessDate:'2026-12-03'},{...daily,shifts:[{...daily.shifts[0],id:'other'}]},{...daily,completion:{...daily.completion,reconciliationComplete:false}}]){
+     expect(stockDayState(row,d)).toBe('UNVERIFIED');
+   }
+   const pending={...daily,dailyStockReconciliation:{status:'PENDING' as const,reason:'Receipt review pending'}};
+   expect(stockShiftLabel(row,pending)).toBe('CLOSED · DAILY STOCK PENDING');
+ });
 });

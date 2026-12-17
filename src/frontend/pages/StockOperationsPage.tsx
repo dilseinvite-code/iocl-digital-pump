@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../services/api';
 import {
   OperationalShift,
+  DailyFuelSummary,
   HistoricalReceiptImpact,
   OperationalShiftTankSnapshot,
   TankStockReading,
@@ -45,7 +46,7 @@ import { stockStageOrder, tankDipCoverage, filterStockReceipts, isFinalizedRecei
 import { PERMISSIONS } from '../../shared/constants';
 import { getLocalDateInputValue, getLocalDateTimeInputValue } from '../../shared/utils/dateUtils';
 import {consumeWorkspaceSection} from '../components/layout/workspaceTaskCatalog';
-import { receiptShiftStatus, receiptWorkQueue } from '../utils/receiptWorkstream';
+import { stockDayState, stockShiftLabel, verifiedStockDay, receiptWorkQueue } from '../utils/receiptWorkstream';
 import { outletHierarchy, scopeLabel } from '../utils/commandCentre';
 import { emptyReceivingTank, eligibleReceivingTanks, prepareReceivingTankLines, allocationSummary, fuelLabel, receiptStatusLabel, receiptNextAction, canEditReceiptDetails, type ReceivingTankDraft } from '../utils/receiptOperatorWorkflow';
 import { formatMilliunits } from '../../shared/precision';
@@ -356,7 +357,19 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const [shiftListLoading,setShiftListLoading] = useState(true);
   const [readyShiftId,setReadyShiftId] = useState('');
   const [shifts, setShifts] = useState<OperationalShift[]>([]);
+  const [stockDay,setStockDay]=useState<DailyFuelSummary|null>(null);
+  const [stockRefresh,setStockRefresh]=useState(0);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
+  const selectedRecord=shifts.find(s=>s.id===selectedShiftId&&s.outletId===selectedOutletId);
+  const selectedDate=selectedRecord?.businessDate;
+  const independentSelected=selectedRecord?.independentReceiptWorkflow===true;
+  useEffect(()=>{
+    let live=true;setStockDay(null);
+    if(independentSelected&&selectedDate&&selectedOutletId){
+      apiFetch<DailyFuelSummary>('/api/v1/outlets/'+encodeURIComponent(selectedOutletId)+'/fuel/daily-summary?businessDate='+encodeURIComponent(selectedDate),{cache:'no-store'}).then(res=>{if(live&&res.success&&res.data&&res.data.outletId===selectedOutletId&&res.data.businessDate===selectedDate)setStockDay(res.data);}).catch(()=>{});
+    }
+    return()=>{live=false;};
+  },[selectedOutletId,selectedDate,selectedShiftId,independentSelected,stockRefresh]);
   const [activeTab, setActiveTab] = useState<StockStage>('RECEIPTS');
   useEffect(()=>{
     if(receiptOnly){setActiveTab('RECEIPTS');consumeWorkspaceSection('fuel-receipts',['RECEIPTS']);return;}
@@ -1026,7 +1039,13 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
 
   const currentShift = readyShiftId === selectedShiftId ? shifts.find(s => s.id === selectedShiftId) : undefined;
   const receiptWritable = (shift:OperationalShift|undefined) => shift?.status==='OPEN'||(shift?.status==='CLOSED'&&shift.deferredReceiptStatus==='PENDING');
-  const deferredReceiptPending=currentShift?.deferredReceiptStatus==='PENDING';
+  const dailyState=stockDayState(currentShift,stockDay);
+  const verifiedDay=verifiedStockDay(currentShift,stockDay);
+  const independentDay=currentShift?.independentReceiptWorkflow===true;
+  const dailyCalculated=dailyState==='CALCULATED'&&verifiedDay?.dailyStockReconciliation?.status==='CALCULATED'?verifiedDay.dailyStockReconciliation:null;
+  const dailyReason=verifiedDay?.dailyStockReconciliation?.status==='PENDING'?verifiedDay.dailyStockReconciliation.reason:'Daily stock status not yet verified. Refresh or open DSR.';
+  const deferredReceiptPending=currentShift?.deferredReceiptStatus==='PENDING'&&!dailyCalculated;
+  const openDayDsr=()=>{if(currentShift){remember(toWorkbenchSelection(currentShift));navigate('dsr-reports');}};
   const approveReceiptWork=async()=>{
     if(!currentShift||currentShift.historicalReceiptCorrection?.status==='PENDING'||!deferredReceiptPending||receiptApprovalBusy||!hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
     if(currentShift.businessDate>='2026-12-01'&&!receipts.some(r=>r.status!=='CANCELLED')){
@@ -1134,9 +1153,13 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
 
   const selectedOutlet = outlets.find(outlet => outlet.id === selectedOutletId);
   const receiptPending = shiftReceiptSummary.pendingReceipts.length;
-  const workQueue=receiptWorkQueue(shifts,selectedOutletId);
+  const workQueue=receiptWorkQueue(shifts,selectedOutletId).filter(s=>stockDayState(s,stockDay)!=='CALCULATED');
   const stockAttention = !currentShift
     ? {tone:'info',title:'Choose an operational shift',detail:'Select a verified shift to view its saved stock and receipt records.'}
+    : dailyCalculated
+    ? {tone:'clear',title:'Daily stock reconciled',detail:'Verified DSR for '+currentShift.businessDate+'. No separate shift receipt approval is required. Historical records are unchanged.'}
+    : independentDay
+    ? {tone:dailyState==='PENDING'?'attention':'info',title:dailyState==='PENDING'?'Daily stock review pending':'Check daily stock status',detail:dailyReason}
     : receiptPending > 0
     ? {tone:'attention',title:receiptPending+' pending fuel '+(receiptPending===1?'receipt':'receipts'),detail:'Review the recorded deliveries and complete or cancel them using the existing receipt controls.'}
     : deferredReceiptPending
@@ -1155,7 +1178,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         </div>
         <button type="button"
           disabled={workflowBusy}
-          onClick={async () => { if(receiptOnly){await loadShifts(selectedOutletId,selectedShiftId||undefined);if(selectedShiftId&&selectedRef.current===selectedShiftId)await loadShiftData(selectedShiftId);}else if(selectedShiftId)loadShiftData(selectedShiftId);else loadShifts(selectedOutletId); }}
+          onClick={async () => { setStockDay(null);setStockRefresh(n=>n+1);if(receiptOnly){await loadShifts(selectedOutletId,selectedShiftId||undefined);if(selectedShiftId&&selectedRef.current===selectedShiftId)await loadShiftData(selectedShiftId);}else if(selectedShiftId)loadShiftData(selectedShiftId);else loadShifts(selectedOutletId); }}
           className="stock-refresh px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -1196,7 +1219,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
             >
               {shifts.length === 0 ? <option value="">{shiftListLoading?'Loading shifts…':'No shifts available'}</option> :
                 <><option value="">Choose shift</option>{shifts.map(s => (
-                  <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId}{s.shiftTemplateName && s.shiftTemplateCode ? ' · '+s.shiftTemplateCode : ''} ({receiptOnly?receiptShiftStatus(s):s.deferredReceiptStatus==='PENDING'?'READINGS CLOSED · RECEIPTS PENDING':s.deferredReceiptStatus==='REVIEW_REQUIRED'?'RECEIPTS REVIEW REQUIRED':s.status})</option>
+                  <option key={s.id} value={s.id}>{s.businessDate} · {s.shiftTemplateName || s.shiftTemplateCode || s.shiftTemplateId}{s.shiftTemplateName && s.shiftTemplateCode ? ' · '+s.shiftTemplateCode : ''} ({stockShiftLabel(s,stockDay,receiptOnly)})</option>
                 ))}</>}
             </select>
           </div>
@@ -1211,7 +1234,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       </section>}
       {receiptOnly&&<section aria-label="Receipt work queue" className="dc-panel p-4">
         <div className="dc-section-heading"><div><p className="dc-eyebrow"><span/> INDEPENDENT WORKSTREAM</p><h2>Open &amp; pending receipt shifts</h2><p>Choose the shift that the delivery actually occurred in. Selecting a shift does not open or change it.</p></div><span className="stock-step-counter">{shiftListLoading?'Loading…':workQueue.length+' to review'}</span></div>
-        {!shiftListLoading&&workQueue.length===0?<p className="text-sm text-slate-600">No open or receipt-pending shifts in the loaded list. Historical records can be viewed below.</p>:<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">{workQueue.map(s=><button key={s.id} type="button" disabled={workflowBusy} onClick={()=>{setErrorMsg(null);chooseShift(s);}} aria-pressed={s.id===selectedShiftId} className={'min-w-0 rounded-lg border p-3 text-left text-sm font-semibold disabled:opacity-50 '+(s.id===selectedShiftId?'border-[#17365D] bg-blue-50':'border-slate-200 bg-white')}><div>{s.businessDate} · {s.shiftTemplateName||s.shiftTemplateCode||s.shiftTemplateId}{s.shiftTemplateName && s.shiftTemplateCode ? ' · '+s.shiftTemplateCode : ''}</div><div className="mt-1 text-xs text-amber-800">{receiptShiftStatus(s)}</div></button>)}</div>}
+        {!shiftListLoading&&workQueue.length===0?<p className="text-sm text-slate-600">No open or receipt-pending shifts in the loaded list. Historical records can be viewed below.</p>:<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">{workQueue.map(s=><button key={s.id} type="button" disabled={workflowBusy} onClick={()=>{setErrorMsg(null);chooseShift(s);}} aria-pressed={s.id===selectedShiftId} className={'min-w-0 rounded-lg border p-3 text-left text-sm font-semibold disabled:opacity-50 '+(s.id===selectedShiftId?'border-[#17365D] bg-blue-50':'border-slate-200 bg-white')}><div>{s.businessDate} · {s.shiftTemplateName||s.shiftTemplateCode||s.shiftTemplateId}{s.shiftTemplateName && s.shiftTemplateCode ? ' · '+s.shiftTemplateCode : ''}</div><div className="mt-1 text-xs text-amber-800">{stockShiftLabel(s,stockDay,true)}</div></button>)}</div>}
         {currentShift&&currentShift.status!=='OPEN'&&!currentShift.deferredReceiptStatus&&<p role="status" className="mt-3 rounded-lg bg-slate-100 p-3 text-sm text-slate-700">Historical shift: daily readings and receipts are locked. No separate receipt approval was recorded. Select an open or receipt-pending shift above to enter a delivery.</p>}
       </section>}
       <div className="dc-hero-grid">
@@ -1265,9 +1288,9 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         <div className="stock-workflow-grid">
         {[
           { id: 'OPENING', label: 'Opening Stock', icon: Droplets, color:'blue', hint: 'Initial tank readings', progress:openingCoverage.label },
-          { id: 'RECEIPTS', label:'Fuel Receipts', icon: Fuel, color:'green', hint: 'Tankers & decantation', progress:receipts.length?shiftReceiptSummary.pendingReceipts.length+' pending · '+receipts.length+' total':'No receipts recorded' },
+          { id: 'RECEIPTS', label:'Fuel Receipts', icon: Fuel, color:'green', hint: 'Tankers & decantation', progress:dailyCalculated?'Verified daily receipts':independentDay?'Independent register':receipts.length?shiftReceiptSummary.pendingReceipts.length+' pending · '+receipts.length+' total':'No receipts recorded' },
           { id: 'CLOSING', label: 'Closing Stock', icon: Droplets, color:'cyan', hint: 'Final tank readings', progress:closingCoverage.label },
-          { id: 'RECONCILIATION', label: 'Reconciliation', icon: Calculator, color:'indigo', hint: 'Stock comparison', progress:deferredReceiptPending?'Pending receipt approval':stockReconciliationLabel(reconciliation,reconciliationAvailable) },
+          { id: 'RECONCILIATION', label: 'Reconciliation', icon: Calculator, color:'indigo', hint: 'Stock comparison', progress:dailyCalculated?'Daily stock reconciled':independentDay?(dailyState==='PENDING'?'Daily stock pending':'Check DSR'):deferredReceiptPending?'Pending receipt approval':stockReconciliationLabel(reconciliation,reconciliationAvailable) },
         ].map((tab,index) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -1296,8 +1319,8 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           {[
             { label: 'Tanks', value: tankSnapshots.length, tone: 'blue', icon:Layers },
             { label: 'Dip readings', value: tankReadings.length, tone: 'orange', icon:Droplets },
-            { label: 'Fuel receipts', value: receipts.length, tone: 'green', icon:Fuel },
-            { label: 'Pending receipts', value: shiftReceiptSummary.pendingReceipts.length, tone: 'purple', icon:Clock },
+            { label: independentDay?'Original shift receipts':'Fuel receipts', value: receipts.length, tone: 'green', icon:Fuel },
+            { label: independentDay?'Original pending receipts':'Pending receipts', value: shiftReceiptSummary.pendingReceipts.length, tone: 'purple', icon:Clock },
           ].map(stat => (
             <div key={stat.label} className="stock-metric" data-color={stat.tone}>
               <span className="dc-card-icon"><stat.icon size={18} aria-hidden="true"/></span>
@@ -1460,8 +1483,9 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           </div>
 
               {currentShift.businessDate>='2026-12-01'&&<div className="dc-panel p-3 text-sm"><strong>Receipt entry is independent from 1 December 2026.</strong><p>This screen retains historical evidence and stock review. Enter tanker documents in the unified register.</p><button type="button" className="font-semibold underline" onClick={()=>navigate('independent-fuel-receipts')}>Open Fuel Receipt &amp; Decantation</button></div>}
-              {receiptOnly&&currentShift.status==='OPEN'&&<div className="dc-panel p-4"><strong>Receipt work — PENDING</strong><p className="text-sm text-slate-600">Add or complete deliveries whenever they occur. After daily readings close, the authorized manager can approve all deliveries or confirm no delivery and save final stock. Finance is a separate operation.</p></div>}
-              {deferredReceiptPending && !history && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
+              {independentDay&&<div className="dc-panel p-3 text-sm"><strong>{dailyCalculated?'DAILY STOCK RECONCILED':dailyState==='PENDING'?'DAILY STOCK PENDING':'CHECK DAILY STOCK'}</strong><p>{dailyCalculated?'Daily receipt quantities already included in DSR. No separate approval required.':dailyReason}</p>{hasPermission(PERMISSIONS.REPORTS_READ)&&<button type="button" onClick={openDayDsr} className="font-semibold underline">Open day DSR</button>}</div>}
+              {!independentDay&&receiptOnly&&currentShift.status==='OPEN'&&<div className="dc-panel p-4"><strong>Receipt work — PENDING</strong><p className="text-sm text-slate-600">Add or complete deliveries whenever they occur. After daily readings close, the authorized manager can approve all deliveries or confirm no delivery and save final stock. Finance is a separate operation.</p></div>}
+              {deferredReceiptPending && !history && !independentDay && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div><strong>Fuel receipt &amp; decantation — PENDING</strong><p className="text-sm text-slate-600">Daily readings are locked. Add each delivery, complete tank dips, and approve all receipts. Stock reconciliation remains provisional until approval.</p></div>
                 {hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ)&&<button type="button" disabled={workflowBusy||!shiftReceiptSummary.allReceiptsFinalized} onClick={approveReceiptWork} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{receiptApprovalBusy?'Approving...':receipts.length?'Approve receipts & final stock':currentShift.businessDate>='2026-12-01'?'No-delivery confirmation: use DSR':'Confirm no delivery & final stock'}</button>}
               </div>}
@@ -1473,8 +1497,8 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                 {historyImpact.continuity.length===0?<p className="text-sm">No subsequent saved shifts for affected tanks.</p>:<div className="overflow-auto max-h-80"><table className="w-full text-sm text-left"><thead><tr>{['Date','Tank','Previous closing','Opening','Gap','Status'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{historyImpact.continuity.map(t=><tr key={t.shiftId+t.tankId} className="border-t"><td className="p-2">{t.businessDate}</td><td className="p-2">T{t.tankNumber}</td><td className="p-2">{litres(t.previousClosing)}</td><td className="p-2">{litres(t.opening)}</td><td className="p-2">{litres(t.gap)}</td><td className={'p-2 font-semibold '+(t.status==='MATCH'?'text-emerald-700':'text-amber-800')}>{t.status}</td></tr>)}</tbody></table></div>}
                 {history.status==='PENDING'&&canApproveHistory&&<button type="button" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={workflowBusy} onClick={approveHistory}>Approve historical correction &amp; revised stock</button>}</div>}
               </section>}
-              {currentShift?.deferredReceiptStatus==='COMPLETED' && <div className="dc-panel p-3 text-emerald-700 font-semibold">Receipt work approved · final stock saved · read-only</div>}
-              {currentShift?.deferredReceiptStatus==='REVIEW_REQUIRED' && <div className="dc-panel p-3 text-amber-800 font-semibold">Approval outcome requires authorized review. Do not retry until verified.</div>}
+              {!independentDay&&currentShift?.deferredReceiptStatus==='COMPLETED' && <div className="dc-panel p-3 text-emerald-700 font-semibold">Receipt work approved · final stock saved · read-only</div>}
+              {!independentDay&&currentShift?.deferredReceiptStatus==='REVIEW_REQUIRED' && <div className="dc-panel p-3 text-amber-800 font-semibold">Approval outcome requires authorized review. Do not retry until verified.</div>}
           {/* Shift Fuel Receipt Readiness Banner */}
           {receipts.length > 0 && (
             <div
@@ -1700,12 +1724,13 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       {/* Tab Content: RECONCILIATION */}
       {currentShift && activeTab === 'RECONCILIATION' && (
         <div className="stock-task-content space-y-4">
-          {deferredReceiptPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">Provisional stock only. Receipt work is pending. Final stock is recalculated during receipt approval.</div>}
+          {independentDay&&<div className="dc-panel p-4 space-y-3"><h2 className="font-bold">Daily stock reconciliation · {currentShift.businessDate}</h2><p className="text-sm">{dailyCalculated?'DAILY STOCK RECONCILED · '+dailyCalculated.basis.replaceAll('_',' '):dailyReason}</p>{dailyCalculated&&<div className="overflow-x-auto"><table className="stock-data-table w-full text-left text-xs"><thead><tr>{['Tank','Product','Opening','Receipts','Net sales','Book close','Physical close','Gain / loss'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{dailyCalculated.tanks.map(t=><tr key={t.tankId}>{['Tank '+t.tankNumber,verifiedDay?.byProduct.find(p=>p.productId===t.productId)?.productCode||t.productId,...[t.openingMilliunits,t.receiptsMilliunits,t.netSalesMilliunits,t.bookClosingMilliunits,t.physicalClosingMilliunits,t.varianceMilliunits].map(n=>formatMilliunits(n))].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>}<p className="text-xs text-slate-600">Business-date totals, not a separate shift ledger. Original shift reconciliation below remains historical.</p>{hasPermission(PERMISSIONS.REPORTS_READ)&&<button type="button" onClick={openDayDsr} className="font-semibold underline text-sm">Open day DSR</button>}</div>}
+          {!independentDay&&deferredReceiptPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">Provisional stock only. Receipt work is pending. Final stock is recalculated during receipt approval.</div>}
 
           <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-4">
             <div className="dc-detail-title">
               <span className="dc-detail-icon" data-color="indigo"><Calculator size={20} aria-hidden="true"/></span>
-              <div><h2>Shift Stock Reconciliation</h2><p>Theoretical Closing = Opening + Completed Receipts - Sales</p></div>
+              <div><h2>{independentDay?'Original shift stock records':'Shift Stock Reconciliation'}</h2><p>Theoretical Closing = Opening + Completed Receipts - Sales</p></div>
             </div>
 
             {currentShift?.status === 'OPEN' && hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ) && (
@@ -1722,7 +1747,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
 
           {!reconciliation ? (
             <div className="p-8 text-center bg-white rounded-xl border border-[#E2E8F0] text-[#64748B] text-xs font-mono">
-              {reconciliationAvailable?'No reconciliation report available yet. Enter Opening/Closing dips and click Compute.':'Stock reconciliation is unavailable. Refresh or check access before relying on this view.'}
+              {independentDay?'Original shift stock record not saved or unavailable. Use daily stock reconciliation above.':reconciliationAvailable?'No reconciliation report available yet. Enter Opening/Closing dips and click Compute.':'Stock reconciliation is unavailable. Refresh or check access before relying on this view.'}
             </div>
           ) : (
             <div className="stock-task-content space-y-4">
