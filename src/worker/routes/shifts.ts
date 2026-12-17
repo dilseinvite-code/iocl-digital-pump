@@ -312,6 +312,12 @@ shifts.post('/shifts/:shiftId/finalize-receipts',
     const body=await c.req.json().catch(()=>({}));
     if(body.confirm!==true) return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Confirm that all deliveries have been recorded and verified, or that no delivery occurred.'}},400);
     if((await historicalReceiptStates(db,[shift.id])).get(shift.id)?.status==='PENDING')return c.json({success:false,error:{code:'HISTORICAL_CORRECTION_REVIEW',message:'Review historical stock impact before approving.'}},409);
+    // Never finalize a zero/legacy-only shift ledger while the independent register
+    // owns date-level allocations. Daily DSR handles these without guessing shift attribution.
+    if(shift.businessDate>=INDEPENDENT_RECEIPT_CUTOVER&&(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length){
+      const relevant=await db.all(sql`SELECT id FROM independent_fuel_receipts i WHERE i.outlet_id=${shift.outletId} AND (i.arrival_date=${shift.businessDate} OR ${shift.businessDate} BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${shift.businessDate})) LIMIT 1`);
+      if(relevant.length)return c.json({success:false,error:{code:'INDEPENDENT_DAILY_STOCK_REQUIRED',message:'Independent receipt evidence exists for this business date. Review Daily Sales Reports for date-level stock calculation; do not finalize a separate shift receipt ledger.'}},409);
+    }
     const error=await finalizeDeferredReceipts(db,c.env.DB,pump,shift,c.var.user!.user.id,c.req.header('cf-connecting-ip'),c.req.header('user-agent'));
     if(error) return c.json({success:false,error},409);
     const financeState=(await deferredFinanceStates(db,[shift.id])).get(shift.id);
