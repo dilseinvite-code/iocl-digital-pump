@@ -1059,7 +1059,7 @@ export class FuelDailyOperationsService {
       if(independentIncoming?.status!=='AVAILABLE'){
         dailyStockReconciliation={status:'PENDING',reason:'Independent receipt evidence unavailable; refresh before relying on stock totals.'};
       }else if(independentIncoming.allocations?.length||independentIncoming.unresolved){
-        const result=calculateReviewedDayStock({shifts,tanks:tankSnapshots,dips:tankReadingsList,nozzles:nozzleSnapshots,meters:nozzleReadings,allocations:independentIncoming.allocations||[],products:byProduct,unresolvedReceipts:!!independentIncoming.unresolved,legacyReceiptsPresent:activeReceipts.length>0,calibrationMissing:uncalibratedTanks.size>0});
+        const result=calculateReviewedDayStock({shifts,tanks:tankSnapshots,dips:tankReadingsList,nozzles:nozzleSnapshots,meters:nozzleReadings,allocations:independentIncoming.allocations||[],products:byProduct,unresolvedReceipts:!!independentIncoming.unresolved,legacyReceiptsPresent:activeReceipts.length>0||stockReconciliations.some(r=>r.receiptQuantityMilliunits!==0),calibrationMissing:uncalibratedTanks.size>0});
         if(result.status==='CALCULATED'){
           byProduct.splice(0,byProduct.length,...result.products);
           dailyStockReconciliation={status:'CALCULATED',basis:'REVIEWED_MEASURED',tanks:result.tanks};
