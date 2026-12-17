@@ -79,8 +79,9 @@ export function independentReceiptIssues(v:IndependentReceiptInput,review:boolea
    if(!a.qty||parseMilliunits(a.qty)<=0){add(p+'qty','Enter positive receipt litres.',rowError);valid=false;}
    if(a.qty)total+=parseMilliunits(a.qty);
   });
-  const expected=parseMilliunits(invoiceBasis?l.invoiceQty:l.receivedQty);
-  if(valid&&(!Number.isSafeInteger(total)||total!==expected)){
+  const basisQuantity=invoiceBasis?l.invoiceQty:l.receivedQty;
+  const expected=basisQuantity?parseMilliunits(basisQuantity):null;
+  if(valid&&expected!==null&&(!Number.isSafeInteger(total)||total!==expected)){
    const message='Date-wise total '+receiptLitres(total)+' L must match '+(invoiceBasis?'invoice':'verified received')+' quantity '+receiptLitres(expected)+' L.';
    add(path+'allocations',message,allocationError);
   }
