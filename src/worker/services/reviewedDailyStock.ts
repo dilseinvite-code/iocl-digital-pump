@@ -11,24 +11,25 @@ export type ReviewedDayResult={status:'CALCULATED';tanks:DayStockTank[];products
 type Evidence={
  shifts:Shift[];tanks:Tank[];dips:Dip[];nozzles:Nozzle[];meters:Meter[];
  allocations:ReviewedDayAllocation[];products:DailyProductSummary[];
- unresolvedReceipts:boolean;legacyReceiptsPresent:boolean;calibrationMissing:boolean;
+ unresolvedReceipts:boolean;legacyReceiptsPresent:boolean;calibrationMissing:boolean;noDeliveryConfirmed?:boolean;
 };
 const safe=(n:number)=>Number.isSafeInteger(n)&&n>=0;
 const pending=(reason:string):ReviewedDayResult=>({status:'PENDING',reason});
 /**
  * Daily, date-allocated stock calculation. This is NOT a shift reconciliation
  * write. Never infer which shift a date-only receipt belongs to. Gate the
- * first cutover to independent-only receipt days with complete frozen evidence.
+ * calculation to reviewed measured allocations or explicit no-delivery evidence.
  */
 export function calculateReviewedDayStock(e:Evidence):ReviewedDayResult{
- if(!e.allocations.length)return pending('No reviewed independent receipt allocation for this date.');
+ if(!e.allocations.length&&!e.noDeliveryConfirmed)return pending('No reviewed receipt allocation or manager no-delivery confirmation for this date.');
  if(e.unresolvedReceipts)return pending('Independent receipt review or duplicate invoice verification is pending.');
- if(e.legacyReceiptsPresent)return pending('Original shift-linked receipts exist for this date; mixed-ledger review is required.');
+ if(e.legacyReceiptsPresent)return pending('Original shift-linked receipt evidence conflicts or is incomplete; manager review is required.');
  if(e.allocations.some(a=>a.invoiceBasis))return pending('Historical invoice-only quantity is provisional and requires measured evidence for final reconciliation.');
  if(!e.shifts.length||e.shifts.some(s=>s.status!=='CLOSED'&&s.status!=='LOCKED'))return pending('All operational shifts must be closed or locked before daily stock reconciliation.');
  if(e.calibrationMissing)return pending('Tank calibration evidence is incomplete.');
  if(!e.tanks.length||!e.nozzles.length)return pending('Tank or nozzle snapshot evidence is missing.');
- if(e.products.some(p=>p.status!=='COMPLETE'))return pending('Complete product readings and price snapshots before daily stock reconciliation.');
+ // Price snapshots are a separate DSR completeness check, not a stock-volume input.
+ if(e.products.some(p=>p.status==='NO_ENTRY'||p.missingFields?.some(m=>m!=='No RSP snapshot')))return pending('Complete saved product readings before daily stock reconciliation.');
  const first=e.shifts[0].id,last=e.shifts[e.shifts.length-1].id;
  const firstTanks=e.tanks.filter(t=>t.operationalShiftId===first);
  const signature=(ts:Tank[])=>JSON.stringify(ts.map(t=>[t.tankId,t.productId]).sort((a,b)=>a[0].localeCompare(b[0])));
