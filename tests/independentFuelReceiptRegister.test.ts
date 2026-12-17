@@ -122,6 +122,7 @@ describe('Independent fuel receipt document register',()=>{
    const created=await req(base,'POST',{payload:d});expect(created.status,await created.clone().text()).toBe(201);
    const saved=(await created.json() as any).data;
    const draft=(await (await req(dayPath)).json() as any).data;expect(draft.dailyStockReconciliation?.status).toBe('PENDING');
+   expect((await req(shiftBase+'/finalize-receipts','POST',{confirm:true})).status).toBe(409);
    expect((await req(base+'/confirm-no-delivery','POST',{businessDate:date,reason:'Fixture rejected after late draft',confirm:true})).status).toBe(409);
    const reviewed=await req(base+'/'+saved.id,'PATCH',{payload:d,expectedRevision:1,reason:'Measured receipt verified',review:true,confirm:true});expect(reviewed.status,await reviewed.clone().text()).toBe(200);
    const after=(await (await req(dayPath)).json() as any).data;
@@ -135,6 +136,10 @@ describe('Independent fuel receipt document register',()=>{
    expect((await getDb(db).select().from(schema.fuelReceipts)).length).toBe(0);
    expect((await getDb(db).select().from(schema.shiftStockReconciliations)).length).toBe(0);
    expect((await (await req(dayPath)).json() as any).data.totals.receiptsMilliunits).toBe(980000);
+   const monthly=await req('/api/v1/outlets/ro-1001/reports/monthly-operations?month=2026-12&cutoffMode=MONTH_END');
+   expect(monthly.status,await monthly.clone().text()).toBe(200);
+   const monthlyData=(await monthly.json() as any).data;
+   expect(monthlyData.productSections.find((p:any)=>p.productId==='prod-ms').rows.find((r:any)=>r.businessDate===date).receiptsL).toBe(980);
  });
  it('continues December original pending receipts independently with evidence, original ID and no stock posting',async()=>{
    const date='2026-12-01';
