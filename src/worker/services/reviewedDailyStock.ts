@@ -21,9 +21,9 @@ const pending=(reason:string):ReviewedDayResult=>({status:'PENDING',reason});
  * calculation to reviewed measured allocations or explicit no-delivery evidence.
  */
 export function calculateReviewedDayStock(e:Evidence):ReviewedDayResult{
- if(!e.allocations.length&&!e.noDeliveryConfirmed)return pending('No reviewed receipt allocation or manager no-delivery confirmation for this date.');
  if(e.unresolvedReceipts)return pending('Independent receipt review or duplicate invoice verification is pending.');
  if(e.legacyReceiptsPresent)return pending('Original shift-linked receipt evidence conflicts or is incomplete; manager review is required.');
+ if(!e.allocations.length&&!e.noDeliveryConfirmed)return pending('No reviewed receipt allocation or manager no-delivery confirmation for this date.');
  if(e.allocations.some(a=>a.invoiceBasis))return pending('Historical invoice-only quantity is provisional and requires measured evidence for final reconciliation.');
  if(!e.shifts.length||e.shifts.some(s=>s.status!=='CLOSED'&&s.status!=='LOCKED'))return pending('All operational shifts must be closed or locked before daily stock reconciliation.');
  if(e.calibrationMissing)return pending('Tank calibration evidence is incomplete.');
