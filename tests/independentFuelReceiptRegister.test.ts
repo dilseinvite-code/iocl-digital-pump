@@ -113,11 +113,16 @@ describe('Independent fuel receipt document register',()=>{
    const closed=await req(shiftBase+'/close-operations','POST',{confirm:true,deferReceipts:false});
    expect(closed.status,await closed.clone().text()).toBe(200);
    const before=(await (await req(dayPath)).json() as any).data;
+   expect(before.dailyStockReconciliation?.canConfirmNoDelivery,JSON.stringify(before.missingFields)).toBe(true);
+   const confirm=await req(base+'/confirm-no-delivery','POST',{businessDate:date,reason:'Verified test delivery register; no fuel received',confirm:true});
+   expect(confirm.status,await confirm.clone().text()).toBe(200);
+   expect((await confirm.json() as any).data.dailyStockReconciliation?.basis).toBe('CONFIRMED_NO_DELIVERY');
    const d=data();d.invoiceDate=date;d.arrivalAt=date+'T06:30';d.startAt=date+'T07:00';d.endAt=date+'T08:00';
    Object.assign(d.lines[0],{preAt:date+'T06:55',postAt:date+'T08:05',receivedQty:'980',allocations:[{date,qty:'980'}]});
    const created=await req(base,'POST',{payload:d});expect(created.status,await created.clone().text()).toBe(201);
    const saved=(await created.json() as any).data;
    const draft=(await (await req(dayPath)).json() as any).data;expect(draft.dailyStockReconciliation?.status).toBe('PENDING');
+   expect((await req(base+'/confirm-no-delivery','POST',{businessDate:date,reason:'Fixture rejected after late draft',confirm:true})).status).toBe(409);
    const reviewed=await req(base+'/'+saved.id,'PATCH',{payload:d,expectedRevision:1,reason:'Measured receipt verified',review:true,confirm:true});expect(reviewed.status,await reviewed.clone().text()).toBe(200);
    const after=(await (await req(dayPath)).json() as any).data;
    expect(after.dailyStockReconciliation?.status,JSON.stringify(after.missingFields)).toBe('CALCULATED');
