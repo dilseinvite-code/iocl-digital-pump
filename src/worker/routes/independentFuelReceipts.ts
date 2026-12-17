@@ -1,5 +1,6 @@
 import {Hono} from 'hono';
 import {getDb} from '../../db';
+import {FuelDailyOperationsService} from '../services/fuelDailyOperationsService';
 import {PumpRepository} from '../repositories/pumpRepository';
 import {formatMilliunits,parseMilliunits} from '../../shared/precision';
 import type {TankStockReading} from '../../shared/types';
@@ -24,6 +25,33 @@ async function ready(c:AppContext){return !!await c.env.DB.prepare("SELECT name 
 async function tanks(c:AppContext){
   return (await c.env.DB.prepare("SELECT t.id,t.tank_number AS tankNumber,t.name,t.product_id AS productId,p.code AS productCode,p.name AS productName FROM tanks t JOIN products p ON p.id=t.product_id WHERE t.outlet_id=? AND t.status='ACTIVE' AND p.unit='LITRE' ORDER BY t.tank_number").bind(c.req.param('outletId')!).all<ReceiptTankOption>()).results;
 }
+// Manager attestation, not a zero-quantity receipt or a shift rewrite.
+routes.post(base+'/confirm-no-delivery',requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,requirePermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) as any,requirePermission(PERMISSIONS.STOCK_RECONCILIATION_READ) as any,async(c:AppContext)=>{
+ if(!await allowed(c))return fail(c,403,'FORBIDDEN','No authority over this outlet.');
+ if(!await ready(c))return fail(c,503,'REGISTER_NOT_READY','Independent receipt register unavailable.');
+ const body=await c.req.json().catch(()=>({})),date=body.businessDate,outlet=c.req.param('outletId')!;
+ const reason=typeof body.reason==='string'?body.reason.trim():'';
+ if(typeof date!=='string'||!validReceiptDate(date)||date<INDEPENDENT_RECEIPT_CUTOVER||date>new Date(Date.now()+19800000).toISOString().slice(0,10)||body.confirm!==true||reason.length<10||reason.length>500)
+   return fail(c,400,'VALIDATION_ERROR','Confirm no delivery for the exact business date and enter supporting register reference/reason (10–500 characters).');
+ try{
+  const summary=await FuelDailyOperationsService.getDailySummary(getDb(c.env.DB),outlet,date);
+  if(summary.dailyStockReconciliation?.status==='CALCULATED'&&summary.dailyStockReconciliation.basis==='CONFIRMED_NO_DELIVERY')return c.json({success:true,data:summary,error:null});
+  if(summary.dailyStockReconciliation?.status!=='PENDING'||!summary.dailyStockReconciliation.canConfirmNoDelivery)return fail(c,409,'NO_DELIVERY_NOT_ELIGIBLE','Current daily stock evidence does not permit no-delivery confirmation. Refresh and review existing deliveries/readings.');
+  const shiftKey=JSON.stringify(summary.shifts.map(s=>[s.id,s.endedAt||null]));
+  const now=new Date().toISOString(),entity=outlet+':'+date;
+  // The declaration is checked again against current receipt evidence and closed shifts on every DSR read.
+  // A concurrent/late receipt takes priority over this declaration. Never persist zero stock.
+  await c.env.DB.prepare(`INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,new_value_json,ip_address,user_agent,created_at)
+    SELECT ?,?,'DAILY_NO_DELIVERY_CONFIRMED','DAILY_STOCK',?,?,?,?,?
+    WHERE NOT EXISTS(SELECT 1 FROM audit_logs WHERE entity_type='DAILY_STOCK' AND entity_id=? AND action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(new_value_json,'$.shiftKey')=?)
+    AND NOT EXISTS(SELECT 1 FROM independent_fuel_receipts i WHERE i.outlet_id=? AND (i.arrival_date=? OR ? BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=?)))
+    AND NOT EXISTS(SELECT 1 FROM fuel_receipts r JOIN operational_shifts s ON s.id=r.operational_shift_id WHERE r.outlet_id=? AND s.business_date=? AND r.status!='CANCELLED')`)
+    .bind('aud-'+crypto.randomUUID(),c.var.user!.user.id,entity,JSON.stringify({businessDate:date,outletId:outlet,reason,shiftKey}),c.req.header('cf-connecting-ip')||null,c.req.header('user-agent')||null,now,entity,shiftKey,outlet,date,date,date,outlet,date).run();
+  const result=await FuelDailyOperationsService.getDailySummary(getDb(c.env.DB),outlet,date);
+  if(result.dailyStockReconciliation?.status!=='CALCULATED'||result.dailyStockReconciliation.basis!=='CONFIRMED_NO_DELIVERY')return fail(c,409,'NO_DELIVERY_REVIEW_REQUIRED','Evidence changed or confirmation not verified. Refresh the DSR.');
+  return c.json({success:true,data:result,error:null});
+ }catch{return fail(c,409,'NO_DELIVERY_REVIEW_REQUIRED','Confirmation could not be verified. Refresh DSR before retrying.');}
+});
 routes.get(base,requirePermission(PERMISSIONS.FUEL_RECEIPTS_READ) as any,async(c:AppContext)=>{
   if(!await allowed(c))return fail(c,403,'FORBIDDEN','No authority over this outlet.');
   if(!await ready(c))return fail(c,503,'REGISTER_NOT_READY','Independent register is not available on this database.');

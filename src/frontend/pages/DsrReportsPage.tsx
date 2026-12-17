@@ -54,6 +54,10 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
   outletId:string; outletName:string; roCode:string; dates:string[]; period:DsrPeriod; canExport:boolean; generatedBy:string;
 }) {
   const [days,setDays] = useState<DailyFuelSummary[] | null>(null);
+  const {hasPermission}=useAuth();
+  const canConfirmNoDelivery=hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ);
+  const [noDeliveryReason,setNoDeliveryReason]=useState<Record<string,string>>({});
+  const [confirmingDate,setConfirmingDate]=useState('');
   const [busy,setBusy] = useState(false);
   const [progress,setProgress] = useState(0);
   const [error,setError] = useState('');
@@ -107,8 +111,22 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
     }catch(e){if(alive.current && token===run.current)setError(e instanceof Error?e.message:'Unable to retrieve report.');}
     finally{if(alive.current && token===run.current)setBusy(false);}
   };
+  const confirmNoDelivery=async(date:string)=>{
+    if(!canConfirmNoDelivery||busy||exporting||confirmingDate)return;
+    const reason=(noDeliveryReason[date]||'').trim();
+    if(reason.length<10||!window.confirm('Confirm NO fuel delivery occurred on '+date+' at '+outletName+'? Verify the receipt register first.'))return;
+    const token=run.current;setConfirmingDate(date);setError('');
+    try{
+      const res=await apiFetch<DailyFuelSummary>('/api/v1/outlets/'+encodeURIComponent(outletId)+'/independent-fuel-receipts/confirm-no-delivery',{method:'POST',body:JSON.stringify({businessDate:date,reason,confirm:true})});
+      if(!alive.current||token!==run.current)return;
+      if(!res.success||!res.data||res.data.outletId!==outletId||res.data.businessDate!==date)throw Error(res.error?.message||'Confirmation not verified. Refresh report.');
+      const updated=res.data;
+      setDays(prev=>prev?.map(d=>d.businessDate===date?updated:d)||null);setRetrievedAt(new Date().toISOString());clearPdf();
+    }catch(e){if(alive.current&&token===run.current)setError(e instanceof Error?e.message:'Confirmation failed. Refresh report.');}
+    finally{if(alive.current)setConfirmingDate('');}
+  };
   const exportPdf = async (preview:boolean) => {
-    if(!days || !canExport || exporting || busy || invalidRemarks)return;
+    if(!days || !canExport || exporting || busy || confirmingDate || invalidRemarks)return;
     const token=run.current;
     setExporting(true);setError('');
     try{
@@ -141,7 +159,7 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
         <div role="group" aria-label="PDF report format" className="grid gap-2 sm:grid-cols-2">
           {(['CONSOLIDATED','DETAILED'] as DsrReportFormat[]).map(f=>{
             const isConsolidated=f==='CONSOLIDATED', label=isConsolidated?'Consolidated DSR':'Detailed DSR';
-            return <button key={f} type="button" aria-label={label} aria-pressed={reportFormat===f} disabled={busy||exporting} className="ops-choice" onClick={()=>{clearPdf();setReportFormat(f);}}>
+            return <button key={f} type="button" aria-label={label} aria-pressed={reportFormat===f} disabled={busy||exporting||!!confirmingDate} className="ops-choice" onClick={()=>{clearPdf();setReportFormat(f);}}>
               <span className="ops-choice-icon">{isConsolidated?<LayoutList size={19}/>:<FileText size={19}/>}</span>
               <span className="min-w-0 flex-1"><span className="ops-choice-title">{label}</span><span className="ops-choice-detail">{isConsolidated?'Recommended for management · compact summary':'For audit · daily tank and nozzle statements'}</span></span>
               {reportFormat===f&&<CheckCircle2 size={18} className="shrink-0 text-[#195c9d]" aria-hidden="true"/>}
@@ -150,7 +168,7 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
         </div>
       </div>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy||exporting} className={days?secondary:primary} data-variant={days?'secondary':'primary'} onClick={retrieve}><RefreshCw className={'h-4 w-4'+(busy?' animate-spin':'')}/>{busy?'Retrieving '+progress+'/'+dates.length:days?'Refresh report':'Retrieve DSR'}</button>
+        <button type="button" disabled={busy||exporting||!!confirmingDate} className={days?secondary:primary} data-variant={days?'secondary':'primary'} onClick={retrieve}><RefreshCw className={'h-4 w-4'+(busy?' animate-spin':'')}/>{busy?'Retrieving '+progress+'/'+dates.length:days?'Refresh report':'Retrieve DSR'}</button>
         {canExport && <><button className={secondary} type="button" disabled={!days||busy||exporting||invalidRemarks} onClick={()=>exportPdf(true)}><Eye className="h-4 w-4"/>Preview PDF</button><button className={primary} data-variant={days?'primary':'secondary'} type="button" disabled={!days||busy||exporting||invalidRemarks} onClick={()=>exportPdf(false)}><Download className="h-4 w-4"/>{exporting?'Generating…':'Download PDF'}</button></>}
       </div>
       {busy&&<div><progress aria-label="DSR retrieval progress" className="w-full accent-[#195c9d]" max={dates.length} value={progress}/><p className="text-xs text-slate-600" role="status">Retrieving {progress} of {dates.length} business dates. All dates must load before export.</p></div>}
@@ -223,15 +241,15 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
             <div className="p-3 sm:p-4 space-y-3">
               {g.noEntry?<p className="text-sm text-slate-600">No saved DSR data for {g.count===1?'this date':'these '+g.count+' dates'}. No stock or sales values are inferred.</p>:<>
                 <QuantityTable headers={['Product','Unit','Status',...dsrProductColumns]} label={'Product quantities '+d.businessDate} rows={d.byProduct.map(p=>[p.productCode,p.unit,p.status,...dsrProductValues(p)])} minWidth={1100} numericFrom={3} varianceColumn={11}/>
-                {d.missingFields.length>0&&<details className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900"><summary className="!p-0 cursor-pointer font-semibold text-xs">Completion warnings ({d.missingFields.length}) <ChevronDown size={15}/></summary><ul className="mt-2 space-y-1 list-disc pl-5 text-xs">{d.missingFields.map((m,i)=><li key={i}>{m}</li>)}</ul></details>}
-                {canExport&&<div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><label className="block text-xs font-semibold text-[#17365D]">Operator remarks on stock differences (optional)<textarea aria-label={'Operator remarks for '+d.businessDate} className={input+' mt-2 resize-y'} rows={2} maxLength={DSR_REMARK_MAX_LENGTH} disabled={busy||exporting} value={operatorRemarks[d.businessDate]??''} onChange={e=>{const value=e.target.value;clearPdf();setOperatorRemarks(prev=>({...prev,[d.businessDate]:value}));}} placeholder="Enter an explanation or follow-up action for the stock difference…"/></label><div className="flex flex-wrap justify-between gap-2 text-xs text-slate-600"><span>English text only. Export-only remarks; not saved to the shift. Refreshing the report clears them.</span><span>{(operatorRemarks[d.businessDate]??'').length}/{DSR_REMARK_MAX_LENGTH}</span></div>{dsrRemarkError(operatorRemarks[d.businessDate]??'')&&<p role="alert" className="mt-1 text-xs text-red-700">{dsrRemarkError(operatorRemarks[d.businessDate]??'')}</p>}</div>}
+                {d.dailyStockReconciliation?.status==='CALCULATED'&&<p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">Daily stock calculated ({d.dailyStockReconciliation.basis.replaceAll('_',' ').toLowerCase()}) from saved stock evidence. Receipts already included above. Historical shift reconciliation records are unchanged.</p>}{d.dailyStockReconciliation?.status==='PENDING'&&d.dailyStockReconciliation.canConfirmNoDelivery&&canConfirmNoDelivery&&<div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2"><p className="text-sm font-semibold">No-delivery confirmation required · {dateLabel(d.businessDate)}</p><p className="text-xs">Confirm only after checking the actual delivery register. This records manager evidence without altering shift readings.</p><label className="block text-xs font-semibold">Register reference / reason<input className={input+' mt-1'} value={noDeliveryReason[d.businessDate]||''} maxLength={500} onChange={e=>setNoDeliveryReason(prev=>({...prev,[d.businessDate]:e.target.value}))}/></label><button type="button" className={primary} disabled={busy||exporting||!!confirmingDate||(noDeliveryReason[d.businessDate]||'').trim().length<10} onClick={()=>void confirmNoDelivery(d.businessDate)}>{confirmingDate===d.businessDate?'Confirming…':'Confirm no delivery & calculate daily stock'}</button></div>}{d.missingFields.length>0&&<details className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900"><summary className="!p-0 cursor-pointer font-semibold text-xs">Completion warnings ({d.missingFields.length}) <ChevronDown size={15}/></summary><ul className="mt-2 space-y-1 list-disc pl-5 text-xs">{d.missingFields.map((m,i)=><li key={i}>{m}</li>)}</ul></details>}
+                {canExport&&<div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><label className="block text-xs font-semibold text-[#17365D]">Operator remarks on stock differences (optional)<textarea aria-label={'Operator remarks for '+d.businessDate} className={input+' mt-2 resize-y'} rows={2} maxLength={DSR_REMARK_MAX_LENGTH} disabled={busy||exporting||!!confirmingDate} value={operatorRemarks[d.businessDate]??''} onChange={e=>{const value=e.target.value;clearPdf();setOperatorRemarks(prev=>({...prev,[d.businessDate]:value}));}} placeholder="Enter an explanation or follow-up action for the stock difference…"/></label><div className="flex flex-wrap justify-between gap-2 text-xs text-slate-600"><span>English text only. Export-only remarks; not saved to the shift. Refreshing the report clears them.</span><span>{(operatorRemarks[d.businessDate]??'').length}/{DSR_REMARK_MAX_LENGTH}</span></div>{dsrRemarkError(operatorRemarks[d.businessDate]??'')&&<p role="alert" className="mt-1 text-xs text-red-700">{dsrRemarkError(operatorRemarks[d.businessDate]??'')}</p>}</div>}
                 <p className="text-xs text-slate-600">{reportFormat==='CONSOLIDATED'?'Select Detailed DSR for the full dispenser and nozzle meter statement.':'Full dispenser and nozzle meter statement is included in the PDF.'}</p>
               </>}
             </div>
           </details>;
         })}
       </section>
-      {days.some(d=>d.independentIncoming)&&<section className="ops-panel p-4 space-y-3"><SectionTitle title="Independent incoming fuel — separate ledger" description="Reviewed receipt-date quantities (may include historical invoice basis), not included in official stock totals. Do not count them twice."/><QuantityTable label="Independent incoming fuel" minWidth={500} headers={['Actual receipt date','Product','Reviewed incoming (L)']} rows={days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>[d.businessDate,p.productName,formatMilliunits(p.quantityMilliunits)]):[[d.businessDate,'No reviewed independent entries','0.000']]):[[d.businessDate,'Evidence unavailable','Not recorded']])}/></section>}
+      {days.some(d=>d.independentIncoming)&&<section className="ops-panel p-4 space-y-3"><SectionTitle title="Independent incoming fuel — separate ledger" description="Reviewed receipt-date evidence. Included in main DSR only on dates marked daily stock calculated; other dates remain provisional. Do not count twice."/><QuantityTable label="Independent incoming fuel" minWidth={500} headers={['Actual receipt date','Product','Reviewed incoming (L)']} rows={days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>[d.businessDate,p.productName,formatMilliunits(p.quantityMilliunits)]):[[d.businessDate,'No reviewed independent entries','0.000']]):[[d.businessDate,'Evidence unavailable','Not recorded']])}/></section>}
       {provisionalIndependentDsrRows(days).length>0&&<section className="ops-panel p-4 space-y-3"><SectionTitle title="Provisional combined stock gain / loss" description="Read-only calculation from opening and closing dips, net sales, completed legacy receipts and reviewed independent receipts. Not official stock posting. Missing measurements remain unrecorded; pending receipts are excluded."/><QuantityTable label="Provisional combined DSR" headers={['Date','Product','Independent (L)','Combined receipts (L)','Book close (L)','Gain / loss (L)','Evidence']} rows={provisionalIndependentDsrRows(days)} varianceColumn={5}/></section>}
       <div className="flex items-start gap-2 px-1 text-xs text-slate-600"><ShieldCheck size={15} className="shrink-0 text-[#195c9d]"/><p>Retrieved {formatDsrIst(retrievedAt)}. This report reflects currently saved operational data, not an immutable historical snapshot. Operational completeness does not certify collections or final shift closure. No data is written.</p></div>
     </>}
@@ -252,7 +270,7 @@ export const DsrReportsPage: React.FC = () => {
   const canRead=hasPermission(PERMISSIONS.REPORTS_READ)&&hasPermission(PERMISSIONS.SHIFTS_READ);
   if(!canRead)return <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm">DSR Reports requires Reports Read and Shifts Read permissions.</div>;
   return <div className="ops-clarity space-y-5 pb-8">
-    {hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&<section className="ops-panel p-3 text-sm"><strong>Independent incoming fuel documents (pre-cutover)</strong><p className="text-slate-600">Reviewed independent incoming fuel is shown separately in the retrieved report and PDF. Official shift stock totals remain unchanged pending final cutover.</p><a href="/independent-fuel-receipts" className="font-semibold underline">Open independent receipt register</a></section>}
+    {hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&<section className="ops-panel p-3 text-sm"><strong>Independent incoming fuel documents</strong><p className="text-slate-600">Reviewed independent incoming fuel is listed as source evidence in the retrieved report and PDF. Eligible reviewed measured receipts are included in daily DSR when daily stock is calculated; saved historical shift stock totals are unchanged.</p><a href="/independent-fuel-receipts" className="font-semibold underline">Open independent receipt register</a></section>}
     <header className="ops-hero p-5 sm:p-7">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0 max-w-2xl">

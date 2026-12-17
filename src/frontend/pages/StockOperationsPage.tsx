@@ -1029,6 +1029,9 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const deferredReceiptPending=currentShift?.deferredReceiptStatus==='PENDING';
   const approveReceiptWork=async()=>{
     if(!currentShift||currentShift.historicalReceiptCorrection?.status==='PENDING'||!deferredReceiptPending||receiptApprovalBusy||!hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
+    if(currentShift.businessDate>='2026-12-01'&&!receipts.some(r=>r.status!=='CANCELLED')){
+      setErrorMsg('Use Daily Sales Reports for date-level no-delivery confirmation after checking the independent receipt register.');return;
+    }
     if(!window.confirm(receipts.length?'Confirm all deliveries and dips have been verified. This permanently locks receipt entries and saves final stock reconciliation.':'Confirm NO fuel delivery occurred in this shift. This locks receipt entries and saves final stock reconciliation.')) return;
     setReceiptApprovalBusy(true);setErrorMsg(null);
     let failure:string|null=null;
@@ -1460,7 +1463,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
               {receiptOnly&&currentShift.status==='OPEN'&&<div className="dc-panel p-4"><strong>Receipt work — PENDING</strong><p className="text-sm text-slate-600">Add or complete deliveries whenever they occur. After daily readings close, the authorized manager can approve all deliveries or confirm no delivery and save final stock. Finance is a separate operation.</p></div>}
               {deferredReceiptPending && !history && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div><strong>Fuel receipt &amp; decantation — PENDING</strong><p className="text-sm text-slate-600">Daily readings are locked. Add each delivery, complete tank dips, and approve all receipts. Stock reconciliation remains provisional until approval.</p></div>
-                {hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ)&&<button type="button" disabled={workflowBusy||!shiftReceiptSummary.allReceiptsFinalized} onClick={approveReceiptWork} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{receiptApprovalBusy?'Approving...':receipts.length?'Approve receipts & final stock':'Confirm no delivery & final stock'}</button>}
+                {hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ)&&<button type="button" disabled={workflowBusy||!shiftReceiptSummary.allReceiptsFinalized} onClick={approveReceiptWork} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{receiptApprovalBusy?'Approving...':receipts.length?'Approve receipts & final stock':currentShift.businessDate>='2026-12-01'?'No-delivery confirmation: use DSR':'Confirm no delivery & final stock'}</button>}
               </div>}
               {history&&<section className="dc-panel p-4 space-y-3" aria-label="Historical correction impact">
                 <div><h3 className="font-bold">Historical correction · {history.status.replace('_',' ')}</h3><p className="text-sm text-slate-600">Authorized {new Date(history.authorizedAt).toLocaleString()} · {history.reason}</p><p className="text-sm text-slate-600">Add actual dated deliveries and PRE/POST dips. Daily readings and finalized finance remain locked; historical approval requires stock impact review.</p></div>

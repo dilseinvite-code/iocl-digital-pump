@@ -7,7 +7,7 @@ import {
   DailyTankReadingDetail,
   DailyNozzleReadingDetail,
 } from '../../shared/types';
-import { eq, and, gte, lte, asc, inArray, desc, or } from 'drizzle-orm';
+import { eq, and, gte, lte, asc, inArray, desc, or, sql } from 'drizzle-orm';
 import {
   retailOutlets,
   dgDailyLogs,
@@ -493,6 +493,25 @@ export class MonthlyOperationsReportService {
         measuredReceivedQuantityMilliunits: r.line.measuredReceivedQuantityMilliunits,
       }));
 
+    // Use the exact daily DSR calculation for dates that have reviewed independent
+    // allocations. Do not fan out to all dates in months without independent receipts.
+    const integratedDays=new Map<string,Awaited<ReturnType<typeof FuelDailyOperationsService.getDailySummary>>>();
+    if(endDate>='2026-12-01'&&(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length){
+      const candidates=await db.all(sql`SELECT DISTINCT json_extract(a.value,'$.date') AS businessDate
+        FROM independent_fuel_receipts i,json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a
+        WHERE i.outlet_id=${outletId} AND i.status='REVIEWED'
+        AND json_extract(a.value,'$.date') BETWEEN ${startDate} AND ${endDate}
+        AND json_extract(a.value,'$.date')>='2026-12-01'`) as Array<{businessDate:string}>;
+      const declarations=await db.all(sql`SELECT DISTINCT json_extract(new_value_json,'$.businessDate') AS businessDate FROM audit_logs WHERE entity_type='DAILY_STOCK' AND action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(new_value_json,'$.outletId')=${outletId} AND json_extract(new_value_json,'$.businessDate') BETWEEN ${startDate} AND ${endDate}`) as Array<{businessDate:string}>;
+      const legacyDates=receiptLinesList.map((r:any)=>shifts.find(s=>s.id===r.receipt.operationalShiftId)?.businessDate).filter((d:any):d is string=>typeof d==='string'&&d>='2026-12-01');
+      const dates=[...new Set([...candidates.map(x=>x.businessDate),...declarations.map(x=>x.businessDate),...legacyDates])].filter(d=>shiftsByDate.has(d)).sort();
+      for(let i=0;i<dates.length;i+=2){
+        await Promise.all(dates.slice(i,i+2).map(async date=>{
+          const summary=await FuelDailyOperationsService.getDailySummary(db,outletId,date);
+          if(summary.dailyStockReconciliation?.status==='CALCULATED')integratedDays.set(date,summary);
+        }));
+      }
+    }
     const cumulativeByProduct = new Map<string, number>();
     const startDateObj = new Date(startDate);
     const endDateObj = new Date(endDate);
@@ -502,7 +521,7 @@ export class MonthlyOperationsReportService {
       const dayShifts = shiftsByDate.get(dateStr) || [];
 
       for (const [productId, report] of productMap.entries()) {
-        const dailySummary = FuelDailyOperationsService.computeProductDailySummary({
+        const dailySummary = integratedDays.get(dateStr)?.byProduct.find(p=>p.productId===productId) ?? FuelDailyOperationsService.computeProductDailySummary({
           businessDate: dateStr,
           productId,
           productCode: report.productCode,

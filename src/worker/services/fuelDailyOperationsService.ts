@@ -38,6 +38,7 @@ import { formatMilliunits, parseMilliunits } from '../../shared/precision';
 import { PumpRepository } from '../repositories/pumpRepository';
 import { deferredFinanceAvailable, deferredFinanceStates } from './deferredShiftFinance';
 import { INDEPENDENT_RECEIPT_CUTOVER } from '../../shared/independentFuelReceipt';
+import {calculateReviewedDayStock,type ReviewedDayAllocation} from './reviewedDailyStock';
 import { financialDayStatus, financialShiftStatus, operationalDsrStatus, independentShiftClosure } from '../../shared/dsrWorkflowStatus';
 
 // Request-local only: share identical reads across a bootstrap and its daily summary.
@@ -53,18 +54,21 @@ function memoizeRead<T>(load:(id:string)=>Promise<T>):(id:string)=>Promise<T>{
   };
 }
 
-async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string):Promise<DailyFuelSummary['independentIncoming']>{
+type IncomingEvidence=NonNullable<DailyFuelSummary['independentIncoming']>&{allocations?:ReviewedDayAllocation[];unresolved?:boolean;related?:boolean};
+async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string):Promise<IncomingEvidence|undefined>{
   try{
     if(!(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length)return undefined;
-    const rows=await db.all<{id:string;productId:string;productName:string;qty:string;basis:string|null}>(sql`
-      SELECT i.id,json_extract(t.value,'$.productId') AS productId,json_extract(t.value,'$.productName') AS productName,json_extract(a.value,'$.qty') AS qty,json_extract(l.value,'$.quantityBasis') AS basis
-      FROM independent_fuel_receipts i,json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a,json_each(i.tanks_json) t
+    const [rows,blocked,related]=await Promise.all([db.all<{id:string;tankId:string;productId:string;productName:string;qty:string;basis:string|null}>(sql`
+      SELECT i.id,json_extract(l.value,'$.tankId') AS tankId,json_extract(t.value,'$.productId') AS productId,json_extract(t.value,'$.productName') AS productName,json_extract(a.value,'$.qty') AS qty,json_extract(l.value,'$.quantityBasis') AS basis
+      FROM independent_fuel_receipts i,json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a LEFT JOIN json_each(i.tanks_json) t ON json_extract(t.value,'$.id')=json_extract(l.value,'$.tankId')
       WHERE i.outlet_id=${outletId} AND i.status='REVIEWED' AND json_extract(a.value,'$.date')=${businessDate}
-      AND json_extract(t.value,'$.id')=json_extract(l.value,'$.tankId')
-      AND NOT EXISTS(SELECT 1 FROM fuel_receipts r WHERE r.outlet_id=i.outlet_id AND r.status='COMPLETED' AND (i.id='ifr-legacy-'||r.id OR lower(trim(r.invoice_number))=lower(trim(i.invoice_number))))`);
+      AND NOT EXISTS(SELECT 1 FROM fuel_receipts r WHERE r.outlet_id=i.outlet_id AND r.status='COMPLETED' AND (i.id='ifr-legacy-'||r.id OR lower(trim(r.invoice_number))=lower(trim(i.invoice_number))))`),
+      db.all<{count:number}>(sql`SELECT COUNT(*) AS count FROM independent_fuel_receipts i WHERE i.outlet_id=${outletId} AND ((i.status='DRAFT' AND (i.arrival_date=${businessDate} OR ${businessDate} BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${businessDate}))) OR (i.status='REVIEWED' AND EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${businessDate}) AND EXISTS(SELECT 1 FROM fuel_receipts r WHERE r.outlet_id=i.outlet_id AND r.status!='CANCELLED' AND (i.id='ifr-legacy-'||r.id OR lower(trim(r.invoice_number))=lower(trim(i.invoice_number))))))`),
+      db.all<{count:number}>(sql`SELECT COUNT(*) AS count FROM independent_fuel_receipts i WHERE i.outlet_id=${outletId} AND (i.arrival_date=${businessDate} OR ${businessDate} BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${businessDate}))`)]);
     const by=new Map<string,{productId:string;productName:string;quantityMilliunits:number;invoiceBasisMilliunits:number}>();
-    for(const row of rows){const qty=parseMilliunits(row.qty);if(!row.productId||!Number.isSafeInteger(qty)||qty<=0)throw Error('Invalid receipt quantity');const total=(by.get(row.productId)?.quantityMilliunits||0)+qty;if(!Number.isSafeInteger(total))throw Error('Quantity overflow');by.set(row.productId,{productId:row.productId,productName:row.productName,quantityMilliunits:total,invoiceBasisMilliunits:(by.get(row.productId)?.invoiceBasisMilliunits||0)+(row.basis==='INVOICE'?qty:0)});}
-    return {status:'AVAILABLE',byProduct:[...by.values()].sort((a,b)=>a.productId.localeCompare(b.productId)),reviewedReceiptCount:new Set(rows.map(r=>r.id)).size};
+    const seenAllocations=new Set<string>();
+    for(const row of rows){const key=JSON.stringify([row.id,row.tankId]);if(seenAllocations.has(key)||!row.tankId||(row.basis!==null&&row.basis!=='INVOICE'&&row.basis!=='MEASURED'))throw Error('Invalid or duplicate allocation');seenAllocations.add(key);const qty=parseMilliunits(row.qty);if(!row.productId||!Number.isSafeInteger(qty)||qty<=0)throw Error('Invalid receipt quantity');const total=(by.get(row.productId)?.quantityMilliunits||0)+qty;if(!Number.isSafeInteger(total))throw Error('Quantity overflow');by.set(row.productId,{productId:row.productId,productName:row.productName,quantityMilliunits:total,invoiceBasisMilliunits:(by.get(row.productId)?.invoiceBasisMilliunits||0)+(row.basis==='INVOICE'?qty:0)});}
+    return {status:'AVAILABLE',byProduct:[...by.values()].sort((a,b)=>a.productId.localeCompare(b.productId)),reviewedReceiptCount:new Set(rows.map(r=>r.id)).size,allocations:rows.map(r=>({id:r.id,tankId:r.tankId,productId:r.productId,quantityMilliunits:parseMilliunits(r.qty),invoiceBasis:r.basis==='INVOICE'})),unresolved:Number(blocked[0]?.count||0)>0,related:Number(related[0]?.count||0)>0};
   }catch{return {status:'UNAVAILABLE',byProduct:[],reviewedReceiptCount:0};}
 }
 
@@ -499,6 +503,7 @@ export class FuelDailyOperationsService {
       throw new Error('Outlet not found');
     }
 
+    let dailyStockReconciliation:DailyFuelSummary['dailyStockReconciliation'];
     const separateStockReviewWarnings:string[]=[];
     const [independentIncoming, independentReceiptWorkflow, deferredReceiptClosureAvailable, deferredShiftClosureAvailable, shiftsRaw] = await Promise.all([
       independentIncomingForDate(db,outletId,businessDate),
@@ -1050,6 +1055,58 @@ export class FuelDailyOperationsService {
       }
     }
 
+    // Recalculate the business-date view; original per-shift records stay frozen.
+    if(independentReceiptWorkflow){
+      const warning=(reason:string,canConfirmNoDelivery=false)=>{dailyStockReconciliation={status:'PENDING',reason,canConfirmNoDelivery};};
+      if(independentIncoming?.status!=='AVAILABLE'){
+        warning('Independent receipt evidence unavailable; refresh before relying on stock totals.');
+      }else{
+        const independent=independentIncoming.allocations||[];
+        const legacy:ReviewedDayAllocation[]=[];
+        const seenInvoices=new Set<string>(),linkedPost=new Set<string>(),linkedPre=new Set<string>();
+        let conflict=activeReceipts.some(r=>r.status!=='COMPLETED')||receiptStates===null||shifts.some(s=>receiptStates?.get(s.id)==='REVIEW_REQUIRED');
+        for(const r of activeReceipts.filter(r=>r.status==='COMPLETED')){
+          const key=r.invoiceNumber.trim().toLowerCase();
+          if(!key||seenInvoices.has(key))conflict=true;seenInvoices.add(key);
+          const lines=receiptLinesList.filter(x=>x.receipt.id===r.id);
+          if(!lines.length)conflict=true;
+          for(const {line:l} of lines){
+            const pre=tankReadingsList.find(t=>t.id===l.preDecantReadingId),post=tankReadingsList.find(t=>t.id===l.postDecantReadingId);
+            const qty=l.measuredReceivedQuantityMilliunits;
+            if(!pre||!post||pre.readingType!=='PRE_RECEIPT'||post.readingType!=='POST_RECEIPT'||[pre,post].some(t=>t.operationalShiftId!==r.operationalShiftId||t.tankId!==l.tankId||t.productId!==l.productId)||qty===null||!Number.isSafeInteger(qty)||qty<=0||qty!==post.netProductVolumeMilliunits-pre.netProductVolumeMilliunits||linkedPre.has(pre.id)||linkedPost.has(post.id)){conflict=true;continue;}
+            linkedPre.add(pre.id);linkedPost.add(post.id);
+            legacy.push({id:r.id,tankId:l.tankId,productId:l.productId,quantityMilliunits:qty,invoiceBasis:false});
+          }
+        }
+        if(stockReconciliations.some(r=>r.receiptQuantityMilliunits!==0&&r.receiptQuantityMilliunits!==completedReceiptLines.filter(l=>l.operationalShiftId===r.operationalShiftId&&l.tankId===r.tankId&&l.productId===r.productId).reduce((sum,l)=>sum+(l.measuredReceivedQuantityMilliunits??0),0)))conflict=true;
+        if(tankReadingsList.some(t=>(t.readingType==='POST_RECEIPT'&&!linkedPost.has(t.id))||(t.readingType==='PRE_RECEIPT'&&!linkedPre.has(t.id))))conflict=true;
+        const allocations=[...legacy,...independent];
+        // A no-delivery declaration is explicit manager evidence, bound to the closed shift set.
+        const noDeliveryCandidate=!allocations.length&&!activeReceipts.length&&!independentIncoming.related&&!independentIncoming.unresolved&&!conflict;
+        const shiftKey=JSON.stringify(shifts.map(s=>[s.id,s.closedAt||null]));
+        let confirmed=false;
+        if(noDeliveryCandidate&&!allShiftsReconciled){
+          const rows=await db.all(sql`SELECT id FROM audit_logs WHERE entity_type='DAILY_STOCK' AND entity_id=${outletId+':'+businessDate} AND action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(new_value_json,'$.shiftKey')=${shiftKey} LIMIT 1`);
+          confirmed=rows.length===1;
+        }
+        if(independentIncoming.unresolved||conflict||allocations.length||(!allShiftsReconciled&&noDeliveryCandidate)||(!allShiftsReconciled&&independentIncoming.related)){
+          const result=calculateReviewedDayStock({shifts,tanks:tankSnapshots,dips:tankReadingsList,nozzles:nozzleSnapshots,meters:nozzleReadings,allocations,products:byProduct,unresolvedReceipts:!!independentIncoming.unresolved,legacyReceiptsPresent:conflict,calibrationMissing:uncalibratedTanks.size>0,noDeliveryConfirmed:noDeliveryCandidate});
+          if(result.status==='CALCULATED'&&(allocations.length||confirmed)){
+            byProduct.splice(0,byProduct.length,...result.products);
+            dailyStockReconciliation={status:'CALCULATED',basis:!allocations.length?'CONFIRMED_NO_DELIVERY':legacy.length?(independent.length?'MIXED_MEASURED':'LEGACY_MEASURED'):'REVIEWED_MEASURED',tanks:result.tanks};
+            // Clear only day-level stock warnings; per-shift persisted flags stay unchanged.
+            for(const warnings of [globalMissingFields,separateStockReviewWarnings])for(let i=warnings.length-1;i>=0;i--)if(/^Shift #\d+ stock reconciliation pending$/.test(warnings[i]))warnings.splice(i,1);
+          }else if(result.status==='CALCULATED')warning('Manager confirmation of no fuel delivery is required.',true);
+          else warning(independentIncoming.unresolved?'Independent receipt or duplicate invoice review is pending.':result.reason);
+        }
+      }
+      if(dailyStockReconciliation?.status==='PENDING'){
+        const message='Daily stock reconciliation: '+dailyStockReconciliation.reason;
+        globalMissingFields.push(message);separateStockReviewWarnings.push(message);
+      }
+    }
+    const dailyReconciled=dailyStockReconciliation?.status==='CALCULATED'||allShiftsReconciled;
+
     // Aggregate day totals across products
     let totalOpeningMilli = 0;
     let totalReceiptsMilli = 0;
@@ -1095,7 +1152,7 @@ export class FuelDailyOperationsService {
       allTanksOpened &&
       allTanksClosed &&
       pendingReceiptsCount === 0 &&
-      allShiftsReconciled &&
+      dailyReconciled &&
       globalMissingFields.length === 0
     ) {
       overallStatus = 'COMPLETE';
@@ -1112,6 +1169,7 @@ export class FuelDailyOperationsService {
       businessDate,
       independentIncoming,
       independentReceiptWorkflow,
+      dailyStockReconciliation,
       separateStockReviewWarnings,
       status: overallStatus,
       deferredShiftClosureAvailable,
@@ -1133,7 +1191,7 @@ export class FuelDailyOperationsService {
         totalReceipts: activeReceipts.length,
         completedReceipts: completedReceiptsCount,
         pendingReceipts: pendingReceiptsCount,
-        reconciliationComplete: allShiftsReconciled,
+        reconciliationComplete: dailyReconciled && dailyStockReconciliation?.status!=='PENDING',
         uncalibratedTanksCount: uncalibratedTanks.size,
       },
       byDispenser,
