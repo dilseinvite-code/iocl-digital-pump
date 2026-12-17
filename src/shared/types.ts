@@ -2904,7 +2904,9 @@ export interface DailyFuelSummary {
   independentReceiptWorkflow?: boolean;
   /** Subset of missingFields pertaining to final receipt/stock review, not shift closure. */
   separateStockReviewWarnings?: string[];
-  /** Reviewed independent incoming evidence; separate from official stock totals until cutover. */
+  /** Daily stock calculation from reviewed measured receipts; never a saved shift reconciliation. */
+  dailyStockReconciliation?: {status:'CALCULATED';basis:'REVIEWED_MEASURED';tanks:Array<{tankId:string;tankNumber:number;productId:string;openingMilliunits:number;receiptsMilliunits:number;netSalesMilliunits:number;bookClosingMilliunits:number;physicalClosingMilliunits:number;varianceMilliunits:number}>}|{status:'PENDING';reason:string};
+  /** Reviewed incoming evidence. Already included in daily totals only when dailyStockReconciliation is CALCULATED. */
   independentIncoming?: {status:'AVAILABLE'|'UNAVAILABLE';byProduct:Array<{productId:string;productName:string;quantityMilliunits:number;invoiceBasisMilliunits?:number}>;reviewedReceiptCount:number};
   cng?: CngDailyDsr;
   deferredShiftClosureAvailable?: boolean;
