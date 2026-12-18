@@ -54,6 +54,19 @@ function memoizeRead<T>(load:(id:string)=>Promise<T>):(id:string)=>Promise<T>{
   };
 }
 
+type DailySummaryAvailability = {
+  independentTable: Promise<boolean>;
+  deferredReceipts: Promise<boolean>;
+  deferredFinance: Promise<boolean>;
+};
+function dailySummaryAvailability(db: DrizzleD1Database<typeof schema>): DailySummaryAvailability {
+  return {
+    independentTable: db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`).then(rows=>rows.length===1),
+    deferredReceipts: deferredReceiptsAvailable(db).catch(()=>false),
+    deferredFinance: deferredFinanceAvailable(db).catch(()=>false),
+  };
+}
+
 type IncomingEvidence=NonNullable<DailyFuelSummary['independentIncoming']>&{allocations?:ReviewedDayAllocation[];unresolved?:boolean;related?:boolean};
 async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string,tableAvailable:Promise<boolean>):Promise<IncomingEvidence|undefined>{
   try{
@@ -494,7 +507,9 @@ export class FuelDailyOperationsService {
     outletId: string,
     businessDate: string,
     sharedCalibrationPoints?: (tankId:string)=>ReturnType<PumpRepository['listCalibrationPoints']>,
-    sharedOutlet?: typeof retailOutlets.$inferSelect
+    sharedOutlet?: typeof retailOutlets.$inferSelect,
+    sharedAvailability?: DailySummaryAvailability,
+    batchCoreReads = false
   ): Promise<DailyFuelSummary> {
     const outlet = sharedOutlet ?? (await db
       .select()
@@ -506,14 +521,15 @@ export class FuelDailyOperationsService {
 
     let dailyStockReconciliation:DailyFuelSummary['dailyStockReconciliation'];
     const separateStockReviewWarnings:string[]=[];
-    const independentTableAvailable=db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`).then(rows=>rows.length===1);
+    const availability=sharedAvailability ?? dailySummaryAvailability(db);
+    const independentTableAvailable=availability.independentTable;
     const [independentIncoming, independentReceiptWorkflow, deferredReceiptClosureAvailable, deferredShiftClosureAvailable, shiftsRaw] = await Promise.all([
       independentIncomingForDate(db,outletId,businessDate,independentTableAvailable),
       businessDate>=INDEPENDENT_RECEIPT_CUTOVER
         ? independentTableAvailable
         : Promise.resolve(false),
-      deferredReceiptsAvailable(db).catch(()=>false),
-      deferredFinanceAvailable(db).catch(()=>false),
+      availability.deferredReceipts,
+      availability.deferredFinance,
       db.select().from(operationalShifts)
         .where(and(eq(operationalShifts.outletId,outletId),eq(operationalShifts.businessDate,businessDate)))
         .orderBy(asc(operationalShifts.startedAt),asc(operationalShifts.id)),
@@ -589,17 +605,7 @@ export class FuelDailyOperationsService {
     const cng= cngByShift.size ? {status:(finishedCng.length===cngByShift.size?'COMPLETED':'PENDING') as 'COMPLETED'|'PENDING',expectedShifts:cngByShift.size,completedShifts:finishedCng.length,netSalesKgMilliunits:checkedMoneyAdd(...finishedCng.map(x=>x.netSalesKgMilliunits??0)),revenuePaise:checkedMoneyAdd(...finishedCng.map(x=>x.revenuePaise??0))}:undefined;
 
 
-    const [
-      productPrices,
-      nozzleSnapshots,
-      nozzleReadings,
-      nozzleUnavailabilities,
-      tankSnapshots,
-      tankReadingsList,
-      stockReconciliations,
-      receiptsList,
-      receiptLinesList,
-    ] = await Promise.all([
+    const coreReads = [
       db
         .select()
         .from(operationalShiftProductPrices)
@@ -640,7 +646,13 @@ export class FuelDailyOperationsService {
         .from(fuelReceiptTankLines)
         .innerJoin(fuelReceipts, eq(fuelReceiptTankLines.fuelReceiptId, fuelReceipts.id))
         .where(inArray(fuelReceipts.operationalShiftId, shiftIds)),
-    ]);
+    ] as const;
+    // The range path groups the existing SELECTs into a single D1 request per day.
+    // The existing single-day endpoint retains its original read strategy.
+    const [
+      productPrices, nozzleSnapshots, nozzleReadings, nozzleUnavailabilities, tankSnapshots,
+      tankReadingsList, stockReconciliations, receiptsList, receiptLinesList,
+    ] = batchCoreReads ? await db.batch([...coreReads]) : await Promise.all(coreReads);
 
     // Only fetch the presence of persisted financial reconciliation evidence.
     // No collection amounts or finance details are exposed through this DSR.
@@ -1221,6 +1233,26 @@ export class FuelDailyOperationsService {
       },
       missingFields: globalMissingFields,
     };
+  }
+
+  /**
+   * Bounded request-local DSR retrieval. Reuse the authoritative day calculation;
+   * share the outlet, schema checks and calibration reads only inside this request.
+   * Sequential days avoid concurrent D1 batch transactions.
+   */
+  static async getDailySummaries(
+    db: DrizzleD1Database<typeof schema>, outletId: string, dates: readonly string[],
+  ): Promise<DailyFuelSummary[]> {
+    const [outlet] = await db.select().from(retailOutlets).where(eq(retailOutlets.id,outletId));
+    if (!outlet) throw new Error('Outlet not found');
+    const availability = dailySummaryAvailability(db);
+    const repo = new PumpRepository(db);
+    const loadCalibrationPoints=memoizeRead(tankId=>repo.listCalibrationPoints(tankId));
+    const result: DailyFuelSummary[] = [];
+    for (const date of dates) {
+      result.push(await this.getDailySummary(db,outletId,date,loadCalibrationPoints,outlet,availability,true));
+    }
+    return result;
   }
 
   /**

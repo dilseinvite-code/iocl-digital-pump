@@ -7,6 +7,7 @@ import { apiFetch } from '../services/api';
 import { PERMISSIONS } from '../../shared/constants';
 import type { DailyFuelSummary, OperationalShift } from '../../shared/types';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
+import { retrieveDsrDays } from '../utils/retrieveDsrDays';
 import { getLocalDateInputValue, getLocalMonthInputValue } from '../../shared/utils/dateUtils';
 import { formatPaiseToMoney } from '../../shared/financialUtils';
 import { provisionalIndependentDsrRows } from '../utils/dailyReadingPresentation';
@@ -82,24 +83,15 @@ function RetrievedReport({outletId, outletName, roCode, dates, period, canExport
   const retrieve = async () => {
     const token = ++run.current;
     setBusy(true);setProgress(0);setError('');setDays(null);setOperatorRemarks({});setShiftNames(new Map());clearPdf();
-    const result: DailyFuelSummary[]=[];
     try{
-      // Bound concurrent requests. Each date uses the existing outlet-scoped DSR endpoint.
-      for(let i=0;i<dates.length;i+=3){
-        if(!alive.current || token!==run.current)return;
-        const batch=dates.slice(i,i+3);
-        const values=await Promise.all(batch.map(async date=>{
-          const res=await apiFetch<DailyFuelSummary>('/api/v1/outlets/'+encodeURIComponent(outletId)+'/fuel/daily-summary?businessDate='+encodeURIComponent(date),{cache:'no-store'});
-          if(!res.success || !res.data)throw new Error(date+': '+(res.error?.message || 'Could not retrieve DSR.'));
-          if(res.data.outletId!==outletId || res.data.businessDate!==date)throw new Error('Unexpected outlet/date in DSR response.');
-          return res.data;
-        }));
-        result.push(...values);
-        if(alive.current && token===run.current)setProgress(result.length);
-      }
-      const retrieved=new Date().toISOString();
       const current=()=>alive.current&&token===run.current;
-      if(!current())return;
+      const base='/api/v1/outlets/'+encodeURIComponent(outletId)+'/fuel/';
+      const result=await retrieveDsrDays(outletId,dates,
+        batch=>apiFetch<DailyFuelSummary[]>(base+'daily-summaries?dates='+encodeURIComponent(batch.join(',')),{cache:'no-store'}),
+        date=>apiFetch<DailyFuelSummary>(base+'daily-summary?businessDate='+encodeURIComponent(date),{cache:'no-store'}),
+        current, count=>{if(current())setProgress(count);});
+      if(!result||!current())return;
+      const retrieved=new Date().toISOString();
       const names=await resolveDsrShiftNames(result,outletId,async()=>{
         const res=await apiFetch<OperationalShift[]>('/api/v1/outlets/'+encodeURIComponent(outletId)+'/shifts',{cache:'no-store'});
         return res.success&&Array.isArray(res.data)?res.data:[];

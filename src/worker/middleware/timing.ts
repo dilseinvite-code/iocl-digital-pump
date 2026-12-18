@@ -11,12 +11,16 @@ export interface RequestTimings {
  * Transparently wraps a D1Database instance to record execution timings
  * without modifying any queries or exposing internal SQL.
  */
-export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => void): D1Database {
-  if (!d1 || (d1 as any).__timed) return d1;
+export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => void, beforeQuery?: () => void): D1Database {
+  if (!d1 || ((d1 as any).__timed && !beforeQuery)) return d1;
+  // A guarded wrapper may sit on top of the timing wrapper, but its own
+  // batch counts once, not once per statement in local D1 emulation.
+  const originals = beforeQuery ? new WeakMap<object, any>() : undefined;
 
   function wrapStmt(stmt: any): any {
     if (!stmt) return stmt;
     const stmtWrapped: any = Object.create(stmt);
+    originals?.set(stmtWrapped, stmt);
 
     stmtWrapped.bind = (...args: any[]) => {
       const bound = stmt.bind(...args);
@@ -25,6 +29,7 @@ export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => voi
 
     if (typeof stmt.first === 'function') {
       stmtWrapped.first = async (...args: any[]) => {
+        beforeQuery?.();
         const start = performance.now();
         try {
           return await stmt.first(...args);
@@ -36,6 +41,7 @@ export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => voi
 
     if (typeof stmt.all === 'function') {
       stmtWrapped.all = async (...args: any[]) => {
+        beforeQuery?.();
         const start = performance.now();
         try {
           return await stmt.all(...args);
@@ -47,6 +53,7 @@ export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => voi
 
     if (typeof stmt.run === 'function') {
       stmtWrapped.run = async (...args: any[]) => {
+        beforeQuery?.();
         const start = performance.now();
         try {
           return await stmt.run(...args);
@@ -58,6 +65,7 @@ export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => voi
 
     if (typeof stmt.raw === 'function') {
       stmtWrapped.raw = async (...args: any[]) => {
+        beforeQuery?.();
         const start = performance.now();
         try {
           return await stmt.raw(...args);
@@ -80,9 +88,10 @@ export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => voi
 
   if (typeof d1.batch === 'function') {
     wrapped.batch = async (statements: any[]) => {
+      beforeQuery?.();
       const start = performance.now();
       try {
-        return await d1.batch(statements);
+        return await d1.batch(originals ? statements.map(stmt=>originals.get(stmt) ?? stmt) : statements);
       } finally {
         onQuery(performance.now() - start);
       }
@@ -91,6 +100,7 @@ export function wrapD1WithTiming(d1: D1Database, onQuery: (durMs: number) => voi
 
   if (typeof d1.exec === 'function') {
     wrapped.exec = async (sql: string) => {
+      beforeQuery?.();
       const start = performance.now();
       try {
         return await d1.exec(sql);

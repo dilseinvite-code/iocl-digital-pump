@@ -1,6 +1,7 @@
 name: Release shared API data retrieval performance
 # Code-only release: no production data deletion, reset, migration or write.
 # Phase 4 release (PR #194): reuse request-local D1 reads in Daily Operations; verify production query plans and API health.
+# Phase 5 release: bounded DSR date reads, legacy fallback, unchanged permissions and day computations.
 on:
   push:
     branches: [main]
@@ -61,8 +62,9 @@ jobs:
           api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
           for attempt in $(seq 1 12); do
             if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
-              [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/daily-operations?businessDate=2026-12-01")" = 401 ]; then
-              echo 'Worker healthy; protected Daily Operations endpoint rejects unauthenticated requests. Code-only release; no production operational records changed.' >> "$GITHUB_STEP_SUMMARY"
+              [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/daily-operations?businessDate=2026-12-01")" = 401 ] &&
+              [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/fuel/daily-summaries?dates=2026-12-01,2026-12-02")" = 401 ]; then
+              echo 'Worker healthy; protected Daily Operations and DSR batch endpoints reject unauthenticated requests. Code-only release; no production operational records changed.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 5

@@ -34,6 +34,8 @@ import { AtomicAdminEmptyShiftCloser } from '../services/atomicAdminEmptyShiftCl
 import { ShiftCloseAttemptJournal } from '../services/shiftCloseAttemptJournal';
 import { DeferredShiftFinanceService, deferredFinanceStates } from '../services/deferredShiftFinance';
 import { FuelDailyOperationsService } from '../services/fuelDailyOperationsService';
+import { DSR_BATCH_DAYS } from '../../shared/dsrBatch';
+import { wrapD1WithTiming } from '../middleware/timing';
 
 export const shifts = new Hono<{ Bindings: EnvBindings }>();
 
@@ -1218,6 +1220,43 @@ shifts.get('/outlets/:outletId/fuel/daily-summary', requirePermission(PERMISSION
 
   const summary = await FuelDailyOperationsService.getDailySummary(db, outletId, queryValidation.data.businessDate);
   return c.json({ success: true, data: summary, error: null });
+});
+
+// GET /api/v1/outlets/:outletId/fuel/daily-summaries?dates=YYYY-MM-DD,YYYY-MM-DD
+shifts.get('/outlets/:outletId/fuel/daily-summaries', requirePermission(PERMISSIONS.SHIFTS_READ) as any, async (c: AppContext) => {
+  const outletId = c.req.param('outletId');
+  if (!outletId) return c.json({ success:false,data:null,error:{code:'BAD_REQUEST',message:'outletId is required'} },400);
+  const rawDates = c.req.query('dates') ?? '';
+  // Reject oversized input before splitting; require a unique ordered list of real dates.
+  const dates = rawDates.length <= DSR_BATCH_DAYS * 11 ? rawDates.split(',') : [];
+  if (!dates.length || dates.length > DSR_BATCH_DAYS || new Set(dates).size !== dates.length ||
+      dates.some(date=>!DailyOperationsQuerySchema.safeParse({businessDate:date}).success)) {
+    return c.json({success:false,data:null,error:{code:'VALIDATION_ERROR',message:'Select 1 to '+DSR_BATCH_DAYS+' unique valid business dates.'}},400);
+  }
+
+  const outletRepo = new OutletRepository(getDb(c.env.DB));
+  if (!await outletRepo.findById(outletId)) return c.json({success:false,data:null,error:{code:'NOT_FOUND',message:'Outlet not found'}},404);
+  if (!await verifyOutletAuthority(c,outletId,outletRepo)) return c.json({success:false,data:null,error:{code:'FORBIDDEN',message:'No authority over this outlet'}},403);
+  c.header('Cache-Control','private, no-store');
+
+  // Free-tier D1 allows 50 queries per invocation. Keep a conservative reserve
+  // for authentication/scope checks and any session bookkeeping. If reached,
+  // reject the WHOLE batch even if a day helper caught a database exception.
+  // The browser can retry these dates individually using the existing endpoint.
+  let count=0, exhausted=false;
+  const db=getDb(wrapD1WithTiming(c.env.DB,()=>{},()=>{
+    if(count>=35){exhausted=true;throw new Error('DSR_BATCH_LIMIT');}
+    count++;
+  }));
+  const limit=()=>c.json({success:false,data:null,error:{code:'DSR_BATCH_LIMIT',message:'Use a smaller DSR date batch.'}},503);
+  try {
+    const summaries=await FuelDailyOperationsService.getDailySummaries(db,outletId,dates);
+    if(exhausted)return limit();
+    return c.json({success:true,data:summaries,error:null});
+  } catch(error) {
+    if(exhausted)return limit();
+    throw error;
+  }
 });
 
 // GET /api/v1/outlets/:outletId/daily-operations?businessDate=YYYY-MM-DD
