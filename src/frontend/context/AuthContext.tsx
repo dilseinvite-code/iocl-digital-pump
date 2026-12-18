@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { UserContext, RoleCode, PermissionCode } from '../../shared/types';
-import { apiFetch, setAuthToken, clearApiCache } from '../services/api';
+import { apiFetch, setAuthToken, resetApiSession } from '../services/api';
 
 interface AuthContextType {
   userCtx: UserContext | null;
@@ -42,7 +42,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     fetchMe();
     const handleArchivedRevocation = (e: Event) => {
-      clearApiCache();
+      resetApiSession();
       setAuthToken(null);
       setUserCtx(null);
       setArchivedNotice('Your assigned retail outlet is archived/inactive.');
@@ -54,7 +54,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
-    clearApiCache();
+    resetApiSession();
     setArchivedNotice(null);
     const res = await apiFetch<any>('/api/v1/auth/login', {
       method: 'POST',
@@ -96,7 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     await apiFetch('/api/v1/auth/logout', { method: 'POST' });
-    clearApiCache();
+    resetApiSession();
     setAuthToken(null);
     setUserCtx(null);
   };
