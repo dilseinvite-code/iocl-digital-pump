@@ -1,5 +1,6 @@
 name: Release shared API data retrieval performance
 # Code-only release: no production data deletion, reset, migration or write.
+# Phase 4 release (PR #194): reuse request-local D1 reads in Daily Operations; verify production query plans and API health.
 on:
   push:
     branches: [main]
