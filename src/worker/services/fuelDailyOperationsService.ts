@@ -55,9 +55,9 @@ function memoizeRead<T>(load:(id:string)=>Promise<T>):(id:string)=>Promise<T>{
 }
 
 type IncomingEvidence=NonNullable<DailyFuelSummary['independentIncoming']>&{allocations?:ReviewedDayAllocation[];unresolved?:boolean;related?:boolean};
-async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string):Promise<IncomingEvidence|undefined>{
+async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string,tableAvailable:Promise<boolean>):Promise<IncomingEvidence|undefined>{
   try{
-    if(!(await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`)).length)return undefined;
+    if(!(await tableAvailable))return undefined;
     const [rows,blocked,related]=await Promise.all([db.all<{id:string;tankId:string;productId:string;productName:string;qty:string;basis:string|null}>(sql`
       SELECT i.id,json_extract(l.value,'$.tankId') AS tankId,json_extract(t.value,'$.productId') AS productId,json_extract(t.value,'$.productName') AS productName,json_extract(a.value,'$.qty') AS qty,json_extract(l.value,'$.quantityBasis') AS basis
       FROM independent_fuel_receipts i,json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a LEFT JOIN json_each(i.tanks_json) t ON json_extract(t.value,'$.id')=json_extract(l.value,'$.tankId')
@@ -493,22 +493,24 @@ export class FuelDailyOperationsService {
     db: DrizzleD1Database<typeof schema>,
     outletId: string,
     businessDate: string,
-    sharedCalibrationPoints?: (tankId:string)=>ReturnType<PumpRepository['listCalibrationPoints']>
+    sharedCalibrationPoints?: (tankId:string)=>ReturnType<PumpRepository['listCalibrationPoints']>,
+    sharedOutlet?: typeof retailOutlets.$inferSelect
   ): Promise<DailyFuelSummary> {
-    const [outlet] = await db
+    const outlet = sharedOutlet ?? (await db
       .select()
       .from(retailOutlets)
-      .where(eq(retailOutlets.id, outletId));
+      .where(eq(retailOutlets.id, outletId)))[0];
     if (!outlet) {
       throw new Error('Outlet not found');
     }
 
     let dailyStockReconciliation:DailyFuelSummary['dailyStockReconciliation'];
     const separateStockReviewWarnings:string[]=[];
+    const independentTableAvailable=db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`).then(rows=>rows.length===1);
     const [independentIncoming, independentReceiptWorkflow, deferredReceiptClosureAvailable, deferredShiftClosureAvailable, shiftsRaw] = await Promise.all([
-      independentIncomingForDate(db,outletId,businessDate),
+      independentIncomingForDate(db,outletId,businessDate,independentTableAvailable),
       businessDate>=INDEPENDENT_RECEIPT_CUTOVER
-        ? db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'`).then(rows=>rows.length===1)
+        ? independentTableAvailable
         : Promise.resolve(false),
       deferredReceiptsAvailable(db).catch(()=>false),
       deferredFinanceAvailable(db).catch(()=>false),
@@ -1246,7 +1248,7 @@ export class FuelDailyOperationsService {
     const [shiftTemplates, shifts, dailySummary] = await Promise.all([
       repo.listShiftTemplatesByOutlet(outletId),
       repo.listOperationalShiftsByOutletAndDate(outletId, businessDate),
-      this.getDailySummary(db, outletId, businessDate, loadCalibrationPoints),
+      this.getDailySummary(db, outletId, businessDate, loadCalibrationPoints, outlet),
     ]);
 
     if (shifts.length === 0) {
