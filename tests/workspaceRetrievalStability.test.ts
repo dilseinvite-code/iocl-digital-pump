@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import { describe,it,expect,vi,afterEach,beforeEach } from 'vitest';
 import {apiFetch,clearApiCache,setAuthToken} from '../src/frontend/services/api';
 import {keepUnsavedReadingDraft,buildInitialNozzleDraftsMap} from '../src/frontend/pages/DailyOperationsPage';
@@ -6,6 +7,12 @@ import type {DailyOperationsShiftWorkspace} from '../src/shared/types';
 const response=(id:string)=>new Response(JSON.stringify({success:true,data:{id},error:null}),{headers:{'Content-Type':'application/json'}});
 const originalFetch=globalThis.fetch;
 describe('Workspace retrieval stability',()=>{
+  it('scopes rendered summaries and guards background refresh generations',()=>{
+    const source=readFileSync('src/frontend/pages/DailyOperationsPage.tsx','utf8');
+    expect(source).toContain('dailySummary?.outletId===selectedOutletId && dailySummary.businessDate===businessDate');
+    expect(source).toContain('request===summaryRequests.current && bootstrapRequest===requests.current');
+    expect(source).toContain('if(current()) setBackgroundRefreshing(false)');
+  });
   beforeEach(()=>{clearApiCache();setAuthToken(null);});
   afterEach(()=>{globalThis.fetch=originalFetch;clearApiCache();setAuthToken(null);});
   it('bounds stalled reads and permits a fresh retry',async()=>{

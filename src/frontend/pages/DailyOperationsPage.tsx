@@ -311,8 +311,9 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const scopeRef = useRef({outletId:selectedOutletId,date:businessDate});
   scopeRef.current = {outletId:selectedOutletId,date:businessDate};
   const requests = useRef(0);
+  const summaryRequests = useRef(0);
   const mounted = useRef(true);
-  useEffect(()=>{ mounted.current=true; return ()=>{mounted.current=false; requests.current++;}; },[]);
+  useEffect(()=>{ mounted.current=true; return ()=>{mounted.current=false; requests.current++; summaryRequests.current++;}; },[]);
   const [viewMode, setViewMode] = useState<'WORKSPACE' | 'DSR'>('WORKSPACE');
 
   const trackerSection=useRef<string|null>(null);
@@ -386,6 +387,8 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     async (outletId: string, date: string, preserveActiveShift = false) => {
       if (!outletId || !date || !mounted.current || scopeRef.current.outletId !== outletId || scopeRef.current.date !== date) return;
       const request = ++requests.current;
+      summaryRequests.current++;
+      setBackgroundRefreshing(false);
       const current = () => mounted.current && request === requests.current && scopeRef.current.outletId === outletId && scopeRef.current.date === date;
       setLoading(true);
       setPageError(null);
@@ -427,14 +430,17 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   // Background revalidation of summary only (no full page reload)
   const revalidateSummaryInBackground = useCallback(async () => {
     if (!selectedOutletId || !businessDate) return;
+    const request = ++summaryRequests.current;
+    const bootstrapRequest = requests.current;
+    const current = () => mounted.current && request===summaryRequests.current && bootstrapRequest===requests.current && scopeRef.current.outletId===selectedOutletId && scopeRef.current.date===businessDate;
     setBackgroundRefreshing(true);
     try {
       const res = await fetchDailyFuelSummary(selectedOutletId, businessDate);
-      if (mounted.current && scopeRef.current.outletId === selectedOutletId && scopeRef.current.date === businessDate && res.success && res.data?.outletId===selectedOutletId && res.data?.businessDate===businessDate) {
+      if (current() && res.success && res.data?.outletId===selectedOutletId && res.data?.businessDate===businessDate) {
         setDailySummary(res.data);
       }
     } finally {
-      setBackgroundRefreshing(false);
+      if(current()) setBackgroundRefreshing(false);
     }
   }, [selectedOutletId, businessDate]);
 
@@ -1207,7 +1213,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     return idx;
   };
 
-  const summary = dailySummary;
+  const summary = dailySummary?.outletId===selectedOutletId && dailySummary.businessDate===businessDate ? dailySummary : null;
   const independentWorkflow=summary?.independentReceiptWorkflow===true;
   const shiftWarnings=summary?shiftCompletionWarnings(summary):[];
   const badge = statusBadgeConfig(summary?.status || 'NOT_STARTED');
@@ -1300,7 +1306,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
           <p className="dc-muted">Manage shifts, fuel readings, stock and the Daily Sales Report in one workspace.</p>
         </div>
         <div className="dc-heading-actions">
-          {backgroundRefreshing && <span className="dc-sync"><RefreshCw size={14} className="animate-spin"/> Syncing saved data</span>}
+          {(backgroundRefreshing || (loading && activeWorkspace)) && <span className="dc-sync"><RefreshCw size={14} className="animate-spin"/> Syncing saved data</span>}
           {onNavigate && <WorkspaceTaskFinder activeTab="daily-ops" onNavigate={onNavigate} compact/>}
         </div>
       </header>
