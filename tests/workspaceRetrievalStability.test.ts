@@ -52,6 +52,26 @@ describe('Workspace retrieval stability',()=>{
     expect((await apiFetch<{id:string}>('/api/v1/outlets')).data?.id).toBe('new');
     expect(calls).toBe(2);
   });
+  it('coalesces opted-in fresh reads without retaining operational data',async()=>{
+    const mock=vi.fn().mockImplementation(async()=>response('fresh'));
+    globalThis.fetch=mock;
+    const path='/api/v1/outlets/x/fuel/daily-summary?businessDate=2026-12-01';
+    const opts={cache:'no-store' as const,dedupeFreshRead:true};
+    await Promise.all([apiFetch(path,opts),apiFetch(path,opts)]);
+    expect(mock).toHaveBeenCalledTimes(1);
+    await apiFetch(path,opts);
+    expect(mock).toHaveBeenCalledTimes(2);
+    await Promise.all([apiFetch(path,{cache:'no-store'}),apiFetch(path,{cache:'no-store'})]);
+    expect(mock).toHaveBeenCalledTimes(4);
+  });
+  it('retains reference reads but refreshes after a write',async()=>{
+    const mock=vi.fn().mockImplementation(async()=>response('ok'));
+    globalThis.fetch=mock;
+    await apiFetch('/api/v1/products');await apiFetch('/api/v1/products');
+    expect(mock).toHaveBeenCalledTimes(1);
+    await apiFetch('/api/v1/products',{method:'POST',body:'{}'});
+    await apiFetch('/api/v1/products');expect(mock).toHaveBeenCalledTimes(3);
+  });
   it('discards results from an earlier authenticated session',async()=>{
     let release:(value:Response)=>void=()=>{};
     globalThis.fetch=vi.fn().mockImplementation(()=>new Promise<Response>(resolve=>{release=resolve;}));
