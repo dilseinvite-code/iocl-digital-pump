@@ -28,7 +28,11 @@ interface CacheEntry<T> {
   timestamp: number;
 }
 const requestQueryCache = new Map<string, CacheEntry<any>>();
-const CACHE_TTL_MS = 30_000; // 30 seconds TTL for master/reference data
+const MAX_REFERENCE_CACHE_ENTRIES = 128;
+function referenceTtl(endpoint:string):number {
+  // Access-bearing outlet lists retain the existing short TTL.
+  return endpoint.split('?')[0]==='/api/v1/outlets'?30_000:120_000;
+}
 
 export function generateIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -65,6 +69,8 @@ function invalidateReadCache():void{
 export interface ApiRequestOptions extends RequestInit {
   /** Optional override for read requests only. Writes retain existing semantics. */
   timeoutMs?:number;
+  /** Share simultaneous fresh reads, never retain their results. */
+  dedupeFreshRead?:boolean;
 }
 
 function getBodySignature(body: BodyInit | null | undefined): string {
@@ -92,7 +98,7 @@ export async function apiFetch<T = unknown>(
 ): Promise<ApiResponse<T>> {
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const method = (options.method || 'GET').toUpperCase();
-  const {timeoutMs,...fetchOptions}=options;
+  const {timeoutMs,dedupeFreshRead,...fetchOptions}=options;
   const read=method==='GET'||method==='HEAD';
   const startedSession=sessionGeneration,startedCache=cacheGeneration;
 
@@ -109,14 +115,14 @@ export async function apiFetch<T = unknown>(
   delete callerHeaders['x-skip-cache'];
   delete callerHeaders['X-Skip-Cache'];
 
-  const dedupeKey = `${method}:${endpoint}:${authToken || 'anonymous'}`;
+  const dedupeKey = `${method}:${endpoint}:${authToken || 'anonymous'}:${skipCache?'fresh':'default'}`;
   // A caller-owned signal or custom request options cannot share another caller's request.
-  const shareable=method==='GET'&&!skipCache&&!options.signal&&timeoutMs===undefined&&Object.keys(fetchOptions).every(k=>k==='method'||k==='headers')&&Object.keys(callerHeaders).length===0;
+  const shareable=method==='GET'&&(!skipCache||(dedupeFreshRead===true&&options.cache==='no-store'))&&!options.signal&&timeoutMs===undefined&&Object.keys(fetchOptions).every(k=>k==='method'||k==='headers'||(k==='cache'&&dedupeFreshRead===true))&&Object.keys(callerHeaders).length===0;
 
   // Check TTL query cache for GET requests on master data
-  if (shareable && isCacheableEndpoint(endpoint)) {
+  if (shareable && !skipCache && isCacheableEndpoint(endpoint)) {
     const cached = requestQueryCache.get(dedupeKey);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    if (cached && Date.now() - cached.timestamp < referenceTtl(endpoint)) {
       return cached.data as ApiResponse<T>;
     }
   }
@@ -198,7 +204,7 @@ export async function apiFetch<T = unknown>(
       }
 
       // Invalidate relevant query cache entries upon successful state mutation
-      if (method !== 'GET' && res.status < 400) {
+      if (!read && res.status < 400) {
         invalidateReadCache();
       }
 
@@ -214,7 +220,8 @@ export async function apiFetch<T = unknown>(
           window.dispatchEvent(new CustomEvent('iocl:outlet-archived', { detail: { ...json.error, endpoint } }));
         }
 
-        if (json.success && shareable && startedCache===cacheGeneration && isCacheableEndpoint(endpoint)) {
+        if (json.success && shareable && !skipCache && startedCache===cacheGeneration && isCacheableEndpoint(endpoint)) {
+          if(requestQueryCache.size>=MAX_REFERENCE_CACHE_ENTRIES){const oldest=requestQueryCache.keys().next().value;if(oldest!==undefined)requestQueryCache.delete(oldest);}
           requestQueryCache.set(dedupeKey, {
             data: json,
             timestamp: Date.now(),
@@ -350,14 +357,14 @@ export async function apiFetchBlob(
 export async function fetchDailyOperationsBootstrap(outletId: string, businessDate: string) {
   return apiFetch<import('../../shared/types').DailyOperationsBootstrapResponse>(
     `/api/v1/outlets/${outletId}/daily-operations?businessDate=${encodeURIComponent(businessDate)}`,
-    { cache: 'no-store' }
+    { cache: 'no-store', dedupeFreshRead: true }
   );
 }
 
 export async function fetchDailyFuelSummary(outletId: string, businessDate: string) {
   return apiFetch<import('../../shared/types').DailyFuelSummary>(
     `/api/v1/outlets/${outletId}/fuel/daily-summary?businessDate=${encodeURIComponent(businessDate)}`,
-    { cache: 'no-store' }
+    { cache: 'no-store', dedupeFreshRead: true }
   );
 }
 
