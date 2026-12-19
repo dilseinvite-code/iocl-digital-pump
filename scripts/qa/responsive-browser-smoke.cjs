@@ -260,13 +260,25 @@ async function main(){
       }
       if(path==='/api/v1/outlets/fixture-a/daily-operations'&&operationsUi)return route.fulfill({json:ok(emptyWorkbenchBootstrap(url.searchParams.get('businessDate')))});
       if(path==='/api/v1/outlets/fixture-b/daily-operations'&&operationsUi)return route.fulfill({json:ok(workbenchBootstrap(url.searchParams.get('businessDate')))});
-      if(path==='/api/v1/outlets/fixture-b/fuel/daily-summary'){
-        const date=url.searchParams.get('businessDate');
-        if(operationsUi)return route.fulfill({json:ok(workbenchDay(date))});
-        if(date===dsrShift.businessDate)return route.fulfill({json:ok(dsrDay)});
-        if(/^2000-01-\d{2}$/.test(date||''))return route.fulfill({json:ok({...dsrDay,businessDate:date,
-          status:'NOT_STARTED',dayEntryStatus:'NO_ENTRY',operationalDsrStatus:'NOT_STARTED',financialReconciliationStatus:'NOT_STARTED',
-          shiftsCount:0,shifts:[],byProduct:[],byDispenser:[],completion:{...dsrDay.completion,expectedNozzles:0,nozzleMeterReadings:0,reconciliationComplete:false}})});
+      // The new batched and legacy single-date endpoints must expose exactly
+      // the same fixture records, including missing dates.
+      if(path==='/api/v1/outlets/fixture-b/fuel/daily-summaries'||path==='/api/v1/outlets/fixture-b/fuel/daily-summary'){
+        const fixtureDay=date=>{
+          if(operationsUi)return workbenchDay(date);
+          if(date===dsrShift.businessDate)return dsrDay;
+          if(/^2000-01-\d{2}$/.test(date||''))return {...dsrDay,businessDate:date,
+            status:'NOT_STARTED',dayEntryStatus:'NO_ENTRY',operationalDsrStatus:'NOT_STARTED',financialReconciliationStatus:'NOT_STARTED',
+            shiftsCount:0,shifts:[],byProduct:[],byDispenser:[],completion:{...dsrDay.completion,expectedNozzles:0,nozzleMeterReadings:0,reconciliationComplete:false}};
+        };
+        if(path.endsWith('/daily-summaries')){
+          const dates=(url.searchParams.get('dates')||'').split(',');
+          assert(dates.length>0&&dates.length<=3,'Invalid DSR batch size');
+          const values=dates.map(fixtureDay);
+          assert(values.every(Boolean),'Unexpected date in DSR batch');
+          return route.fulfill({json:ok(values)});
+        }
+        const value=fixtureDay(url.searchParams.get('businessDate'));
+        if(value)return route.fulfill({json:ok(value)});
       }
       if(path==='/api/v1/outlets/fixture-a/fuel/daily-summary'&&operationsUi){
         const date=url.searchParams.get('businessDate');
@@ -368,8 +380,12 @@ async function main(){
       await page.getByLabel('Month',{exact:true}).fill('2000-01');
       const consolidatedButton=page.getByRole('button',{name:'Consolidated DSR',exact:true});
       assert.equal(await consolidatedButton.getAttribute('aria-pressed'),'true');
+      const beforeMonthlyRequests=requests.length;
       await page.getByRole('button',{name:'Retrieve DSR',exact:true}).click();
       await page.getByRole('heading',{name:'Product-wise consolidated quantities',exact:true}).waitFor();
+      const monthlyRequests=requests.slice(beforeMonthlyRequests);
+      assert.equal(monthlyRequests.filter(p=>p==='/api/v1/outlets/fixture-b/fuel/daily-summaries').length,10,'31 days should use ten 3-date requests');
+      assert.equal(monthlyRequests.filter(p=>p==='/api/v1/outlets/fixture-b/fuel/daily-summary').length,1,'Only the final date needs the single-date request');
       await page.getByRole('img',{name:'1 complete, 0 partial, 30 no-entry business dates'}).waitFor();
       assert.equal(await page.locator('.ops-record[data-empty="true"]').count(),2,'No-entry dates must be grouped into two exact ranges');
       await page.getByRole('region',{name:'Recorded quantities LITRE'}).getByText('195.000',{exact:true}).waitFor();
