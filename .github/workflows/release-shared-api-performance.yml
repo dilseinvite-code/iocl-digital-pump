@@ -2,6 +2,7 @@ name: Release shared API data retrieval performance
 # Code-only release: no production data deletion, reset, migration or write.
 # Phase 4 release (PR #194): reuse request-local D1 reads in Daily Operations; verify production query plans and API health.
 # Phase 5 release: bounded DSR date reads, legacy fallback, unchanged permissions and day computations.
+# Phase 6 release: request-local monitoring, redacted timing metrics and read-only public verification.
 on:
   push:
     branches: [main]
@@ -70,3 +71,5 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Verify live performance instrumentation and access guards
+        run: node scripts/qa/production-health-smoke.cjs --require-dbq --api-only
