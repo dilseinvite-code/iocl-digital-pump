@@ -3,6 +3,7 @@ name: Release shared API data retrieval performance
 # Phase 4 release (PR #194): reuse request-local D1 reads in Daily Operations; verify production query plans and API health.
 # Phase 5 release: bounded DSR date reads, legacy fallback, unchanged permissions and day computations.
 # Phase 6 release: request-local monitoring, redacted timing metrics and read-only public verification.
+# Phase 7 release: bounded parallel DSR groups, shared scoped reads, calibration count fast path and independent register reads.
 on:
   push:
     branches: [main]

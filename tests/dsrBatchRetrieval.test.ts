@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiResponse, DailyFuelSummary } from '../src/shared/types';
 import { retrieveDsrDays } from '../src/frontend/utils/retrieveDsrDays';
+import { resolveDsrShiftNames } from '../src/frontend/utils/dsrReportMetadata';
 import { wrapD1WithTiming } from '../src/worker/middleware/timing';
 
 const outlet='ro-1';
@@ -43,6 +44,42 @@ describe('Phase 5 DSR batch retrieval',()=>{
     let current=true,calls=0;
     const result=await retrieveDsrDays(outlet,dates,async batch=>{calls++;current=false;return ok(batch.map(d=>day(d)));},async()=>{throw Error('Must not fetch');},()=>current,()=>{throw Error('Must not report progress');});
     expect(calls).toBe(1);expect(result).toBeNull();
+  });
+  it('Phase 7 overlaps at most three requests and keeps dates ordered even when completion is out of order',async()=>{
+    let active=0,peak=0;
+    const progress:number[]=[];
+    const fetch=async (requested:string[])=>{
+      active++;peak=Math.max(peak,active);
+      try{await new Promise(resolve=>setTimeout(resolve,requested[0]===dates[3]?15:2));return ok(requested.map(d=>day(d)));}
+      finally{active--;}
+    };
+    const result=await retrieveDsrDays(outlet,dates,fetch,async d=>{const r=await fetch([d]);return ok(r.data![0]);},()=>true,n=>progress.push(n));
+    expect(peak).toBe(3);
+    expect(result?.map(d=>d.businessDate)).toEqual(dates);
+    expect(progress[progress.length-1]).toBe(31);
+    expect(progress.every((n,i)=>i===0||n>progress[i-1])).toBe(true);
+  });
+  it('Phase 7 bounds fallback concurrency, validates responses, and never returns partial data',async()=>{
+    let active=0,peak=0,attempts=0;
+    const result=await retrieveDsrDays(outlet,dates,
+      async requested=>{attempts++;return requested[0]===dates[0]?ok(requested.map(d=>day(d))):failure<DailyFuelSummary[]>('DSR_BATCH_LIMIT');},
+      async date=>{active++;peak=Math.max(peak,active);try{await new Promise(resolve=>setTimeout(resolve,1));return ok(day(date));}finally{active--;}},
+      ()=>true,()=>{});
+    expect(attempts).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(result?.map(d=>d.businessDate)).toEqual(dates);
+    await expect(retrieveDsrDays(outlet,dates,async requested=>requested[0]===dates[0]?ok(requested.map(d=>day(d))):failure<DailyFuelSummary[]>('FORBIDDEN'),
+      async()=>{throw Error('Must not fetch forbidden data');},()=>true,()=>{})).rejects.toThrow('FORBIDDEN');
+  });
+  it('Phase 7 uses exact scoped shift template labels without a second metadata request',async()=>{
+    const first={...day(dates[0]),shifts:[{id:'s1',businessDate:dates[0],shiftTemplateId:'t1',shiftTemplateName:'General Shift'}]} as DailyFuelSummary;
+    let calls=0;
+    const names=await resolveDsrShiftNames([first],outlet,async()=>{calls++;return [];},async()=>{calls++;return null;});
+    expect(names.get('s1')).toBe('General Shift');
+    expect(calls).toBe(0);
+    const legacy={...first,shifts:first.shifts.map(s=>({...s,shiftTemplateName:undefined}))};
+    const fallback=await resolveDsrShiftNames([legacy],outlet,async()=>{calls++;return [];},async()=>null);
+    expect(fallback.size).toBe(0);expect(calls).toBe(1);
   });
   it('counts D1 batches once and stops before executing excess queries',async()=>{
     let executed=0, count=0;

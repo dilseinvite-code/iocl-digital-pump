@@ -85,6 +85,130 @@ async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,ou
   }catch{return {status:'UNAVAILABLE',byProduct:[],reviewedReceiptCount:0};}
 }
 
+// Read only the shift IDs selected by the authorized outlet/date query.
+async function loadDailyCoreReads(db:DrizzleD1Database<typeof schema>,shiftIds:string[],batchCoreReads=true) {
+    const coreReads = [
+      db
+        .select()
+        .from(operationalShiftProductPrices)
+        .where(inArray(operationalShiftProductPrices.operationalShiftId, shiftIds)),
+      db
+        .select()
+        .from(operationalShiftNozzles)
+        .where(inArray(operationalShiftNozzles.operationalShiftId, shiftIds)),
+      db
+        .select()
+        .from(nozzleMeterReadings)
+        .where(inArray(nozzleMeterReadings.operationalShiftId, shiftIds)),
+      db
+        .select()
+        .from(nozzleUnavailabilityRecords)
+        .where(inArray(nozzleUnavailabilityRecords.operationalShiftId, shiftIds)),
+      db
+        .select()
+        .from(operationalShiftTanks)
+        .where(inArray(operationalShiftTanks.operationalShiftId, shiftIds)),
+      db
+        .select()
+        .from(tankStockReadings)
+        .where(inArray(tankStockReadings.operationalShiftId, shiftIds)),
+      db
+        .select()
+        .from(shiftStockReconciliations)
+        .where(inArray(shiftStockReconciliations.operationalShiftId, shiftIds)),
+      db
+        .select()
+        .from(fuelReceipts)
+        .where(inArray(fuelReceipts.operationalShiftId, shiftIds)),
+      db
+        .select({
+          line: fuelReceiptTankLines,
+          receipt: fuelReceipts,
+        })
+        .from(fuelReceiptTankLines)
+        .innerJoin(fuelReceipts, eq(fuelReceiptTankLines.fuelReceiptId, fuelReceipts.id))
+        .where(inArray(fuelReceipts.operationalShiftId, shiftIds)),
+    ] as const;
+    const [
+      productPrices, nozzleSnapshots, nozzleReadings, nozzleUnavailabilities, tankSnapshots,
+      tankReadingsList, stockReconciliations, receiptsList, receiptLinesList,
+    ] = batchCoreReads ? await db.batch([...coreReads]) : await Promise.all(coreReads);
+  return {productPrices,nozzleSnapshots,nozzleReadings,nozzleUnavailabilities,tankSnapshots,
+    tankReadingsList,stockReconciliations,receiptsList,receiptLinesList};
+}
+type DailyCoreReads=Awaited<ReturnType<typeof loadDailyCoreReads>>;
+function dailyCoreForShifts(core:DailyCoreReads,shiftIds:string[]):DailyCoreReads {
+  const ids=new Set(shiftIds);
+  const match=(row:{operationalShiftId:string})=>ids.has(row.operationalShiftId);
+  return {
+    productPrices:core.productPrices.filter(match),nozzleSnapshots:core.nozzleSnapshots.filter(match),
+    nozzleReadings:core.nozzleReadings.filter(match),nozzleUnavailabilities:core.nozzleUnavailabilities.filter(match),
+    tankSnapshots:core.tankSnapshots.filter(match),tankReadingsList:core.tankReadingsList.filter(match),
+    stockReconciliations:core.stockReconciliations.filter(match),receiptsList:core.receiptsList.filter(match),
+    receiptLinesList:core.receiptLinesList.filter(row=>match(row.receipt)),
+  };
+}
+
+async function loadDailyShiftRows(db:DrizzleD1Database<typeof schema>,outletId:string,dates:readonly string[]) {
+  const rows=await db.select({
+    shift:operationalShifts,globalName:schema.globalShiftTemplates.name,localName:schema.shiftTemplates.name,
+  }).from(operationalShifts)
+    .leftJoin(schema.globalShiftTemplates,eq(operationalShifts.shiftTemplateId,schema.globalShiftTemplates.id))
+    .leftJoin(schema.shiftTemplates,eq(operationalShifts.shiftTemplateId,schema.shiftTemplates.id))
+    .where(and(eq(operationalShifts.outletId,outletId),inArray(operationalShifts.businessDate,[...dates])))
+    .orderBy(asc(operationalShifts.startedAt),asc(operationalShifts.id));
+  return rows.map(row=>({...row.shift,shiftTemplateName:row.globalName||row.localName||undefined}));
+}
+type DailyShiftRows=Awaited<ReturnType<typeof loadDailyShiftRows>>;
+async function loadDailyEvidence(db:DrizzleD1Database<typeof schema>,outletId:string,shiftIds:string[]) {
+  // The nullable results preserve the existing explicit unknown/review semantics.
+  const [financialEvidence,receiptStates,historicalStates,deferredStates]=await Promise.all([
+    db.select({shiftId:shiftFinancialReconciliations.operationalShiftId})
+      .from(shiftFinancialReconciliations)
+      .where(and(eq(shiftFinancialReconciliations.outletId,outletId),inArray(shiftFinancialReconciliations.operationalShiftId,shiftIds)))
+      .then(rows=>new Set(rows.map(row=>row.shiftId)),()=>null),
+    deferredReceiptStates(db,shiftIds).catch(()=>null),
+    historicalReceiptStates(db,shiftIds).catch(()=>null),
+    deferredFinanceStates(db,shiftIds).catch(()=>null),
+  ]);
+  return {financialEvidence,receiptStates,historicalStates,deferredStates};
+}
+type DailyEvidence=Awaited<ReturnType<typeof loadDailyEvidence>>;
+// A DSR needs only the calibration point count, not thousands of point rows.
+// Use the indexed, read-only fast path for chart-backed tanks. The existing
+// repository path remains the authority for missing charts or legacy unlinked
+// points (including its original migration/reset protections).
+async function loadDsrCalibrationCounts(
+  db:DrizzleD1Database<typeof schema>,tankIds:string[],
+  fallback:(tankId:string)=>ReturnType<PumpRepository['listCalibrationPoints']>,
+):Promise<Map<string,number>> {
+  const counts=new Map<string,number>();
+  for(let i=0;i<tankIds.length;i+=80) {
+    const ids=tankIds.slice(i,i+80);
+    const rows=await db.all<{tankId:string;hasLegacy:number;hasChart:number;pointCount:number}>(sql`
+      SELECT t.id AS tankId,
+        EXISTS(SELECT 1 FROM tank_calibration_points p WHERE p.tank_id=t.id AND p.chart_id IS NULL) AS hasLegacy,
+        EXISTS(SELECT 1 FROM tank_calibration_charts c WHERE c.tank_id=t.id) AS hasChart,
+        (SELECT COUNT(*) FROM tank_calibration_points p
+           JOIN tank_calibration_charts c ON c.id=p.chart_id
+           WHERE p.tank_id=t.id AND c.tank_id=t.id AND c.status='ACTIVE') AS pointCount
+      FROM tanks t WHERE t.id IN (${sql.join(ids.map(id=>sql`${id}`),sql`,`)})`);
+    for(const row of rows)if(!row.hasLegacy&&row.hasChart)counts.set(row.tankId,Number(row.pointCount));
+    // Legacy/unlinked/missing chart semantics must not be guessed.
+    const remaining=ids.filter(id=>!counts.has(id));
+    for(const [id,count] of await Promise.all(remaining.map(async id=>[id,(await fallback(id)).length] as const)))counts.set(id,count);
+  }
+  return counts;
+}
+type RangeReadSet = {
+  shifts:DailyShiftRows;
+  core:DailyCoreReads;
+  evidence:DailyEvidence;
+  calibrationCounts:Map<string,number>;
+  incoming:Map<string,Promise<IncomingEvidence|undefined>>;
+  cng:Awaited<ReturnType<typeof cngWorkstreamStatusByShift>>;
+};
+
 export interface ProductDailyComputationInput {
   businessDate: string;
   productId: string;
@@ -509,7 +633,8 @@ export class FuelDailyOperationsService {
     sharedCalibrationPoints?: (tankId:string)=>ReturnType<PumpRepository['listCalibrationPoints']>,
     sharedOutlet?: typeof retailOutlets.$inferSelect,
     sharedAvailability?: DailySummaryAvailability,
-    batchCoreReads = false
+    batchCoreReads = false,
+    rangeReads?: RangeReadSet
   ): Promise<DailyFuelSummary> {
     const outlet = sharedOutlet ?? (await db
       .select()
@@ -524,15 +649,13 @@ export class FuelDailyOperationsService {
     const availability=sharedAvailability ?? dailySummaryAvailability(db);
     const independentTableAvailable=availability.independentTable;
     const [independentIncoming, independentReceiptWorkflow, deferredReceiptClosureAvailable, deferredShiftClosureAvailable, shiftsRaw] = await Promise.all([
-      independentIncomingForDate(db,outletId,businessDate,independentTableAvailable),
+      rangeReads?.incoming.get(businessDate) ?? independentIncomingForDate(db,outletId,businessDate,independentTableAvailable),
       businessDate>=INDEPENDENT_RECEIPT_CUTOVER
         ? independentTableAvailable
         : Promise.resolve(false),
       availability.deferredReceipts,
       availability.deferredFinance,
-      db.select().from(operationalShifts)
-        .where(and(eq(operationalShifts.outletId,outletId),eq(operationalShifts.businessDate,businessDate)))
-        .orderBy(asc(operationalShifts.startedAt),asc(operationalShifts.id)),
+      rangeReads ? Promise.resolve(rangeReads.shifts.filter(shift=>shift.businessDate===businessDate)) : loadDailyShiftRows(db,outletId,[businessDate]),
     ]);
 
     const shifts = [...shiftsRaw].sort((a, b) => {
@@ -600,77 +723,22 @@ export class FuelDailyOperationsService {
     }
 
     const shiftIds = shifts.map((s) => s.id);
-    const cngByShift=await cngWorkstreamStatusByShift(db,shiftIds);
+    const shiftIdSet=new Set(shiftIds);
+    const [cngByShift,core,{financialEvidence,receiptStates,historicalStates,deferredStates}]=await Promise.all([
+      rangeReads ? Promise.resolve(new Map([...rangeReads.cng].filter(([id])=>shiftIdSet.has(id)))) : cngWorkstreamStatusByShift(db,shiftIds),
+      rangeReads ? Promise.resolve(dailyCoreForShifts(rangeReads.core,shiftIds)) : loadDailyCoreReads(db,shiftIds,batchCoreReads),
+      rangeReads ? Promise.resolve(rangeReads.evidence) : loadDailyEvidence(db,outletId,shiftIds),
+    ]);
     const finishedCng=[...cngByShift.values()].filter(x=>x.status==='COMPLETED');
     const cng= cngByShift.size ? {status:(finishedCng.length===cngByShift.size?'COMPLETED':'PENDING') as 'COMPLETED'|'PENDING',expectedShifts:cngByShift.size,completedShifts:finishedCng.length,netSalesKgMilliunits:checkedMoneyAdd(...finishedCng.map(x=>x.netSalesKgMilliunits??0)),revenuePaise:checkedMoneyAdd(...finishedCng.map(x=>x.revenuePaise??0))}:undefined;
-
-
-    const coreReads = [
-      db
-        .select()
-        .from(operationalShiftProductPrices)
-        .where(inArray(operationalShiftProductPrices.operationalShiftId, shiftIds)),
-      db
-        .select()
-        .from(operationalShiftNozzles)
-        .where(inArray(operationalShiftNozzles.operationalShiftId, shiftIds)),
-      db
-        .select()
-        .from(nozzleMeterReadings)
-        .where(inArray(nozzleMeterReadings.operationalShiftId, shiftIds)),
-      db
-        .select()
-        .from(nozzleUnavailabilityRecords)
-        .where(inArray(nozzleUnavailabilityRecords.operationalShiftId, shiftIds)),
-      db
-        .select()
-        .from(operationalShiftTanks)
-        .where(inArray(operationalShiftTanks.operationalShiftId, shiftIds)),
-      db
-        .select()
-        .from(tankStockReadings)
-        .where(inArray(tankStockReadings.operationalShiftId, shiftIds)),
-      db
-        .select()
-        .from(shiftStockReconciliations)
-        .where(inArray(shiftStockReconciliations.operationalShiftId, shiftIds)),
-      db
-        .select()
-        .from(fuelReceipts)
-        .where(inArray(fuelReceipts.operationalShiftId, shiftIds)),
-      db
-        .select({
-          line: fuelReceiptTankLines,
-          receipt: fuelReceipts,
-        })
-        .from(fuelReceiptTankLines)
-        .innerJoin(fuelReceipts, eq(fuelReceiptTankLines.fuelReceiptId, fuelReceipts.id))
-        .where(inArray(fuelReceipts.operationalShiftId, shiftIds)),
-    ] as const;
-    // The range path groups the existing SELECTs into a single D1 request per day.
-    // The existing single-day endpoint retains its original read strategy.
-    const [
-      productPrices, nozzleSnapshots, nozzleReadings, nozzleUnavailabilities, tankSnapshots,
-      tankReadingsList, stockReconciliations, receiptsList, receiptLinesList,
-    ] = batchCoreReads ? await db.batch([...coreReads]) : await Promise.all(coreReads);
-
-    // Only fetch the presence of persisted financial reconciliation evidence.
-    // No collection amounts or finance details are exposed through this DSR.
-    // If this lookup fails, keep the operational report available and mark finance unknown.
+    const {productPrices,nozzleSnapshots,nozzleReadings,nozzleUnavailabilities,tankSnapshots,
+      tankReadingsList,stockReconciliations,receiptsList,receiptLinesList}=core;
     const repo = new PumpRepository(db);
-    const uniqueTankIds = Array.from(new Set(tankSnapshots.map((t) => t.tankId)));
+    const uniqueTankIds = Array.from(new Set(tankSnapshots.map(t=>t.tankId)));
     const loadCalibrationPoints=sharedCalibrationPoints ?? ((tankId:string)=>repo.listCalibrationPoints(tankId));
-    const [financialEvidence,receiptStates,historicalStates,deferredStates,calibrationEntries]=await Promise.all([
-      db.select({shiftId:shiftFinancialReconciliations.operationalShiftId})
-        .from(shiftFinancialReconciliations)
-        .where(and(eq(shiftFinancialReconciliations.outletId,outletId),inArray(shiftFinancialReconciliations.operationalShiftId,shiftIds)))
-        .then(rows=>new Set(rows.map(row=>row.shiftId)),()=>null),
-      deferredReceiptStates(db,shiftIds).catch(()=>null),
-      historicalReceiptStates(db,shiftIds).catch(()=>null),
-      deferredFinanceStates(db,shiftIds).catch(()=>null),
-      Promise.all(uniqueTankIds.map(async tid=>[tid,(await loadCalibrationPoints(tid)).length] as const)),
-    ]);
-    const calibrationCountByTankId = new Map<string,number>(calibrationEntries);
+    const calibrationCountByTankId = rangeReads?.calibrationCounts ?? (sharedCalibrationPoints
+      ? new Map<string,number>(await Promise.all(uniqueTankIds.map(async tid=>[tid,(await sharedCalibrationPoints(tid)).length] as const)))
+      : await loadDsrCalibrationCounts(db,uniqueTankIds,loadCalibrationPoints));
 
     const completedReceiptLines = receiptLinesList
       .filter((r) => r.receipt.status === 'COMPLETED')
@@ -1019,6 +1087,7 @@ export class FuelDailyOperationsService {
       shiftSummaries.push({
         id: shift.id,
         shiftTemplateId: shift.shiftTemplateId,
+        shiftTemplateName: shift.shiftTemplateName,
         shiftNumber,
         businessDate: shift.businessDate,
         status: shift.status as 'OPEN' | 'CLOSED' | 'LOCKED',
@@ -1238,7 +1307,8 @@ export class FuelDailyOperationsService {
   /**
    * Bounded request-local DSR retrieval. Reuse the authoritative day calculation;
    * share the outlet, schema checks and calibration reads only inside this request.
-   * Sequential days avoid concurrent D1 batch transactions.
+   * Group shift/evidence reads by the requested dates, then reuse only the matching
+   * shift rows in each authoritative day calculation. No cross-request cache.
    */
   static async getDailySummaries(
     db: DrizzleD1Database<typeof schema>, outletId: string, dates: readonly string[],
@@ -1248,11 +1318,27 @@ export class FuelDailyOperationsService {
     const availability = dailySummaryAvailability(db);
     const repo = new PumpRepository(db);
     const loadCalibrationPoints=memoizeRead(tankId=>repo.listCalibrationPoints(tankId));
-    const result: DailyFuelSummary[] = [];
-    for (const date of dates) {
-      result.push(await this.getDailySummary(db,outletId,date,loadCalibrationPoints,outlet,availability,true));
+    const shifts=await loadDailyShiftRows(db,outletId,dates);
+    const ids=shifts.map(shift=>shift.id);
+    // Keep bound-variable counts safely below D1 limits even for unusual data.
+    // Let the existing API guard/fallback handle very dense date ranges.
+    if(ids.length===0||ids.length>80) {
+      const result:DailyFuelSummary[]=[];
+      for(const date of dates)result.push(await this.getDailySummary(db,outletId,date,loadCalibrationPoints,outlet,availability,true));
+      return result;
     }
-    return result;
+    const incoming=new Map(dates.map(date=>[date,independentIncomingForDate(db,outletId,date,availability.independentTable)]));
+    const [core,evidence,cng]=await Promise.all([
+      loadDailyCoreReads(db,ids,true),
+      loadDailyEvidence(db,outletId,ids),
+      cngWorkstreamStatusByShift(db,ids),
+    ]);
+    // Do not let a grouped optional-read failure obscure which day failed.
+    // The existing client's legacy fallback will retry dates independently.
+    if(evidence.financialEvidence===null||evidence.receiptStates===null||evidence.historicalStates===null||evidence.deferredStates===null)throw new Error('DSR range evidence unavailable');
+    const calibrationCounts=await loadDsrCalibrationCounts(db,[...new Set(core.tankSnapshots.map(row=>row.tankId))],loadCalibrationPoints);
+    const readSet:RangeReadSet={shifts,core,evidence,cng,calibrationCounts,incoming};
+    return Promise.all(dates.map(date=>this.getDailySummary(db,outletId,date,loadCalibrationPoints,outlet,availability,true,readSet)));
   }
 
   /**

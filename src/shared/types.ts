@@ -2883,6 +2883,8 @@ export interface DailyShiftSummaryItem {
   financialReconciliationStatus?: FinancialReconciliationStatus;
   id: string;
   shiftTemplateId: string;
+  /** Scoped display label returned with this summary; optional for older Workers. */
+  shiftTemplateName?: string;
   shiftNumber: number;
   businessDate: string;
   status: 'OPEN' | 'CLOSED' | 'LOCKED';

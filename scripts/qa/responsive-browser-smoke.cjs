@@ -278,7 +278,10 @@ async function main(){
           return route.fulfill({json:ok(values)});
         }
         const value=fixtureDay(url.searchParams.get('businessDate'));
-        if(value)return route.fulfill({json:ok(value)});
+        // Exercise legacy metadata fallback on a single-day old-Worker fixture,
+        // while the batched report gets the embedded scoped shift label.
+        if(value)return route.fulfill({json:ok(!operationsUi&&value.businessDate===dsrShift.businessDate?
+          {...value,shifts:value.shifts.map(({shiftTemplateName,...shift})=>shift)}:value)});
       }
       if(path==='/api/v1/outlets/fixture-a/fuel/daily-summary'&&operationsUi){
         const date=url.searchParams.get('businessDate');
@@ -386,6 +389,7 @@ async function main(){
       const monthlyRequests=requests.slice(beforeMonthlyRequests);
       assert.equal(monthlyRequests.filter(p=>p==='/api/v1/outlets/fixture-b/fuel/daily-summaries').length,10,'31 days should use ten 3-date requests');
       assert.equal(monthlyRequests.filter(p=>p==='/api/v1/outlets/fixture-b/fuel/daily-summary').length,1,'Only the final date needs the single-date request');
+      assert(!monthlyRequests.includes('/api/v1/outlets/fixture-b/shifts')&&!monthlyRequests.includes('/api/v1/shifts/'+dsrShift.id),'Embedded scoped shift labels should eliminate redundant metadata reads');
       await page.getByRole('img',{name:'1 complete, 0 partial, 30 no-entry business dates'}).waitFor();
       assert.equal(await page.locator('.ops-record[data-empty="true"]').count(),2,'No-entry dates must be grouped into two exact ranges');
       await page.getByRole('region',{name:'Recorded quantities LITRE'}).getByText('195.000',{exact:true}).waitFor();
