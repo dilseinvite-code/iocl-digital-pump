@@ -1,5 +1,5 @@
 name: Release independent CNG workstreams
-# Approved additive 0053 only. Never write existing operational data.
+# Approved 0053 and guarded 0056 schema correction. Never write existing operational data.
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    name: Verify additive 0053 and deploy production Worker
+    name: Verify CNG schema and deploy production Worker
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -51,4 +51,4 @@ jobs:
           exit 1
       - name: Report verified release
         if: success()
-        run: echo 'Additive 0053 applied and verified, protected row counts unchanged, Worker deployed and smoke checked.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'CNG schema 0053/0056 verified, protected row counts unchanged, Worker deployed and smoke checked.' >> "$GITHUB_STEP_SUMMARY"

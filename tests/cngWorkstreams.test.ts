@@ -82,6 +82,32 @@ describe('Independent CNG workstream',()=>{
   expect((await ok(base+'/finalize-receipts','POST',{confirm:true})).overallClosureStatus).toBe('CLOSED');
   expect((await getDb(local).select().from(schema.cngShiftLogs)).length).toBe(0);
  });
+ it('explicitly updates only a blank open shift snapshot, preserving saved evidence and price',async()=>{
+  await mapCng();let conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters,expectedUpdatedAt:null});
+  const s=await open(),base='/api/v1/shifts/'+s.id;
+  const old=await ok(base+'/cng-workstream');
+  const expanded=Array.from({length:8},(_,i)=>({id:'N'+(i+1),label:'Independent nozzle '+(i+1)}));
+  conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters:expanded,expectedUpdatedAt:conf.updatedAt});
+  const pending=await ok(base+'/cng-workstream');
+  expect(pending.meters).toEqual(meters);expect(pending.replacementConfiguration.meters).toEqual(expanded);
+  const req={confirm:true,outletId:'ro-1001',businessDate:day,revision:old.revision,configurationUpdatedAt:conf.updatedAt};
+  const endpoint=base+'/cng-workstream/reconfigure';
+  expect((await call(endpoint,'POST',{...req,businessDate:'2026-10-16'})).status).toBe(400);
+  expect((await call(endpoint,'POST',{...req,revision:old.revision+1})).status).toBe(409);
+  expect((await call(endpoint,'POST',{...req,configurationUpdatedAt:'stale'})).status).toBe(409);
+  const updated=await ok(endpoint,'POST',req);
+  expect(updated.meters).toEqual(expanded);expect(updated.evidence).toBeNull();expect(updated.revision).toBe(old.revision+1);expect(updated.pricePaisePerUnit).toBe(old.pricePaisePerUnit);
+  expect(updated.replacementConfiguration).toBeUndefined();
+  expect((await call(endpoint,'POST',req)).status).toBe(409);
+  const newEvidence={...evidence,readings:expanded.map(m=>({meterId:m.id,openingKg:'100',closingKg:'110'}))};
+  const draft=await ok(base+'/cng-workstream','PUT',{revision:updated.revision,evidence:newEvidence,finalize:false});
+  conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters,expectedUpdatedAt:conf.updatedAt});
+  expect((await call(endpoint,'POST',{...req,revision:draft.revision,configurationUpdatedAt:conf.updatedAt})).status).toBe(409);
+  const retained=await ok(base+'/cng-workstream');expect(retained.evidence).toEqual(newEvidence);expect(retained.meters).toEqual(expanded);expect(retained.replacementConfiguration).toBeUndefined();
+  const completed=await ok(base+'/cng-workstream','PUT',{revision:draft.revision,evidence:newEvidence,finalize:true});
+  expect(completed.netSalesKgMilliunits).toBe(80000);
+  expect((await call(endpoint,'POST',{...req,revision:completed.revision,configurationUpdatedAt:conf.updatedAt})).status).toBe(409);
+ });
  it('snapshots cascade setup and lets a scoped CSP manager finalize actual KG evidence',async()=>{
   await mapCng();const conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'CASCADE',meters,expectedUpdatedAt:null});
   const s=await open(),base='/api/v1/shifts/'+s.id;

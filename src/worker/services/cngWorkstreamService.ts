@@ -124,6 +124,22 @@ export async function attachCngWorkstream(db:AppDatabase,shift:OperationalShift,
     RETURNING operational_shift_id`);
   if(rows.length!==1)reject('Shift already has CNG evidence, is closed, or has no CNG price snapshot.');
 }
+// Explicit correction of an untouched snapshot only; never discard draft or finalized evidence.
+export async function reconfigureCngWorkstream(db:AppDatabase,shift:OperationalShift,actor:string,revision:number,configurationUpdatedAt:string){
+  if(shift.status!=='OPEN')reject('Only an open shift without CNG evidence can update its meter configuration.');
+  const conf=await getCngConfigRow(db,shift.outletId);
+  if(!conf||conf.updatedAt!==configurationUpdatedAt)reject('Outlet configuration changed. Refresh before applying it.');
+  const result=await db.all(sql`UPDATE cng_shift_workstreams SET supply_mode=${conf!.supplyMode},meters_json=${conf!.metersJson},revision=revision+1,updated_by=${actor},updated_at=${new Date().toISOString()}
+    WHERE operational_shift_id=${shift.id} AND outlet_id=${shift.outletId} AND status='PENDING' AND revision=${revision}
+    AND evidence_json IS NULL AND net_sales_kg_milliunits IS NULL AND grid_intake_kg_milliunits IS NULL
+    AND (supply_mode!=${conf!.supplyMode} OR meters_json!=${conf!.metersJson})
+    AND EXISTS(SELECT 1 FROM cng_outlet_configurations c WHERE c.outlet_id=${shift.outletId} AND c.updated_at=${configurationUpdatedAt} AND c.supply_mode=${conf!.supplyMode} AND c.meters_json=${conf!.metersJson})
+    AND EXISTS(SELECT 1 FROM operational_shifts s WHERE s.id=${shift.id} AND s.outlet_id=${shift.outletId} AND s.status='OPEN')
+    AND NOT EXISTS(SELECT 1 FROM cng_shift_logs WHERE operational_shift_id=${shift.id})
+    AND NOT EXISTS(SELECT 1 FROM shift_financial_reconciliations WHERE operational_shift_id=${shift.id}) RETURNING operational_shift_id`);
+  if(result.length!==1)reject('CNG configuration is unchanged, or the shift has saved evidence, finance, or was changed. Refresh; saved evidence is never replaced.');
+  return readCngWorkstream(db,shift);
+}
 export async function readCngWorkstream(db:AppDatabase,shift:OperationalShift):Promise<CngShiftWorkstream|null>{
   const row=await getCngWorkstreamRow(db,shift.id);if(!row)return null;
   const price=await db.all<{price:number}>(sql`SELECT price_paise_per_unit AS price FROM operational_shift_product_prices WHERE operational_shift_id=${shift.id} AND product_category='CNG' AND unit='KG' AND price_paise_per_unit>0`);
@@ -140,7 +156,9 @@ export async function readCngWorkstream(db:AppDatabase,shift:OperationalShift):P
       for(const m of decodeConfig(row).meters){const match=old.readings.find(r=>r.meterId===m.id);if(match)suggestedOpenings[m.id]=match.closingKg;}
     }
   }
-  return {...decodeConfig(row),shiftId:shift.id,outletId:row.outletId,status:row.status,revision:row.revision,evidence:row.evidenceJson?JSON.parse(row.evidenceJson):null,
+  const config = writable&&shift.status==='OPEN'&&!row.evidenceJson&&row.netSalesKgMilliunits===null&&row.gridIntakeKgMilliunits===null ? await getCngConfigRow(db,shift.outletId) : null;
+  const replacementConfiguration=config&&(config.supplyMode!==row.supplyMode||config.metersJson!==row.metersJson)?decodeConfig(config):undefined;
+  return {...decodeConfig(row),replacementConfiguration,shiftId:shift.id,outletId:row.outletId,status:row.status,revision:row.revision,evidence:row.evidenceJson?JSON.parse(row.evidenceJson):null,
     pricePaisePerUnit:price[0].price,netSalesKgMilliunits:row.netSalesKgMilliunits,writable,suggestedOpenings};
 }
 export async function saveCngWorkstream(db:AppDatabase,shift:OperationalShift,actor:string,input:z.infer<typeof cngEvidenceInput>){
