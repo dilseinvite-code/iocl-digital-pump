@@ -172,6 +172,30 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     expect(json.data.byDispenser).toEqual([]);
   });
 
+  it('Phase 5 batch returns identical ordered authoritative summaries for recorded and missing dates', async () => {
+    const dates=['2026-10-14','2026-11-01','2026-11-02'];
+    const base='/api/v1/outlets/ro-1001/fuel/';
+    const expected=await Promise.all(dates.map(async date=>{
+      const response=await req(base+'daily-summary?businessDate='+date);
+      expect(response.status).toBe(200);
+      return (await response.json() as any).data;
+    }));
+    const response=await req(base+'daily-summaries?dates='+dates.join(','));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    expect((await response.json() as any).data).toEqual(expected);
+  });
+
+  it('Phase 5 batch rejects invalid, duplicate and oversized dates and unauthorized outlets', async () => {
+    const base='/api/v1/outlets/ro-1001/fuel/daily-summaries';
+    for(const dates of ['', '2026-02-30','2026-11-01,2026-11-01','2026-11-01,2026-11-02,2026-11-03,2026-11-04']){
+      expect((await req(base+'?dates='+dates)).status).toBe(400);
+    }
+    expect((await req('/api/v1/outlets/ro-1002/fuel/daily-summaries?dates=2026-11-01,2026-11-02','GET',undefined,dealerToken)).status).toBe(403);
+    expect((await req(base+'?dates=2026-11-01,2026-11-02','GET',undefined,'')).status).toBe(401);
+    expect((await req(base+'?dates=2026-11-01,2026-11-02','GET',undefined,dealerToken)).status).toBe(200);
+  });
+
   it('keeps historical closed shifts immutable and disables deferred closure without additive schema', async () => {
     const legacy = await req('/api/v1/shifts/shift-seed-closed-1');
     expect((await legacy.json() as any).data.deferredFinancialStatus).toBeUndefined();
