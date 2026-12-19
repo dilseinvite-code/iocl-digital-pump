@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import app from '../src/worker/app';
+import { performanceRouteGroup } from '../src/worker/middleware/timing';
 import { createLocalD1Database } from '../src/db/localD1';
 import { getDb } from '../src/db';
 import { seedDatabase } from '../src/db/seed';
@@ -123,6 +124,33 @@ describe('Performance Hardening & Instrumentation Suite', () => {
     expect(serverTiming).not.toContain('INSERT');
     expect(serverTiming).not.toContain('retail_outlets');
     expect(serverTiming).not.toContain('sqlite');
+  });
+
+  it('Phase 6 request timings stay independent when the same environment is reused', async () => {
+    const request=()=>new Request('http://localhost:3000/api/v1/outlets',{
+      headers:{Cookie:adminCookie,Origin:'http://localhost:3000'},
+    });
+    const dbq=(response:Response)=>Number(response.headers.get('Server-Timing')?.match(/dbq;desc="(\d+)"/)?.[1]);
+    const [first,health,second]=await Promise.all([
+      app.fetch(request(),envDev),
+      app.fetch(new Request('http://localhost:3000/api/health'),envDev),
+      app.fetch(request(),envDev),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(health.status).toBe(200);
+    expect(dbq(first)).toBeGreaterThan(0);
+    expect(dbq(second)).toBeGreaterThan(0);
+    expect(dbq(health)).toBe(0);
+    expect(envDev.DB).toBe(localD1);
+  });
+
+  it('Phase 6 timing log route labels cannot expose outlet or shift identifiers',()=>{
+    expect(performanceRouteGroup('/api/v1/outlets/private-outlet/fuel/daily-summaries')).toBe('dsr_batch');
+    expect(performanceRouteGroup('/api/v1/outlets/private-outlet/fuel/daily-summary')).toBe('dsr_day');
+    expect(performanceRouteGroup('/api/v1/outlets/private-outlet/daily-operations')).toBe('daily_operations');
+    expect(performanceRouteGroup('/api/v1/shifts/private-shift/readings')).toBe('shifts');
+    expect(performanceRouteGroup('/api/v1/unknown/private-value')).toBe('other_api');
   });
 
   it('2. GET /api/v1/outlets returns all outlets and batch-loaded assignments without N+1 regression', async () => {
