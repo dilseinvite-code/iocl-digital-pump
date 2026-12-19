@@ -22,6 +22,7 @@ export interface CngShiftWorkstream extends CngConfiguration {
   pricePaisePerUnit: number;
   writable: boolean;
   suggestedOpenings: Record<string,string>;
+  replacementConfiguration?: CngConfiguration;
 }
 export interface CngShiftSummary {
   status: CngWorkstreamStatus;

@@ -1,4 +1,4 @@
-// Approved additive CNG workstream release only. No existing operational row writes.
+// Verify approved CNG migrations 0053 and 0056; no existing operational row writes.
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -9,6 +9,8 @@ const UUID = '305f76c6-c940-443f-86a9-33c309a55578';
 const ACCOUNT = '93888554ef9d9e0b8c18b322683a9652';
 const MIGRATION = 'migrations/additive/0053_cng_workstreams.sql';
 const HASH = '822a9079fbca18eb298740c2d2158b8746fd19976436aa1d841bf0637a2afd6c';
+const CORRECTION = 'migrations/additive/0056_cng_blank_shift_configuration.sql';
+const CORRECTION_HASH = '9d7685bdbf2411c07a394500c8c68d867ff4487e2ba2ae6a0e7608ea0fb5b7ed';
 const account = process.env.CLOUDFLARE_ACCOUNT_ID || '';
 const token = process.env.CLOUDFLARE_API_TOKEN || '';
 const guard = (ok,message)=>{ if(!ok) throw new Error(message); };
@@ -100,6 +102,14 @@ try {
     return [match[1],normalize(statement)];
   }));
   guard(statements.length===names.length&&expected.size===names.length,'Unexpected CNG schema object count');
+  const correction=fs.readFileSync(CORRECTION,'utf8');
+  guard(createHash('sha256').update(correction).digest('hex')===CORRECTION_HASH,'0056 differs from reviewed migration');
+  const corrected=new Map(expected);
+  // Split at the two reviewed DROP lines (trigger statements contain embedded semicolons).
+  const definitions=correction.replace(/--[^\n]*/g,'').trim().split(/^DROP TRIGGER IF EXISTS \w+;\s*/m).map(s=>s.trim()).filter(Boolean);
+  guard(definitions.length===2,'Unexpected 0056 trigger definitions');
+  for(const definition of definitions){const name=/^CREATE TRIGGER (cng_workstream_update_guard|cng_workstream_audit_update)\b/.exec(definition)?.[1];guard(name,'Unreviewed replacement trigger');corrected.set(name,normalize(definition));}
+  guard(corrected.size===expected.size&&corrected.get('cng_workstream_update_guard')!==expected.get('cng_workstream_update_guard')&&corrected.get('cng_workstream_audit_update')!==expected.get('cng_workstream_audit_update'),'0056 trigger patch missing');
   const before=counts();
   console.log('Read-only baseline checks passed.');
   phase='read-only finance marker column verification';
@@ -116,9 +126,25 @@ try {
     for(const table of ['cng_outlet_configurations','cng_shift_workstreams']) guard(query('SELECT COUNT(*) AS n FROM '+table)[0]?.n===0,'New CNG table unexpectedly contains rows');
     console.log('Applied only additive 0053. No shift was opened, closed, or updated.');
   }else{
-    verifySchema(expected);
-    console.log('Exact 0053 tables/index/triggers already present; skipped DDL.');
+    const alreadyCorrected=existing.length===names.length&&existing.every(r=>typeof r.sql==='string'&&corrected.get(r.name)===normalize(r.sql));
+    verifySchema(alreadyCorrected?corrected:expected);
+    console.log('Existing CNG schema verified; skipped 0053 DDL.');
   }
+  phase='read-only existing CNG row inventory';
+  const cngTables=['cng_outlet_configurations','cng_shift_workstreams'];
+  const cngCounts=()=>cngTables.map(table=>query('SELECT COUNT(*) AS n FROM '+table)[0]?.n);
+  const beforeCng=cngCounts();guard(beforeCng.every(Number.isSafeInteger),'CNG row counts unavailable');
+  const current=schema();
+  if(current.every(r=>typeof r.sql==='string'&&corrected.get(r.name)===normalize(r.sql))){
+    verifySchema(corrected);console.log('Exact 0056 triggers already present; skipped DDL.');
+  }else{
+    verifySchema(expected);
+    phase='apply reviewed 0056 guard and audit triggers';
+    wrangler(['d1','execute',DB,'--remote','--config','wrangler.jsonc','--file',CORRECTION,'--yes']);
+    verifySchema(corrected);
+    console.log('Applied 0056 schema-only correction; no existing shift rows changed.');
+  }
+  const afterCng=cngCounts();guard(beforeCng.every((n,i)=>n===afterCng[i]),'CNG row counts changed during migration; investigate concurrent activity');
   const after=counts();
   guard(protectedTables.every(t=>before[t]===after[t]),'Protected counts changed during migration; pause release and investigate concurrent activity');
   console.log('Verified protected outlet, infrastructure, stock, receipt and financial row counts unchanged.');
@@ -127,7 +153,7 @@ try {
   phase='deploy production Worker';
   const output=wrangler(['deploy','--config','wrangler.jsonc']);
   guard(/(?:Deployed|Uploaded).*iocl-digital-pump-manager/i.test(output),'Worker deploy confirmation missing');
-  console.log('SUCCESS: additive CNG schema verified, production Worker deployed.');
+  console.log('SUCCESS: CNG schema 0053/0056 verified, production Worker deployed.');
 }catch(error){
   console.error('RELEASE STOPPED: '+(error instanceof Error?error.message:'unknown failure'));
   process.exitCode=1;
