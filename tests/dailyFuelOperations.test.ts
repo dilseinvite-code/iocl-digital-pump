@@ -186,6 +186,33 @@ describe('Phase 3: Daily Fuel Operations + DSR Workflow', () => {
     expect((await response.json() as any).data).toEqual(expected);
   });
 
+  it('Phase 7 grouped reads preserve two distinct recorded days, missing days, scoped labels and reduce database calls',async()=>{
+    const base='/api/v1/outlets/ro-1001/fuel/';
+    const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:'2026-10-15'});
+    expect(opened.status).toBe(201);
+    const shift=(await opened.json() as any).data;
+    const read=await req('/api/v1/shifts/'+shift.id+'/readings','POST',{nozzleId:'nozz-ro1-1-1',openingTotalizer:'125540.250',closingTotalizer:'125640.250',testingQuantity:'0.000'});
+    expect(read.status).toBe(201);
+    const dates=['2026-10-15','2026-11-01','2026-10-14'];
+    const expected:any[]=[];let individualDbCalls=0;
+    const calls=(r:Response)=>Number(r.headers.get('Server-Timing')?.match(/dbq;desc="(\d+)"/)?.[1]);
+    for(const date of dates){
+      const response=await req(base+'daily-summary?businessDate='+date);
+      expect(response.status).toBe(200);individualDbCalls+=calls(response);
+      expected.push((await response.json() as any).data);
+    }
+    const batch=await req(base+'daily-summaries?dates='+dates.join(','));
+    expect(batch.status).toBe(200);
+    const data=(await batch.json() as any).data;
+    expect(data).toEqual(expected);
+    expect(data[0].shifts[0].id).toBe(shift.id);
+    expect(data[0].shifts[0].shiftTemplateName).toBeTruthy();
+    expect(data[1].dayEntryStatus).toBe('NO_ENTRY');
+    expect(data[2].shifts[0].id).toBe('shift-seed-closed-1');
+    expect(calls(batch)).toBeGreaterThan(0);
+    expect(calls(batch)).toBeLessThan(individualDbCalls);
+  });
+
   it('Phase 5 batch rejects invalid, duplicate and oversized dates and unauthorized outlets', async () => {
     const base='/api/v1/outlets/ro-1001/fuel/daily-summaries';
     for(const dates of ['', '2026-02-30','2026-11-01,2026-11-01','2026-11-01,2026-11-02,2026-11-03,2026-11-04']){

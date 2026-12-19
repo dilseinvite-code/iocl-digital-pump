@@ -57,20 +57,24 @@ routes.get(base,requirePermission(PERMISSIONS.FUEL_RECEIPTS_READ) as any,async(c
   if(!await ready(c))return fail(c,503,'REGISTER_NOT_READY','Independent register is not available on this database.');
   const from=c.req.query('from')||'',to=c.req.query('to')||'';
   if(!validReceiptDate(from)||!validReceiptDate(to)||from>to||(Date.parse(to)-Date.parse(from))/86400000>92)return fail(c,400,'INVALID_DATE_RANGE','Choose a valid date range of up to 93 days.');
-  const rows=(await c.env.DB.prepare("SELECT * FROM independent_fuel_receipts WHERE outlet_id=? AND (status='DRAFT' OR arrival_date BETWEEN ? AND ? OR EXISTS(SELECT 1 FROM json_each(payload_json,'$.lines') l, json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date') BETWEEN ? AND ?) OR EXISTS(SELECT 1 FROM fuel_receipts r JOIN operational_shifts s ON s.id=r.operational_shift_id AND s.outlet_id=r.outlet_id WHERE independent_fuel_receipts.id='ifr-legacy-'||r.id AND r.outlet_id=independent_fuel_receipts.outlet_id AND (s.business_date BETWEEN ? AND ? OR r.invoice_date BETWEEN ? AND ?))) ORDER BY arrival_date DESC,created_at DESC LIMIT 501").bind(c.req.param('outletId')!,from,to,from,to,from,to,from,to).all<Row>()).results;
-  if(rows.length>500)return fail(c,409,'TOO_MANY_RECORDS','Too many matching drafts or receipts. Reduce the date range.');
-  // Read original records rather than copying invoices into the new register.
-  // Include receiving business date and actual IST arrival date (as well as pending work).
-  const legacy=(await c.env.DB.prepare(`SELECT r.id,r.outlet_id AS outletId,r.operational_shift_id AS shiftId,s.business_date AS businessDate,
+  // Independent, original and tank option reads share the same authorized outlet.
+  // Fetch concurrently; keep both existing result caps and exact date filters.
+  const [rowsResult,legacyResult,tankOptions]=await Promise.all([
+    c.env.DB.prepare("SELECT * FROM independent_fuel_receipts WHERE outlet_id=? AND (status='DRAFT' OR arrival_date BETWEEN ? AND ? OR EXISTS(SELECT 1 FROM json_each(payload_json,'$.lines') l, json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date') BETWEEN ? AND ?) OR EXISTS(SELECT 1 FROM fuel_receipts r JOIN operational_shifts s ON s.id=r.operational_shift_id AND s.outlet_id=r.outlet_id WHERE independent_fuel_receipts.id='ifr-legacy-'||r.id AND r.outlet_id=independent_fuel_receipts.outlet_id AND (s.business_date BETWEEN ? AND ? OR r.invoice_date BETWEEN ? AND ?))) ORDER BY arrival_date DESC,created_at DESC LIMIT 501").bind(c.req.param('outletId')!,from,to,from,to,from,to,from,to).all<Row>(),
+    c.env.DB.prepare(`SELECT r.id,r.outlet_id AS outletId,r.operational_shift_id AS shiftId,s.business_date AS businessDate,
     r.tt_number AS ttNumber,r.invoice_number AS invoiceNumber,r.invoice_date AS invoiceDate,r.arrival_at AS arrivalAt,r.status,
     COUNT(l.id) AS tankCount,COALESCE(SUM(l.invoice_quantity_milliunits),0) AS invoiceQuantityMilliunits,
     CASE WHEN COUNT(l.id)>0 AND COUNT(l.measured_received_quantity_milliunits)=COUNT(l.id) THEN SUM(l.measured_received_quantity_milliunits) ELSE NULL END AS measuredReceivedQuantityMilliunits
     FROM fuel_receipts r JOIN operational_shifts s ON s.id=r.operational_shift_id AND s.outlet_id=r.outlet_id
     LEFT JOIN fuel_receipt_tank_lines l ON l.fuel_receipt_id=r.id
     WHERE r.outlet_id=? AND NOT EXISTS(SELECT 1 FROM independent_fuel_receipts i WHERE i.id='ifr-legacy-'||r.id AND i.outlet_id=r.outlet_id) AND (r.status IN ('ARRIVED','VERIFIED','DECANTED') OR s.business_date BETWEEN ? AND ? OR date(r.arrival_at,'+05:30') BETWEEN ? AND ? OR r.invoice_date BETWEEN ? AND ?)
-    GROUP BY r.id ORDER BY s.business_date DESC,r.created_at DESC LIMIT 501`).bind(c.req.param('outletId')!,from,to,from,to,from,to).all<LegacyFuelReceiptSummary>()).results;
+    GROUP BY r.id ORDER BY s.business_date DESC,r.created_at DESC LIMIT 501`).bind(c.req.param('outletId')!,from,to,from,to,from,to).all<LegacyFuelReceiptSummary>(),
+    tanks(c),
+  ]);
+  const rows=rowsResult.results,legacy=legacyResult.results;
+  if(rows.length>500)return fail(c,409,'TOO_MANY_RECORDS','Too many matching drafts or receipts. Reduce the date range.');
   if(legacy.length>500)return fail(c,409,'TOO_MANY_LEGACY_RECEIPTS','More than 500 original receipts match. Reduce the date range or review outstanding receipt backlog.');
-  return c.json({success:true,data:{outletId:c.req.param('outletId'),records:rows.map(decode),legacyReceipts:legacy,tanks:await tanks(c)},error:null});
+  return c.json({success:true,data:{outletId:c.req.param('outletId'),records:rows.map(decode),legacyReceipts:legacy,tanks:tankOptions},error:null});
 });
 const asIst=(value:string|null|undefined)=>{
   if(!value||!Number.isFinite(Date.parse(value)))return '';

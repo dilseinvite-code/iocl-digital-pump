@@ -49,10 +49,17 @@ export async function resolveDsrShiftNames(
   }
   const names=new Map<string,string>();
   if(!expected.size||!isCurrent())return names;
+  // The scoped DSR now includes its shift template label. Only older or
+  // incomplete responses need the established metadata GET routes.
+  for(const [id,item] of expected){
+    const name=item.shift.shiftTemplateName?.trim();
+    if(name&&name.toLowerCase()!=='unknown')names.set(id,name);
+  }
+  if(names.size===expected.size)return names;
   const accept=(candidate:OperationalShift|null)=>{
     if(!candidate)return;
     const item=expected.get(candidate.id),name=candidate.shiftTemplateName?.trim();
-    if(item&&candidate.outletId===outletId&&candidate.businessDate===item.date&&candidate.shiftTemplateId===item.shift.shiftTemplateId&&name&&name.toLowerCase()!=='unknown')names.set(candidate.id,name);
+    if(item&&!names.has(candidate.id)&&candidate.outletId===outletId&&candidate.businessDate===item.date&&candidate.shiftTemplateId===item.shift.shiftTemplateId&&name&&name.toLowerCase()!=='unknown')names.set(candidate.id,name);
   };
   try{for(const candidate of await recent())accept(candidate);}catch{/* metadata only; exact historical lookup below */}
   const missing=[...expected.keys()].filter(id=>!names.has(id));
