@@ -5,7 +5,8 @@ import {seedDatabase} from '../src/db/seed';
 import * as schema from '../src/db/schema';
 import app from '../src/worker/app';
 import {validateCngEvidence,cngConfigInput} from '../src/worker/services/cngWorkstreamService';
-import type {CngEvidence} from '../src/shared/cngWorkstream';
+import {canConfigureCngMeters,type CngEvidence} from '../src/shared/cngWorkstream';
+import {PERMISSIONS, ROLES} from '../src/shared/constants';
 import {eq,and} from 'drizzle-orm';
 import bcrypt from 'bcryptjs';
 import {generateDsrPdf} from '../src/frontend/utils/dsrReportPdf';
@@ -124,6 +125,55 @@ describe('Independent CNG workstream',()=>{
   expect(result.json.data.status).toBe('COMPLETED');
   expect(result.json.data.netSalesKgMilliunits).toBe(75250);
   expect((await call('/api/v1/outlets/ro-1002/cng/configuration','GET',undefined,auth)).status).toBe(403);
+ });
+ it('delegates CNG-only configuration, attachment and blank correction to an assigned CSP manager',async()=>{
+  await mapCng();
+  const s=await open(),base='/api/v1/shifts/'+s.id;
+  const createManager=async(role:'CSP_MANAGER'|'DEALER_MANAGER',outletId:string,suffix:string)=>{
+   const manager={empCode:'CNG-MAN-'+suffix,name:'Local Test Manager',email:'cng-'+suffix+'@example.invalid',phone:'1234567890',password:crypto.randomUUID()+'Aa!9',roleCodes:[role],initialScope:{scopeLevel:'OUTLET',outletId}};
+   await ok('/api/v1/users','POST',manager,201);
+   const login=await call('/api/v1/auth/login','POST',{email:manager.email,password:manager.password},'');
+   expect(login.status).toBe(200);
+   return login.json.data.token as string;
+  };
+  const manager=await createManager('CSP_MANAGER','ro-1001','own'),foreign=await createManager('CSP_MANAGER','ro-1002','foreign'),dealer=await createManager('DEALER_MANAGER','ro-1001','dealer');
+  const me=(await call('/api/v1/auth/me','GET',undefined,manager)).json.data;
+  expect(canConfigureCngMeters(me)).toBe(true);
+  expect(me.permissions).not.toContain(PERMISSIONS.NOZZLES_WRITE);
+  const configInput={supplyMode:'PIPELINE',meters,expectedUpdatedAt:null};
+  const attachInput={confirm:true,outletId:'ro-1001',businessDate:day};
+  for(const denied of [foreign,dealer]){
+   expect((await call(outlet+'/cng/configuration','PUT',configInput,denied)).status).toBe(403);
+   expect((await call(base+'/cng-workstream/attach','POST',attachInput,denied)).status).toBe(403);
+  }
+  const configure=await call(outlet+'/cng/configuration','PUT',configInput,manager);
+  expect(configure.status,JSON.stringify(configure.json)).toBe(200);
+  const attached=await call(base+'/cng-workstream/attach','POST',attachInput,manager);
+  expect(attached.status,JSON.stringify(attached.json)).toBe(200);
+  expect(attached.json.data.meters).toEqual(meters);
+  const expanded=[...meters,{id:'M3',label:'Independent third meter'}];
+  // The optimistic timestamp is only millisecond-resolution; ensure a distinct revision.
+  const changed=await call(outlet+'/cng/configuration','PUT',{...configInput,meters:expanded,expectedUpdatedAt:configure.json.data.updatedAt},manager);
+  expect(changed.status,JSON.stringify(changed.json)).toBe(200);
+  const updateInput={...attachInput,revision:attached.json.data.revision,configurationUpdatedAt:changed.json.data.updatedAt};
+  for(const denied of [foreign,dealer])expect((await call(base+'/cng-workstream/reconfigure','POST',updateInput,denied)).status).toBe(403);
+  const corrected=await call(base+'/cng-workstream/reconfigure','POST',updateInput,manager);
+  expect(corrected.status,JSON.stringify(corrected.json)).toBe(200);
+  expect(corrected.json.data.meters).toEqual(expanded);
+  expect(corrected.json.data.evidence).toBeNull();
+  // The delegation does not confer general liquid nozzle or user administration.
+  expect((await call('/api/v1/nozzles/missing','PUT',{},manager)).status).toBe(403);
+  expect((await call('/api/v1/users','GET',undefined,manager)).status).toBe(403);
+  expect((await call('/api/v1/outlets/ro-1002/cng/configuration','PUT',configInput,manager)).status).toBe(403);
+ });
+ it('does not delegate configuration to read-only, unscoped, or other operational roles',()=>{
+  const manager={roles:[ROLES.CSP_MANAGER],permissions:[PERMISSIONS.CNG_OPERATIONS_READ,PERMISSIONS.CNG_OPERATIONS_WRITE],primaryScope:'OUTLET' as const,isGlobalScope:false};
+  expect(canConfigureCngMeters(manager)).toBe(true);
+  expect(canConfigureCngMeters({...manager,permissions:[PERMISSIONS.CNG_OPERATIONS_READ]})).toBe(false);
+  expect(canConfigureCngMeters({...manager,roles:[ROLES.DEALER_MANAGER]})).toBe(false);
+  expect(canConfigureCngMeters({...manager,primaryScope:'GLOBAL',isGlobalScope:true})).toBe(false);
+  expect(canConfigureCngMeters(null)).toBe(false);
+  expect(canConfigureCngMeters({...manager,roles:[ROLES.ADMIN],permissions:[]})).toBe(true);
  });
  it('validates cascade stock in KG and prohibits duplicate meters or receipts',()=>{
   expect(cngConfigInput.safeParse({supplyMode:'PIPELINE',meters:[meters[0],{id:'m1',label:'different'}],expectedUpdatedAt:null}).success).toBe(false);
