@@ -1,6 +1,6 @@
 import { CngConfigurationPanel } from '../components/cng/CngConfigurationPanel';
 import { CngWorkstreamPanel } from '../components/cng/CngWorkstreamPanel';
-import type { CngShiftWorkstream } from '../../shared/cngWorkstream';
+import { canConfigureCngMeters, type CngShiftWorkstream } from '../../shared/cngWorkstream';
 import './operationsModern.css';
 import './dailyOperationsModern.css';
 import './cngCommandCentre.css';
@@ -64,7 +64,7 @@ export const CngOperationsPage: React.FC = () => {
   const [workstreamApiAvailable,setWorkstreamApiAvailable]=useState(true);
   const [configRefresh,setConfigRefresh]=useState(0);
   const [attachBusy,setAttachBusy]=useState(false);
-  const canConfigure=hasPermission(PERMISSIONS.NOZZLES_WRITE);
+  const canConfigure=canConfigureCngMeters(userCtx);
   const canFinalize=hasPermission(PERMISSIONS.SHIFTS_CLOSE);
   const [cngLog, setCngLog] = useState<CngShiftLog | null>(null);
   const [pressureReadings, setPressureReadings] = useState<CngPressureReading[]>([]);

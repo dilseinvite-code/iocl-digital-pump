@@ -1,3 +1,19 @@
+import { PERMISSIONS, ROLES } from './constants';
+import type { UserContext } from './types';
+
+// Narrow CNG-only delegation: CSP managers with existing CNG operations
+// authority may configure sales totalizers in their assigned outlet scope.
+// Never grant the unrelated liquid nozzle/infrastructure master permission.
+export function canConfigureCngMeters(user: Pick<UserContext, 'roles' | 'permissions' | 'primaryScope' | 'isGlobalScope'> | null | undefined): boolean {
+  if (!user) return false;
+  return user.roles.includes(ROLES.ADMIN) ||
+    user.permissions.includes(PERMISSIONS.NOZZLES_WRITE) ||
+    (user.roles.includes(ROLES.CSP_MANAGER) &&
+      user.primaryScope === 'OUTLET' && !user.isGlobalScope &&
+      user.permissions.includes(PERMISSIONS.CNG_OPERATIONS_READ) &&
+      user.permissions.includes(PERMISSIONS.CNG_OPERATIONS_WRITE));
+}
+
 export type CngSupplyMode = 'PIPELINE' | 'CASCADE';
 export interface CngMeterConfig { id: string; label: string; }
 export interface CngConfiguration { supplyMode: CngSupplyMode; meters: CngMeterConfig[]; updatedAt: string; }
