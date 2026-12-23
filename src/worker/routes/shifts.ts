@@ -1,3 +1,4 @@
+import { liquidCorrectionInput, deriveLiquidCorrection, applyLiquidCorrection, LiquidCorrectionError } from '../services/historicalLiquidCorrections';
 import { cngWorkstreamStatusByShift,cngPendingShiftIds,includeCngClosure } from '../services/cngWorkstreamService';
 import { sql } from 'drizzle-orm';
 import { historicalReceiptAvailable,historicalReceiptStates,historicalOverallClosure } from '../services/historicalReceiptAccess';
@@ -265,6 +266,26 @@ shifts.post('/shifts/:shiftId/close-operations', requirePermission(PERMISSIONS.S
   const closed = await pump.findOperationalShiftById(shift.id);
   return c.json({ success: true, data: closed?(await decorateReceiptShifts(db,[closed]))[0]:null, error: null });
 });
+
+// Separate global-admin correction: never reopens the shift or grants normal reading writes.
+for(const action of ['preview','apply'] as const){
+  shifts.post('/shifts/:shiftId/historical-liquid-correction/'+action,requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,async(c:AppContext)=>{
+    if(!c.var.user?.roles.includes('ADMIN')||!c.var.user.isGlobalScope)
+      return c.json({success:false,error:{code:'FORBIDDEN',message:'Global administrator authorization is required.'}},403);
+    const db=getDb(c.env.DB),pump=new PumpRepository(db),shift=await pump.findOperationalShiftById(c.req.param('shiftId')||'');
+    if(!shift)return c.json({success:false,error:{code:'NOT_FOUND',message:'Shift not found.'}},404);
+    if(!await verifyOutletAuthority(c,shift.outletId,new OutletRepository(db)))return c.json({success:false,error:{code:'FORBIDDEN',message:'No authority over this outlet.'}},403);
+    const parsed=liquidCorrectionInput.safeParse(await c.req.json().catch(()=>({})));
+    if(!parsed.success||(action==='apply'&&!parsed.data.reviewToken))return c.json({success:false,error:{code:'VALIDATION_ERROR',message:'Provide valid changed liquid readings, outlet, date, reason and reviewed preview before applying.'}},400);
+    try{
+      const data=action==='preview'?(await deriveLiquidCorrection(db,c.env.DB,shift,parsed.data)).preview:
+        await applyLiquidCorrection(db,c.env.DB,shift,parsed.data,{id:c.var.user.user.id,ip:c.req.header('cf-connecting-ip'),agent:c.req.header('user-agent')});
+      return c.json({success:true,data,error:null});
+    }catch(e){
+      return c.json({success:false,error:{code:'HISTORICAL_LIQUID_CORRECTION_REVIEW',message:e instanceof LiquidCorrectionError?e.message:'Historical correction is unavailable or the evidence could not be verified. Refresh and review before retrying.'}},409);
+    }
+  });
+}
 
 // Historical corrections do not change the operational shift or financial records.
 function correctionError(c:AppContext,e:unknown){
