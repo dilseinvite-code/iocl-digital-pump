@@ -3,46 +3,90 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=2">
+<meta name="theme-color" content="#0b2947">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>IOCL Reports</title><link rel="stylesheet" href="app.css">
+<title>IOCL Reports</title>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top"><span class="brand-mark">R</span><div><div class="brand">IOCL Reports</div><div class="sub">DIGITAL OUTLET MANAGER</div></div><span class="readonly">READ ONLY</span></header>
+<header class="app-header">
+  <div class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6M9 16h6"/></svg></div>
+  <div class="brand-copy"><div class="brand">IOCL Reports</div><div class="brand-sub">DIGITAL OUTLET MANAGER</div></div>
+  <span class="readonly"><span class="live-dot"></span> Read only</span>
+</header>
 <main>
-<section id="login">
-<div class="hero"><div class="eyebrow">REPORT COMPANION</div><h1>Your outlet data.<br>At your fingertips.</h1><p>Retrieve authorized operational reports and save them as PDF or Excel.</p><div class="chips"><span>PDF</span><span>XLSX</span><span>Live records</span></div></div>
-<div class="card"><h2>Sign in</h2><p class="muted">Use your existing website account.</p>
-<form id="login-form"><label for="email">Email address</label><input id="email" type="email" autocomplete="username" placeholder="name@example.com" required><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required placeholder="Enter your password"><button type="submit" class="primary" id="signin">Sign in securely <span>→</span></button></form><p class="fine">This app never edits outlet records. Use the website for entries, reconciliations and approvals.</p></div>
+<section id="login" class="login-view">
+  <div class="login-intro"><span class="eyebrow">REPORT COMPANION</span><h1>Reports, made simple.</h1><p>Access your authorized outlet data and download reports in PDF or Excel.</p><div class="format-tags"><span>PDF</span><span>XLSX</span><span><span class="live-dot"></span> Live records</span></div></div>
+  <div class="panel login-panel"><h2>Sign in to your account</h2><p class="muted">Use your existing website credentials.</p>
+    <form id="login-form"><label for="email">Email address</label><input id="email" type="email" autocomplete="username" placeholder="name@example.com" required><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required placeholder="Enter your password"><button type="submit" class="primary" id="signin">Sign in securely <span aria-hidden="true">→</span></button></form>
+    <div class="security-note"><span aria-hidden="true">✓</span><p>Read-only access. All data entry, reconciliation and approvals stay on the website.</p></div>
+  </div>
 </section>
 <section id="home" hidden>
-<div class="hero compact"><div class="eyebrow">REPORTS WORKSPACE</div><h1 id="greeting">Welcome</h1><p id="roles"></p><button id="logout" class="ghost">Sign out</button></div>
-<div class="card"><div class="step"><span>01</span><h2>Choose report</h2></div>
-<p class="category">FUEL &amp; OPERATIONS</p>
-<div class="report-grid" id="types">
-<button class="report-choice selected" data-kind="DAY"><span class="mini">DSR</span><strong>Daily DSR</strong><small>Stock, sales &amp; shift details</small></button>
-<button class="report-choice" data-kind="MONTH"><span class="mini">DSR</span><strong>Monthly DSR</strong><small>Consolidated fuel report</small></button>
-<button class="report-choice" data-kind="OPS"><span class="mini">OPS</span><strong>Monthly operations</strong><small>Fuel, DG &amp; operations</small></button>
-<button class="report-choice" data-kind="STOCK"><span class="mini">STOCK</span><strong>Stock reconciliation</strong><small>Saved tank differences</small></button>
-<button class="report-choice" data-kind="FINANCE"><span class="mini">FINANCE</span><strong>Financial reconciliation</strong><small>Sales, collections &amp; status</small></button>
-</div>
-<p class="category">PAYROLL &amp; COMPLIANCE</p>
-<div class="report-grid">
-<button class="report-choice" data-kind="PAYROLL"><span class="mini">WAGES</span><strong>Wages &amp; incentives</strong><small>Saved wage and provider records</small></button>
-<button class="report-choice" data-kind="PAYMENT"><span class="mini">TRACKER</span><strong>Approval &amp; payment</strong><small>Pending with, paid, outstanding</small></button>
-<button class="report-choice" data-kind="COCO"><span class="mini">COCO</span><strong>Documentation</strong><small>Section-wise compliance</small></button>
-</div>
-<p class="category">MANAGEMENT REPORTS</p>
-<div class="report-grid"><button class="report-choice wide" data-kind="REGION"><span class="mini">HIERARCHY</span><strong>Division / State consolidated</strong><small>Scoped outlet-wise fuel and operations coverage</small></button></div>
-<p class="fine">Unavailable report types are disabled according to your account permissions.</p></div>
-<div class="card"><div class="step"><span>02</span><h2>Choose location and period</h2></div>
-<div id="outlet-control"><label for="search">Find outlet</label><input id="search" type="search" placeholder="Name, RO code or division"><label for="outlet">Authorized outlets</label><select id="outlet"></select><p class="muted" id="location"></p></div>
-<div id="group-control" hidden><label for="group">Authorized division / state</label><select id="group"></select><p id="group-details" class="muted"></p></div>
-<div id="day-control"><label for="date" id="date-label">Business date</label><input id="date" type="date"></div><div id="month-control" hidden><label for="month">Reporting month</label><input id="month" type="month"></div>
-<button class="primary" id="retrieve">Retrieve report <span>↓</span></button><p id="report-guidance" class="fine">Data comes from the same saved records as the website. Unrecorded dates stay unrecorded.</p></div>
-<div id="output" class="card" hidden><div class="step"><span>03</span><h2>Export report</h2></div><div class="result"><div id="result-title"></div><p id="result-context"></p><div id="coverage" class="coverage"></div></div><div id="metrics"></div><button class="download pdf" id="pdf"><span class="file">PDF</span><span><strong>Save PDF</strong><small>Formatted, ready to view or print</small></span><span>↓</span></button><button class="download excel" id="excel"><span class="file">XLSX</span><span><strong>Save Excel</strong><small>Spreadsheet with numeric data</small></span><span>↓</span></button><p class="fine">Choose a location in Android's file picker. Saved files remain on your device and must be handled according to your organization's policy.</p></div>
+  <div class="account-row"><div><p class="account-name" id="greeting">Welcome</p><details class="account-details"><summary>Account &amp; access</summary><p id="roles"></p></details></div><button id="logout" class="text-button">Sign out</button></div>
+  <nav class="progress" aria-label="Report workflow">
+    <div data-progress="reports" aria-current="step"><b>1</b><span>Report</span></div><i></i><div data-progress="details"><b>2</b><span>Details</span></div><i></i><div data-progress="export"><b>3</b><span>Download</span></div>
+  </nav>
+  <section id="reports-view" class="view" aria-labelledby="reports-heading">
+    <div class="view-heading"><span class="eyebrow">REPORT LIBRARY</span><h1 id="reports-heading" tabindex="-1">What do you need?</h1><p>Choose a report to get started.</p></div>
+    <div class="report-section quick-section" id="quick-section"><div class="section-header"><h2>Fuel &amp; operations</h2><span class="section-tag">Quick access</span></div>
+      <div id="types" class="report-list">
+        <button class="report-choice" data-kind="DAY"><span class="report-icon blue"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M8 3v4M16 3v4M5 10h14M9 14h6M9 17h4"/></svg></span><span class="choice-copy"><strong>Daily DSR</strong><small>Sales, stock &amp; shift details</small></span><span class="chevron" aria-hidden="true">›</span></button>
+        <button class="report-choice" data-kind="MONTH"><span class="report-icon blue"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M8 14h2M14 14h2M8 17h2M14 17h2"/></svg></span><span class="choice-copy"><strong>Monthly DSR</strong><small>Consolidated fuel statement</small></span><span class="chevron" aria-hidden="true">›</span></button>
+        <button class="report-choice" data-kind="OPS"><span class="report-icon blue"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg></span><span class="choice-copy"><strong>Monthly operations</strong><small>Fuel, DG &amp; operating records</small></span><span class="chevron" aria-hidden="true">›</span></button>
+      </div>
+    </div>
+    <div class="section-header other-heading"><h2>More reports</h2></div>
+    <div id="more-reports" class="accordion-list">
+      <details class="report-section accordion"><summary><span class="section-icon amber"><svg viewBox="0 0 24 24"><path d="M4 7h16M7 4v6M17 4v6M6 13h12M8 17h8M10 21h4"/></svg></span><span class="summary-copy"><strong>Stock &amp; finance</strong><small class="report-count"></small></span><span class="chevron" aria-hidden="true">⌄</span></summary><div class="report-list">
+        <button class="report-choice" data-kind="STOCK"><span class="report-icon amber"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M4 13h16M8 9h3"/></svg></span><span class="choice-copy"><strong>Stock reconciliation</strong><small>Saved tank differences</small></span><span class="chevron" aria-hidden="true">›</span></button>
+        <button class="report-choice" data-kind="FINANCE"><span class="report-icon amber"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M8 15h4M15 15h2"/></svg></span><span class="choice-copy"><strong>Financial reconciliation</strong><small>Sales, collections &amp; status</small></span><span class="chevron" aria-hidden="true">›</span></button>
+      </div></details>
+      <details class="report-section accordion"><summary><span class="section-icon green"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></span><span class="summary-copy"><strong>Wages &amp; approvals</strong><small class="report-count"></small></span><span class="chevron" aria-hidden="true">⌄</span></summary><div class="report-list">
+        <button class="report-choice" data-kind="PAYROLL"><span class="report-icon green"><svg viewBox="0 0 24 24"><path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h4"/></svg></span><span class="choice-copy"><strong>Wages &amp; incentives</strong><small>Employee and provider wages</small></span><span class="chevron" aria-hidden="true">›</span></button>
+        <button class="report-choice" data-kind="PAYMENT"><span class="report-icon green"><svg viewBox="0 0 24 24"><path d="m5 12 4 4 10-10M5 21h14"/></svg></span><span class="choice-copy"><strong>Approval &amp; payment</strong><small>Pending with, paid &amp; outstanding</small></span><span class="chevron" aria-hidden="true">›</span></button>
+      </div></details>
+      <details class="report-section accordion"><summary><span class="section-icon purple"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><path d="M12 8v5M5 13h14M5 13v3M19 13v3"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg></span><span class="summary-copy"><strong>Management &amp; compliance</strong><small class="report-count"></small></span><span class="chevron" aria-hidden="true">⌄</span></summary><div class="report-list">
+        <button class="report-choice" data-kind="COCO"><span class="report-icon purple"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg></span><span class="choice-copy"><strong>COCO documentation</strong><small>Section-wise compliance</small></span><span class="chevron" aria-hidden="true">›</span></button>
+        <button class="report-choice" data-kind="REGION"><span class="report-icon purple"><svg viewBox="0 0 24 24"><path d="M4 19V9l8-5 8 5v10M9 19v-5h6v5M3 19h18"/></svg></span><span class="choice-copy"><strong>Division / State consolidated</strong><small>Authorized regional coverage</small></span><span class="chevron" aria-hidden="true">›</span></button>
+      </div></details>
+    </div>
+    <div id="empty-reports" class="panel" hidden><h2>No reports available</h2><p class="muted">Your account does not have access to a report. Contact your administrator.</p></div>
+    <p class="footer-note"><span class="live-dot"></span> Showing reports available to your account.</p>
+  </section>
+  <section id="details-view" class="view" hidden aria-labelledby="details-heading">
+    <button class="back-button" id="back-to-reports"><span aria-hidden="true">←</span> All reports</button>
+    <div class="view-heading"><span class="eyebrow">REPORT DETAILS</span><h1 id="details-heading" tabindex="-1">Choose your details</h1><p>Select the reporting scope and period.</p></div>
+    <div class="selected-report"><span class="report-icon blue" aria-hidden="true">✓</span><div><span class="eyebrow">SELECTED REPORT</span><strong id="selected-report-name"></strong><small id="selected-report-description"></small></div></div>
+    <div class="panel details-panel">
+      <div id="outlet-control"><div id="outlet-search"><label for="search">Find outlet</label><input id="search" type="search" placeholder="Name, RO code or division"></div><label for="outlet">Authorized outlet</label><select id="outlet"></select><p class="field-note" id="location"></p></div>
+      <div id="group-control" hidden><label for="group">Authorized division / state</label><select id="group"></select><p class="field-note" id="group-details"></p></div>
+      <div id="day-control"><label for="date" id="date-label">Business date</label><input id="date" type="date"></div>
+      <div id="month-control" hidden><label for="month">Reporting month</label><input id="month" type="month"></div>
+      <button class="primary" id="retrieve">Retrieve report <span aria-hidden="true">→</span></button>
+      <p id="report-guidance" class="fine"></p>
+    </div>
+  </section>
+  <section id="export-view" class="view" hidden aria-labelledby="export-heading">
+    <button class="back-button" id="edit-filters"><span aria-hidden="true">←</span> Change details</button>
+    <div id="output" hidden>
+      <div class="view-heading"><span class="eyebrow success-label"><span class="live-dot"></span> REPORT RETRIEVED</span><h1 id="export-heading" tabindex="-1">Ready to download.</h1><p>Choose the file format you need.</p></div>
+      <div class="result"><div id="result-title"></div><p id="result-context"></p><div id="coverage" class="coverage"></div></div>
+      <div class="section-header"><h2>Download as</h2></div>
+      <div class="download-list">
+        <button class="download pdf" id="pdf"><span class="file">PDF</span><span><strong>PDF report</strong><small>Formatted, ready to view or print</small></span><span class="download-arrow" aria-hidden="true">↓</span></button>
+        <button class="download excel" id="excel"><span class="file">XLSX</span><span><strong>Excel spreadsheet</strong><small>Numeric data for analysis</small></span><span class="download-arrow" aria-hidden="true">↓</span></button>
+      </div>
+      <details class="summary-panel" id="report-summary"><summary><strong>Report summary</strong><span aria-hidden="true">⌄</span></summary><div id="metrics"></div></details>
+      <button class="secondary" id="choose-another">Choose another report <span aria-hidden="true">→</span></button>
+      <p class="fine">Files are saved using Android’s file picker. Handle reports according to your organization’s policy.</p>
+    </div>
+  </section>
 </section>
 <div role="status" aria-live="polite" id="status" class="status" hidden></div>
 </main>
-<footer>IOCL DIGITAL OUTLET MANAGER <span>·</span> Mobile reports v0.2.1</footer>
+<footer>IOCL DIGITAL OUTLET MANAGER <span>·</span> Reports v0.3</footer>
 <script src="app.js"></script>
-</body></html>
+<script src="experience.js"></script>
+</body>
+</html>

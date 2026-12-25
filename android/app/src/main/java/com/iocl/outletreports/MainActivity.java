@@ -54,6 +54,13 @@ public final class MainActivity extends Activity {
         view.loadUrl(ENTRY);
     }
 
+    @Override public void onBackPressed() {
+        if (view == null) { super.onBackPressed(); return; }
+        view.evaluateJavascript("typeof window.reportExperienceBack === 'function' && window.reportExperienceBack()", result -> {
+            if (!"true".equals(result)) super.onBackPressed();
+        });
+    }
+
     private static String enc(String value) throws Exception { return URLEncoder.encode(value, "UTF-8").replace("+","%20"); }
     private static String id(JSONObject args) throws Exception {
         String value=args.getString("outletId");
