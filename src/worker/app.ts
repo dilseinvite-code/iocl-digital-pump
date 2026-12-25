@@ -42,6 +42,7 @@ import { orgRoutes } from './routes/orgRoutes';
 import { dgOperationsRoutes } from './routes/dgOperationsRoutes';
 import { reportRoutes } from './routes/reportRoutes';
 import dailyOpsResetRoutes from './routes/dailyOpsResetRoutes';
+import whatsappRoutes from './routes/whatsappRoutes';
 
 export const app = new Hono<{ Bindings: EnvBindings }>();
 
@@ -175,6 +176,7 @@ app.route('/api/v1/outlets', dealerMasterDraftRoutes);
 app.route('/api/v1/outlets', dealerMasterPendingRoutes);
 app.route('/api/v1/scopes', scopeRoutes);
 app.route('/api/v1/audit-logs', auditLogRoutes);
+app.route('/api/v1/whatsapp', whatsappRoutes);
 app.route('/api/v1/documents', documentRoutes);
 app.route('/api/v1/documents', cocoDocumentationMasterRoutes);
 app.route('/api/v1/products', productRoutes);
@@ -255,3 +257,4 @@ app.notFound((c) => {
 });
 
 export default app;
+
