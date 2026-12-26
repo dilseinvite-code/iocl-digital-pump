@@ -55,6 +55,11 @@ describe('Global admin safe deletion', () => {
       await local.prepare("INSERT INTO independent_fuel_receipts(id,outlet_id,invoice_number,arrival_date,payload_json,tanks_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").bind('ifr-deletion-fixture','ro-1001','DEL-IFR-001','2026-12-01','{}','[]',receiptAuthor.id,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z').run();
       const receiptPreview=await preview('/users/'+receiptAuthor.id);expect(receiptPreview.eligible).toBe(false);expect(receiptPreview.blockers).toContain('Independent fuel receipt history');
       expect((await req('/users/'+receiptAuthor.id,'DELETE',confirmation(receiptPreview))).status).toBe(409);
+      const archiveActor=await makeUser('DEL-ARCHIVE-ACTOR');
+      await local.prepare("INSERT INTO admin_operation_archives(id,outlet_id,business_date,kind,record_id,action,before_json,reason,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind('archive-deletion-fixture','ro-1001','2026-12-01','RECEIPT','fixture-receipt','ARCHIVE','{}','Verified correction test',archiveActor.id,'2026-12-01T00:00:00Z').run();
+      const archivePreview=await preview('/users/'+archiveActor.id);
+      expect(archivePreview.eligible).toBe(false);expect(archivePreview.blockers).toContain('Admin correction archive history');
+      expect((await req('/users/'+archiveActor.id,'DELETE',confirmation(archivePreview))).status).toBe(409);
       const design=await req('/hr/designations','POST',{code:'DEL-FIXTURE',name:'Deletion Fixture',skillCategory:'SKILLED'});
       expect(design.status).toBe(201);
       const createStaff=async(code:string)=>{
