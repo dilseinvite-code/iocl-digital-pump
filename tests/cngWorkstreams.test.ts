@@ -9,6 +9,7 @@ import {canConfigureCngMeters,type CngEvidence} from '../src/shared/cngWorkstrea
 import {PERMISSIONS, ROLES} from '../src/shared/constants';
 import {eq,and,sql} from 'drizzle-orm';
 import bcrypt from 'bcryptjs';
+import {emptyIndependentLine} from '../src/shared/independentFuelReceipt';
 import {generateDsrPdf} from '../src/frontend/utils/dsrReportPdf';
 
 const outlet='/api/v1/outlets/ro-1001', day='2026-10-15';
@@ -63,6 +64,57 @@ describe('Independent CNG workstream',()=>{
   expect(reopened.status).toBe('PENDING');expect(reopened.writable).toBe(true);expect(reopened.evidence).toEqual(evidence);
   expect((await ok(endpoint)).history.length).toBe(3);
   await expect(local.prepare('DELETE FROM cng_admin_corrections WHERE shift_id=?').bind(s.id).run()).rejects.toThrow();
+ });
+ it('admin archives finalized finance, restores exact totals, and reopens collections without touching liquid',async()=>{
+  const s=await open(),base='/api/v1/shifts/'+s.id,endpoint='/api/v1/admin/operation-corrections';
+  await fillLiquid(s.id);
+  const col=await ok(base+'/collections','POST',{collectionType:'CASH',amount:'12345.00',collectedAt:day+'T08:00:00+05:30'},201);
+  const query=endpoint+'?outletId=ro-1001&businessDate='+day+'&shiftId='+s.id;
+  const command={outletId:'ro-1001',businessDate:day,shiftId:s.id,reason:'Verified correction test',confirm:true};
+  let state=await ok(query);let entry=state.records.find((r:any)=>r.kind==='NOZZLE');
+  await ok(endpoint,'POST',{...command,kind:'NOZZLE',recordId:entry.id,expectedSnapshot:entry.snapshot,action:'ARCHIVE'});
+  state=await ok(query);expect(state.records.some((r:any)=>r.id===entry.id)).toBe(false);
+  await ok(endpoint,'POST',{...command,kind:'NOZZLE',recordId:state.archives.find((x:any)=>x.kind==='NOZZLE').id,action:'RESTORE'});
+  state=await ok(query);entry=state.records.find((r:any)=>r.kind==='DIP');
+  await ok(endpoint,'POST',{...command,kind:'DIP',recordId:entry.id,expectedSnapshot:entry.snapshot,action:'ARCHIVE'});
+  state=await ok(query);await ok(endpoint,'POST',{...command,kind:'DIP',recordId:state.archives.find((x:any)=>x.kind==='DIP').id,action:'RESTORE'});
+  await ok(base+'/close-operations','POST',{confirm:true,deferReceipts:true});
+  await ok(base+'/finalize-finance','POST',{confirm:true,varianceReason:'Test reviewed'});
+  state=await ok(query);const fin=state.records.find((r:any)=>r.kind==='FINANCE');expect(fin).toBeTruthy();
+  const payload={...command,kind:'FINANCE',recordId:fin.id,expectedSnapshot:fin.snapshot,action:'ARCHIVE'};
+  expect((await call(endpoint,'POST',{...payload,expectedSnapshot:'stale'})).status).toBe(409);
+  await ok(endpoint,'POST',payload);
+  state=await ok(query);const archived=state.archives.find((x:any)=>x.kind==='FINANCE');expect(state.shiftStatus).toBe('CLOSED');expect(state.records.some((r:any)=>r.kind==='FINANCE')).toBe(false);
+  await ok(endpoint,'POST',{...command,kind:'FINANCE',recordId:archived.id,action:'RESTORE'});
+  state=await ok(query);expect(state.records.find((r:any)=>r.kind==='FINANCE').snapshot).toBe(fin.snapshot);
+  await ok(endpoint,'POST',payload);
+  state=await ok(query);const financeArchive=state.archives.find((x:any)=>x.kind==='FINANCE'&&!x.restoredAt);
+  const payment=state.records.find((r:any)=>r.id===col.id);
+  await ok(endpoint,'POST',{...command,kind:'COLLECTION',recordId:payment.id,expectedSnapshot:payment.snapshot,action:'ARCHIVE'});
+  expect((await call(endpoint,'POST',{...command,kind:'FINANCE',recordId:financeArchive.id,action:'RESTORE'})).status).toBe(409);
+  state=await ok(query);
+  await ok(endpoint,'POST',{...command,kind:'COLLECTION',recordId:state.archives.find((x:any)=>x.kind==='COLLECTION').id,action:'RESTORE'});
+  await ok(endpoint,'POST',{...command,kind:'FINANCE',recordId:financeArchive.id,action:'RESTORE'});
+  expect((await ok(query)).records.find((r:any)=>r.kind==='FINANCE').snapshot).toBe(fin.snapshot);
+ });
+ it('archives and restores reviewed independent receipt allocations across both dates',async()=>{
+  const base=outlet+'/independent-fuel-receipts',endpoint='/api/v1/admin/operation-corrections';
+  const payload={ttNumber:'TT-ARCHIVE',invoiceNumber:'INV-ARCHIVE',invoiceDate:day,arrivalAt:day+'T21:00',startAt:day+'T21:20',endAt:'2026-10-16T01:00',seal:'INTACT',sealNote:'',remarks:'Delivery spans midnight',lines:[{...emptyIndependentLine(),tankId:'tank-ro1-1',invoiceQty:'1000',preDip:'500',preWater:'0',preAt:day+'T21:10',postDip:'600',postWater:'0',postAt:'2026-10-16T01:15',density:'740',invoiceDensity:'740',temperature:'25',receivedQty:'1000',source:'Verified unloading record',allocations:[{date:day,qty:'600'},{date:'2026-10-16',qty:'400'}]}]};
+  const saved=await ok(base,'POST',{payload},201);
+  await ok(base+'/'+saved.id,'PATCH',{payload,expectedRevision:1,reason:'Verified receipt',review:true,confirm:true});
+  const query=endpoint+'?outletId=ro-1001&businessDate='+day;
+  const cmd={outletId:'ro-1001',businessDate:day,shiftId:null,kind:'RECEIPT',reason:'Verified duplicate review',confirm:true};
+  const entry=(await ok(query)).records.find((r:any)=>r.id===saved.id);
+  expect(entry).toBeTruthy();
+  expect((await call(query,'GET',undefined,'invalid')).status).toBe(401);
+  await ok(endpoint,'POST',{...cmd,recordId:saved.id,expectedSnapshot:entry.snapshot,action:'ARCHIVE'});
+  const archived=await ok(query);expect(archived.records).toHaveLength(0);
+  expect((await ok(base+'?from='+day+'&to=2026-10-16')).records).toHaveLength(0);
+  await ok(endpoint,'POST',{...cmd,recordId:archived.archives[0].id,action:'RESTORE'});
+  expect((await ok(query)).records[0].snapshot).toBe(entry.snapshot);
+  expect((await ok(base+'?from='+day+'&to=2026-10-16')).records).toHaveLength(1);
+  await ok(endpoint,'POST',{...cmd,recordId:saved.id,expectedSnapshot:entry.snapshot,action:'REOPEN'});
+  expect((await ok(base+'?from='+day+'&to=2026-10-16')).records[0].status).toBe('DRAFT');
  });
  it('non-CNG outlet has no workstream and no CNG pending status',async()=>{
   expect((await ok(outlet+'/cng/configuration')).applicable).toBe(false);

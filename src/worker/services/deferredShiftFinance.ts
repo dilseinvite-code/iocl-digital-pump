@@ -1,3 +1,4 @@
+import {financeSourceSnapshots,financeSourceFences,schemaAvailable} from './adminOperationArchives';
 import { getCngWorkstreamRow } from './cngWorkstreamService';
 import { deferredReceiptsAvailable } from './deferredReceiptAccess';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -165,7 +166,9 @@ export class DeferredShiftFinanceService {
     if (!await financeEntryAllowed(this.db, shift) || shift.status !== 'CLOSED')
       return { code: 'FINANCE_NOT_PENDING', message: 'Only an explicitly deferred, operationally closed shift may be finalized.' };
     let recon: ShiftFinancialReconciliation;
+    let sources:Awaited<ReturnType<typeof financeSourceSnapshots>>=[];
     try {
+      if(await schemaAvailable(this.d1))sources=await financeSourceSnapshots(this.d1,shift.id);
       const sales = await this.finance.calculateShiftFuelRevenue(shift.id);
       if (sales.readingCoverage.status !== 'COMPLETE')
         return { code: 'INCOMPLETE_SHIFT_READINGS', message: 'Operational evidence is incomplete; authorized review is required.' };
@@ -180,6 +183,7 @@ export class DeferredShiftFinanceService {
         WHERE c.operational_shift_id=s.id AND c.outlet_id=s.outlet_id AND c.collection_type='${type}'),0)`).join('\n');
     try {
       const batch = await this.d1.batch([
+        ...financeSourceFences(this.d1,sources),
         this.d1.prepare(`INSERT INTO shift_financial_reconciliations (
           id,operational_shift_id,outlet_id,fuel_sales_revenue_paise,cng_sales_revenue_paise,lube_sales_revenue_paise,
           authoritative_sales_revenue_paise,cash_collection_paise,pos_collection_paise,upi_collection_paise,
@@ -213,7 +217,7 @@ export class DeferredShiftFinanceService {
           varianceStatus:recon.varianceStatus,varianceReason:recon.varianceReason,
         }),ip ?? null,agent ?? null,at,shift.id,recon.id),
       ]);
-      if (batch.length === 3 && batch.every(r => r.success && r.results.length === 1)) return null;
+      if (batch.length === 3+sources.length && batch.every(r => r.success && r.results.length === 1)) return null;
       if (batch.every(r => r.success && r.results.length === 0))
         return { code: 'FINANCE_INPUTS_CHANGED', message: 'The shift or collections changed. Refresh and review before finalizing.' };
     } catch { /* do not infer failure from an ambiguous provider response */ }

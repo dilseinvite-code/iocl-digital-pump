@@ -1169,7 +1169,9 @@ export class FuelDailyOperationsService {
         const shiftKey=JSON.stringify(shifts.map(s=>[s.id,s.closedAt||null]));
         let confirmed=false;
         if(noDeliveryCandidate&&!allShiftsReconciled){
-          const rows=await db.all(sql`SELECT id FROM audit_logs WHERE entity_type='DAILY_STOCK' AND entity_id=${outletId+':'+businessDate} AND action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(new_value_json,'$.shiftKey')=${shiftKey} LIMIT 1`);
+          const rows=await db.all(sql`SELECT d.id FROM audit_logs d WHERE d.entity_type='DAILY_STOCK' AND d.entity_id=${outletId+':'+businessDate} AND d.action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(d.new_value_json,'$.shiftKey')=${shiftKey}
+          AND NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.entity_type='RECEIPT' AND a.action='ADMIN_ARCHIVE' AND a.created_at>=d.created_at AND json_extract(a.old_value_json,'$.outlet_id')=${outletId}
+          AND (json_extract(a.old_value_json,'$.arrival_date')=${businessDate} OR EXISTS(SELECT 1 FROM json_each(json_extract(a.old_value_json,'$.payload_json'),'$.lines') l,json_each(l.value,'$.allocations') x WHERE json_extract(x.value,'$.date')=${businessDate}))) LIMIT 1`);
           confirmed=rows.length===1;
         }
         if(independentIncoming.unresolved||conflict||allocations.length||(!allShiftsReconciled&&noDeliveryCandidate)||(!allShiftsReconciled&&independentIncoming.related)){

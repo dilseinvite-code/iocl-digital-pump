@@ -1,3 +1,4 @@
+import { AdminOperationCorrectionPanel } from '../components/pump/AdminOperationCorrectionPanel';
 import { HistoricalLiquidCorrectionPanel } from '../components/pump/HistoricalLiquidCorrectionPanel';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -2903,7 +2904,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       {/* ADMIN-ONLY CONTROLLED DAILY OPERATIONS TEST DATA RESET */}
       {isGlobalAdmin && <details className="dc-admin-tools">
         <summary><span className="dc-admin-icon"><ShieldAlert size={20} aria-hidden="true"/></span><span><strong>Administrative tools</strong><small>UAT test data reset, backups and audit history · not part of daily operations</small></span><span className="dc-admin-badge">ADMIN ONLY</span><ChevronDown size={17} className="dc-summary-chevron" aria-hidden="true"/></summary>
-        <div className="dc-admin-inner"><DailyOperationsTestDataResetPanel
+        <div className="dc-admin-inner"><AdminOperationCorrectionPanel key={selectedOutletId+businessDate+(activeWorkspace?.shift.id??"")} outletId={selectedOutletId} businessDate={businessDate} shiftId={activeWorkspace?.shift.id??null} onSaved={()=>{setTankDrafts({});setNozzleDrafts({});void loadBootstrap(selectedOutletId,businessDate,false);}}/><DailyOperationsTestDataResetPanel
           outlets={outlets}
           selectedOutletId={selectedOutletId}
           onResetCompleted={() => {setTankDrafts({});setNozzleDrafts({});return loadBootstrap(selectedOutletId, businessDate, false);}}
