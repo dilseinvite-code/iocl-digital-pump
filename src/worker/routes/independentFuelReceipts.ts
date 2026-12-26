@@ -43,7 +43,9 @@ routes.post(base+'/confirm-no-delivery',requirePermission(PERMISSIONS.SHIFTS_CLO
   // A concurrent/late receipt takes priority over this declaration. Never persist zero stock.
   await c.env.DB.prepare(`INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,new_value_json,ip_address,user_agent,created_at)
     SELECT ?,?,'DAILY_NO_DELIVERY_CONFIRMED','DAILY_STOCK',?,?,?,?,?
-    WHERE NOT EXISTS(SELECT 1 FROM audit_logs WHERE entity_type='DAILY_STOCK' AND entity_id=? AND action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(new_value_json,'$.shiftKey')=?)
+    WHERE NOT EXISTS(SELECT 1 FROM audit_logs d WHERE d.entity_type='DAILY_STOCK' AND d.entity_id=? AND d.action='DAILY_NO_DELIVERY_CONFIRMED' AND json_extract(d.new_value_json,'$.shiftKey')=?
+    AND NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.entity_type='RECEIPT' AND a.action='ADMIN_ARCHIVE' AND a.created_at>=d.created_at AND json_extract(a.old_value_json,'$.outlet_id')=substr(d.entity_id,1,length(d.entity_id)-11)
+    AND (json_extract(a.old_value_json,'$.arrival_date')=substr(d.entity_id,-10) OR EXISTS(SELECT 1 FROM json_each(json_extract(a.old_value_json,'$.payload_json'),'$.lines') l,json_each(l.value,'$.allocations') x WHERE json_extract(x.value,'$.date')=substr(d.entity_id,-10)))))
     AND NOT EXISTS(SELECT 1 FROM independent_fuel_receipts i WHERE i.outlet_id=? AND (i.arrival_date=? OR ? BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=?)))
     AND NOT EXISTS(SELECT 1 FROM fuel_receipts r JOIN operational_shifts s ON s.id=r.operational_shift_id WHERE r.outlet_id=? AND s.business_date=? AND r.status!='CANCELLED')`)
     .bind('aud-'+crypto.randomUUID(),c.var.user!.user.id,entity,JSON.stringify({businessDate:date,outletId:outlet,reason,shiftKey}),c.req.header('cf-connecting-ip')||null,c.req.header('user-agent')||null,now,entity,shiftKey,outlet,date,date,date,outlet,date).run();
