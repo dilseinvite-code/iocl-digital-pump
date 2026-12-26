@@ -7,7 +7,7 @@ import app from '../src/worker/app';
 import {validateCngEvidence,cngConfigInput} from '../src/worker/services/cngWorkstreamService';
 import {canConfigureCngMeters,type CngEvidence} from '../src/shared/cngWorkstream';
 import {PERMISSIONS, ROLES} from '../src/shared/constants';
-import {eq,and} from 'drizzle-orm';
+import {eq,and,sql} from 'drizzle-orm';
 import bcrypt from 'bcryptjs';
 import {generateDsrPdf} from '../src/frontend/utils/dsrReportPdf';
 
@@ -108,6 +108,35 @@ describe('Independent CNG workstream',()=>{
   const completed=await ok(base+'/cng-workstream','PUT',{revision:draft.revision,evidence:newEvidence,finalize:true});
   expect(completed.netSalesKgMilliunits).toBe(80000);
   expect((await call(endpoint,'POST',{...req,revision:completed.revision,configurationUpdatedAt:conf.updatedAt})).status).toBe(409);
+ });
+ it('updates a blank CNG snapshot after liquid closure only while deferred finance is pending',async()=>{
+  await mapCng();let conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters,expectedUpdatedAt:null});
+  const s=await open(),base='/api/v1/shifts/'+s.id;
+  await fillLiquid(s.id);
+  const closed=await ok(base+'/close-operations','POST',{confirm:true,deferReceipts:true});
+  expect(closed.status).toBe('CLOSED');expect(closed.overallClosureStatus).toBe('PENDING');
+  const expanded=Array.from({length:8},(_,i)=>({id:'NOZZLE-'+(i+1),label:'Independent nozzle '+(i+1)}));
+  conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters:expanded,expectedUpdatedAt:conf.updatedAt});
+  const next=await open('2026-10-16');
+  const pending=await ok(base+'/cng-workstream');
+  expect(pending.writable).toBe(true);expect(pending.evidence).toBeNull();expect(pending.replacementConfiguration.meters).toEqual(expanded);
+  const req={confirm:true,outletId:'ro-1001',businessDate:day,revision:pending.revision,configurationUpdatedAt:conf.updatedAt};
+  const endpoint=base+'/cng-workstream/reconfigure';
+  const db=getDb(local);
+  const before=await db.all(sql`SELECT * FROM operational_shifts WHERE id=${s.id}`);
+  const finance=await db.all(sql`SELECT * FROM deferred_shift_finance WHERE operational_shift_id=${s.id}`);
+  const updated=await ok(endpoint,'POST',req);
+  expect(updated.meters).toEqual(expanded);expect(updated.evidence).toBeNull();expect(updated.pricePaisePerUnit).toBe(pending.pricePaisePerUnit);
+  expect(await db.all(sql`SELECT * FROM operational_shifts WHERE id=${s.id}`)).toEqual(before);
+  expect(await db.all(sql`SELECT * FROM deferred_shift_finance WHERE operational_shift_id=${s.id}`)).toEqual(finance);
+  expect((await ok('/api/v1/shifts/'+next.id+'/cng-workstream')).revision).toBe(0);
+  const newEvidence={...evidence,readings:expanded.map(m=>({meterId:m.id,openingKg:'100',closingKg:'110'}))};
+  const draft=await ok(base+'/cng-workstream','PUT',{revision:updated.revision,evidence:newEvidence,finalize:false});
+  conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters,expectedUpdatedAt:conf.updatedAt});
+  expect((await call(endpoint,'POST',{...req,revision:draft.revision,configurationUpdatedAt:conf.updatedAt})).status).toBe(409);
+  expect((await ok(base+'/cng-workstream')).evidence).toEqual(newEvidence);
+  expect((await ok(base+'/cng-workstream','PUT',{revision:draft.revision,evidence:newEvidence,finalize:true})).netSalesKgMilliunits).toBe(80000);
+  expect((await call(endpoint,'POST',{...req,revision:draft.revision+1,configurationUpdatedAt:conf.updatedAt})).status).toBe(409);
  });
  it('snapshots cascade setup and lets a scoped CSP manager finalize actual KG evidence',async()=>{
   await mapCng();const conf=await ok(outlet+'/cng/configuration','PUT',{supplyMode:'CASCADE',meters,expectedUpdatedAt:null});
