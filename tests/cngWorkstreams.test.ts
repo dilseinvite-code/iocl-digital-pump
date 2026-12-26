@@ -43,6 +43,27 @@ describe('Independent CNG workstream',()=>{
   await ok('/api/v1/shifts/'+id+'/tank-readings/batch','POST',{readings:tanks});
   await ok('/api/v1/shifts/'+id+'/readings/batch','POST',{readings:nozzles});
  }
+ it('archives, restores and reopens CNG with an immutable audit history before finance',async()=>{
+  await mapCng();await ok(outlet+'/cng/configuration','PUT',{supplyMode:'PIPELINE',meters,expectedUpdatedAt:null});
+  const s=await open(),base='/api/v1/shifts/'+s.id;
+  const w=await ok(base+'/cng-workstream','PUT',{revision:0,evidence,finalize:true});
+  const endpoint=base+'/cng-admin-correction';
+  const action={confirm:true,outletId:'ro-1001',businessDate:day,revision:w.revision,reason:'Incorrect meter totals',action:'ARCHIVE'};
+  expect((await call(endpoint,'POST',{...action,businessDate:'2026-10-16'})).status).toBe(400);
+  const archived=await ok(endpoint,'POST',action);
+  expect(archived.status).toBe('PENDING');expect(archived.evidence).toBeNull();expect(archived.netSalesKgMilliunits).toBeNull();
+  expect((await ok(outlet+'/cng/daily-summary?businessDate='+day)).totalMfmSalesKgMilliunits).toBe(0);
+  expect((await call(endpoint,'POST',action)).status).toBe(409);
+  const preview=await ok(endpoint);expect(preview.restoreId).toBeTruthy();
+  const restored=await ok(endpoint,'POST',{...action,revision:archived.revision,action:'RESTORE',sourceId:preview.restoreId});
+  expect(restored.status).toBe('COMPLETED');expect(restored.evidence).toEqual(evidence);
+  expect(restored.netSalesKgMilliunits).toBe(w.netSalesKgMilliunits);
+  expect((await ok(outlet+'/cng/daily-summary?businessDate='+day)).totalMfmSalesKgMilliunits).toBe(75250);
+  const reopened=await ok(endpoint,'POST',{...action,revision:restored.revision,action:'REOPEN'});
+  expect(reopened.status).toBe('PENDING');expect(reopened.writable).toBe(true);expect(reopened.evidence).toEqual(evidence);
+  expect((await ok(endpoint)).history.length).toBe(3);
+  await expect(local.prepare('DELETE FROM cng_admin_corrections WHERE shift_id=?').bind(s.id).run()).rejects.toThrow();
+ });
  it('non-CNG outlet has no workstream and no CNG pending status',async()=>{
   expect((await ok(outlet+'/cng/configuration')).applicable).toBe(false);
   const s=await open();
@@ -80,6 +101,8 @@ describe('Independent CNG workstream',()=>{
   expect((await ok(outlet+'/cng/daily-summary?businessDate='+day)).totalMfmSalesKgMilliunits).toBe(75250);
   expect(dsr.missingFields??[]).not.toContain('No opening tank reading');
   await ok(base+'/finalize-finance','POST',{confirm:true,varianceReason:'Test reviewed'});
+  expect((await call(base+'/cng-admin-correction','POST',{confirm:true,revision:completed.revision,outletId:'ro-1001',businessDate:day,reason:'Should remain locked',action:'ARCHIVE'})).status).toBe(409);
+  expect((await ok(base+'/cng-workstream')).netSalesKgMilliunits).toBe(75250);
   expect((await ok(base+'/finalize-receipts','POST',{confirm:true})).overallClosureStatus).toBe('CLOSED');
   expect((await getDb(local).select().from(schema.cngShiftLogs)).length).toBe(0);
  });
@@ -153,6 +176,8 @@ describe('Independent CNG workstream',()=>{
   expect(result.status,JSON.stringify(result.json)).toBe(200);
   expect(result.json.data.status).toBe('COMPLETED');
   expect(result.json.data.netSalesKgMilliunits).toBe(75250);
+  expect((await call(base+'/cng-admin-correction','GET',undefined,auth)).status).toBe(403);
+  expect((await call(base+'/cng-admin-correction','POST',{confirm:true,revision:result.json.data.revision,outletId:'ro-1001',businessDate:day,reason:'Unauthorized attempt',action:'ARCHIVE'},auth)).status).toBe(403);
   expect((await call('/api/v1/outlets/ro-1002/cng/configuration','GET',undefined,auth)).status).toBe(403);
  });
  it('delegates CNG-only configuration, attachment and blank correction to an assigned CSP manager',async()=>{

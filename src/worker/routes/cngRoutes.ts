@@ -242,3 +242,8 @@ cngRoutes.put('/shifts/:shiftId/cng-workstream',requirePermission(PERMISSIONS.CN
   if(input.data.finalize&&!c.var.user!.roles.includes('ADMIN')&&!c.var.user!.permissions.includes(PERMISSIONS.SHIFTS_CLOSE))return c.json({success:false,error:{code:'FORBIDDEN',message:'Shift closure permission is required to finalize CNG.'}},403);
   try{return c.json({success:true,data:await saveCngWorkstream(db,shift,c.var.user!.user.id,input.data),error:null});}catch(e){return cngError(c,e);}
 });
+
+// A separate, Global Administrator-only correction workflow. Ordinary CRUD locks remain intact.
+import { cngAdminCorrection } from '../services/cngAdminCorrections';
+cngRoutes.get('/shifts/:shiftId/cng-admin-correction', (c:AppContext)=>cngAdminCorrection(c,false));
+cngRoutes.post('/shifts/:shiftId/cng-admin-correction', (c:AppContext)=>cngAdminCorrection(c,true));
