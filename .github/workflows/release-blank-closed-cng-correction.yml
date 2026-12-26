@@ -1,0 +1,49 @@
+name: Release blank CNG correction after liquid closure
+# Replace exactly one reviewed CNG guard; no operational row writes or role changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-blank-closed-cng-correction.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Validate typecheck, full regression and build
+        run: |
+          bun run typecheck
+          bun test --timeout 15000
+          bun run build
+      - name: Guarded CNG trigger correction and Worker deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node scripts/release/release-blank-closed-cng-correction.mjs
+      - name: Verify production health and protected routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X PUT -H 'Content-Type: application/json' -d '{}' "$api/api/v1/outlets/release-probe/cng/configuration")" = 401 ] &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H 'Content-Type: application/json' -d '{}' "$api/api/v1/shifts/release-probe/cng-workstream/attach")" = 401 ] &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H 'Content-Type: application/json' -d '{}' "$api/api/v1/shifts/release-probe/cng-workstream/reconfigure")" = 401 ]; then
+              echo 'Worker healthy and CNG configuration protected. No production records or general role grants changed.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1

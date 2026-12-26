@@ -277,14 +277,14 @@ export const CngOperationsPage: React.FC = () => {
     }catch{setActionError('Attachment could not be confirmed; refresh before retrying.');}finally{setAttachBusy(false);}
   };
   const updateShiftConfiguration=async()=>{
-    if(!selectedShift||!workstream?.replacementConfiguration||attachBusy||selectedShift.status!=='OPEN'||!workstream.writable||workstream.evidence!==null)return;
+    if(!selectedShift||!workstream?.replacementConfiguration||attachBusy||!workstream.writable||workstream.evidence!==null)return;
     const config=workstream.replacementConfiguration;
     if(!window.confirm(`Update the blank CNG meter list for ${selectedShift.businessDate} from ${workstream.meters.length} to ${config.meters.length} meters? Verify each totalizer is independent. Unsaved entries on this screen will be cleared; saved evidence is protected.`))return;
     const id=selectedShift.id;setAttachBusy(true);setActionError(null);
     try{
       const r=await apiFetch<CngShiftWorkstream>('/api/v1/shifts/'+encodeURIComponent(id)+'/cng-workstream/reconfigure',{method:'POST',body:JSON.stringify({confirm:true,outletId:selectedShift.outletId,businessDate:selectedShift.businessDate,revision:workstream.revision,configurationUpdatedAt:config.updatedAt})});
       if(!r.success||!r.data){setActionError(r.error?.message||'Unable to update meter configuration.');return;}
-      if(shiftChoice.current===id&&r.data.shiftId===id){setWorkstream(r.data);setActionSuccess('Updated meter configuration for this open shift. Verify the meter list before entering readings.');}
+      if(shiftChoice.current===id&&r.data.shiftId===id){setWorkstream(r.data);setActionSuccess('Updated meter configuration for this shift. Verify the meter list before entering readings.');}
     }catch{setActionError('Update could not be confirmed; refresh before retrying.');}finally{setAttachBusy(false);}
   };
   const attention = loadingShifts || loadingShiftData
@@ -475,7 +475,7 @@ export const CngOperationsPage: React.FC = () => {
       ) : (
         <div className="cng-detail-stack">
           {workstream ? <>
-            {workstream.replacementConfiguration&&canConfigure&&canFinalize&&selectedShift.status==='OPEN'&&workstream.writable&&workstream.evidence===null&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-3" role="status"><p className="font-semibold text-amber-900">Updated CNG configuration available</p><p className="text-sm text-amber-900">This shift has {workstream.meters.length} saved meter rows. The outlet has {workstream.replacementConfiguration.meters.length}. Apply the new configuration only if the meters and their individual totalizers have been verified.</p><button type="button" disabled={attachBusy} onClick={updateShiftConfiguration} className="rounded-lg bg-[#17365D] text-white px-4 py-2">{attachBusy?'Updating…':'Update meter configuration for this open shift'}</button></div>}
+            {workstream.replacementConfiguration&&canConfigure&&canFinalize&&workstream.writable&&workstream.evidence===null&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-3" role="status"><p className="font-semibold text-amber-900">Updated CNG configuration available</p><p className="text-sm text-amber-900">This shift has {workstream.meters.length} saved meter rows. The outlet has {workstream.replacementConfiguration.meters.length}. Apply the new configuration only if the meters and their individual totalizers have been verified.</p><button type="button" disabled={attachBusy} onClick={updateShiftConfiguration} className="rounded-lg bg-[#17365D] text-white px-4 py-2">{attachBusy?'Updating…':'Update meter configuration for this shift'}</button></div>}
             <CngWorkstreamPanel key={workstream.shiftId} workstream={workstream} canWrite={canWrite&&!attachBusy} canFinalize={canFinalize&&!attachBusy} onSaved={w=>{if(shiftChoice.current!==w.shiftId)return;setWorkstream(w);setDailySummaryRefreshCounter(x=>x+1);setActionSuccess(w.status==='COMPLETED'?'CNG operations finalized.':'CNG draft saved.');}}/>
           </> :
           selectedShift.cngOperations||cngLog||!workstreamApiAvailable ? <>
