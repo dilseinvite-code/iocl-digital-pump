@@ -51,7 +51,7 @@ async function receiptPolicy(d:D1Database,r:Row,reopen:boolean){
  const independentDay=String(r.arrival_date)>=INDEPENDENT_RECEIPT_CUTOVER;
  return [
   await guardWithReason(d,legacyReceiptGuard,[r.outlet_id,r.id,r.invoice_number],'Invoice is linked to an original shift receipt; review the original evidence first.'),
-  await guardWithReason(d,receiptStockGuard(reopen&&independentDay),receiptGuardArgs(r),reopen?'Receipt is linked to saved shift receipt quantities. Use linked stock correction; historical evidence is protected.':'Saved stock reconciliation exists for this delivery. Use Reopen for edit instead of deleting historical receipt evidence.')
+  await guardWithReason(d,receiptStockGuard(independentDay),receiptGuardArgs(r),'Receipt is linked to saved legacy stock quantities. Correct the original linked receipt first.')
  ];
 }
 function getScope(b:Input,table:string){return b.kind==='RECEIPT'?{where:'id=? AND outlet_id=? AND arrival_date=?',args:[b.recordId,b.outletId,b.businessDate]}:{where:'id=? AND outlet_id=? AND operational_shift_id=?',args:[b.recordId,b.outletId,b.shiftId]};}
@@ -65,7 +65,7 @@ async function policy(d:D1Database,b:Input,s:Row|null,r:Row){
  if(b.kind==='RECEIPT'){
    check(b.shiftId===null,'Select the receipt without a shift scope.');
    // The independent register has no stock posting; after cutover daily DSR is recalculated from reviewed allocations.
-   // Preserve stored shift reconciliations and block any legacy receipt quantity; archive/restore still require no ledger.
+   // Preserve stored shift reconciliations and block any legacy receipt quantity; independent zero-receipt ledgers remain unchanged on archive/restore.
    statements.push(...await receiptPolicy(d,r,b.action==='REOPEN'));
    return statements;
  }
