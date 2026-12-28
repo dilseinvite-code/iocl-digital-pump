@@ -29,7 +29,19 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { ShiftModeAdminModal } from '../components/outlets/ShiftModeAdminModal';
+import {
+  fetchOutletShiftModes,
+  saveOutletShiftMode,
+} from '../services/outletShiftModes';
+import {
+  getEffectiveOutletMode,
+  getShiftModeShortLabel,
+  type OutletShiftModeSetting,
+  type ShiftReadingMode,
+} from '../../shared/shiftReadingMode';
 
 export const OutletsPage: React.FC = () => {
   const { hasPermission, userCtx } = useAuth();
@@ -63,6 +75,9 @@ export const OutletsPage: React.FC = () => {
   const [restoringOutletId, setRestoringOutletId] = useState<string | null>(null);
 
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [shiftModes, setShiftModes] = useState<Record<string, OutletShiftModeSetting>>({});
+  const [shiftModeModalOpen, setShiftModeModalOpen] = useState(false);
+  const [editShiftMode, setEditShiftMode] = useState<ShiftReadingMode>('ADVANCE_SHIFTS');
 
   // Initial form states for new outlet (no hardcoded defaults)
   const initialFormState = {
@@ -110,6 +125,12 @@ export const OutletsPage: React.FC = () => {
   const canBrowsePending=Boolean(userCtx?.isGlobalScope&&
     hasPermission(PERMISSIONS.OUTLETS_READ)&&hasPermission(PERMISSIONS.OUTLETS_CREATE)&&
     hasPermission(PERMISSIONS.OUTLETS_UPDATE));
+
+  const canManageShiftModes = Boolean(
+    userCtx?.isGlobalScope ||
+      hasPermission(PERMISSIONS.OUTLETS_UPDATE) ||
+      hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE)
+  );
 
   // Existing D1 draft APIs restrict these records to the creator/global admin.
   // This projection is read-only and never creates or edits operational outlets.
@@ -197,6 +218,9 @@ export const OutletsPage: React.FC = () => {
     fetchOutlets();
     fetchUsers();
     fetchStates();
+    fetchOutletShiftModes()
+      .then((res) => setShiftModes(res.settings))
+      .catch(() => {});
   }, []);
 
   useEffect(()=>{if(canBrowsePending)void loadPendingDraft();},[canBrowsePending]);
@@ -227,6 +251,7 @@ export const OutletsPage: React.FC = () => {
       pincode: ro.pincode,
       status: ro.status as any,
     });
+    setEditShiftMode(getEffectiveOutletMode(shiftModes, ro.id));
 
     setEditModalOpen(true);
 
@@ -427,6 +452,16 @@ export const OutletsPage: React.FC = () => {
       });
 
       if (res.success) {
+        if (canManageShiftModes) {
+          try {
+            const savedMode = await saveOutletShiftMode(editingOutlet.id, editShiftMode);
+            setShiftModes((prev) => ({ ...prev, [editingOutlet.id]: savedMode }));
+          } catch (modeErr: any) {
+            setErrorMsg(modeErr?.message || 'Outlet updated, but shift mode could not be saved.');
+            fetchOutlets();
+            return;
+          }
+        }
         setEditModalOpen(false);
         setEditingOutlet(null);
         setSuccessMsg('Retail outlet updated successfully.');
@@ -730,12 +765,24 @@ export const OutletsPage: React.FC = () => {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-[#17365D]">Browse retail outlets</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {canManageShiftModes && (
+              <button
+                type="button"
+                onClick={() => setShiftModeModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-bold text-[#17365D] hover:bg-[#F1F5F9] transition-colors"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#C45E15]" />
+                <span>Shift Modes (Easy / Advance)</span>
+              </button>
+            )}
                 <div className="inline-flex rounded-lg border border-[#D7E0EA] bg-[#F8FAFC] p-1" role="group" aria-label="Directory layout">
                   <button type="button" aria-pressed={directoryLayout === 'GRID'} onClick={() => setDirectoryLayout('GRID')}
                     className={`rounded-md px-4 py-2 text-xs font-bold transition-colors ${directoryLayout === 'GRID' ? 'bg-[#2354C6] text-white shadow-sm' : 'text-[#526477] hover:bg-white'}`}>Cards</button>
                   <button type="button" aria-pressed={directoryLayout === 'LIST'} onClick={() => setDirectoryLayout('LIST')}
                     className={`rounded-md px-4 py-2 text-xs font-bold transition-colors ${directoryLayout === 'LIST' ? 'bg-[#2354C6] text-white shadow-sm' : 'text-[#526477] hover:bg-white'}`}>List</button>
                 </div>
+          </div>
               </div>
               <SectionSearchBar
                 value={searchQuery}
@@ -825,6 +872,18 @@ export const OutletsPage: React.FC = () => {
                         <span className="text-[#64748B]">Sales Area:</span>
                         <span className="text-[#334155] font-semibold">
                           {ro.salesAreaName || ro.salesAreaId}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-1 border-t border-[#D7E0EA]/60">
+                        <span className="text-[#64748B]">Reading Mode:</span>
+                        <span
+                          className={`font-bold ${
+                            getEffectiveOutletMode(shiftModes, ro.id) === 'EASY_24H'
+                              ? 'text-emerald-700'
+                              : 'text-[#17365D]'
+                          }`}
+                        >
+                          {getShiftModeShortLabel(getEffectiveOutletMode(shiftModes, ro.id))}
                         </span>
                       </div>
                     </div>
@@ -1194,6 +1253,51 @@ export const OutletsPage: React.FC = () => {
                 />
               </div>
 
+              {canManageShiftModes && (
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#17365D]">
+                      Shift Reading Mode
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">
+                      Existing shifts stay untouched
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Outlet shift reading mode">
+                    <button
+                      type="button"
+                      aria-pressed={editShiftMode === 'EASY_24H'}
+                      onClick={() => setEditShiftMode('EASY_24H')}
+                      className={`rounded-lg border p-2.5 text-left transition-colors ${
+                        editShiftMode === 'EASY_24H'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold">Easy Mode · 24-Hour Slot</span>
+                      <span className="block text-[10px] text-slate-600 mt-0.5">
+                        One daily reading for dips &amp; nozzle meters.
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={editShiftMode === 'ADVANCE_SHIFTS'}
+                      onClick={() => setEditShiftMode('ADVANCE_SHIFTS')}
+                      className={`rounded-lg border p-2.5 text-left transition-colors ${
+                        editShiftMode === 'ADVANCE_SHIFTS'
+                          ? 'border-[#17365D] bg-[#EFF4FA] text-[#17365D]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold">Advance Mode · Shift-Wise</span>
+                      <span className="block text-[10px] text-slate-600 mt-0.5">
+                        Separate Morning / Evening / Night slots.
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Cascading Organizational Hierarchy Reallocation */}
               <div className="space-y-3 p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl">
                 <div className="flex items-center justify-between">
@@ -1493,6 +1597,15 @@ export const OutletsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ShiftModeAdminModal
+        open={shiftModeModalOpen}
+        onClose={() => setShiftModeModalOpen(false)}
+        outlets={outlets}
+        canCreateTemplate={Boolean(userCtx?.isGlobalScope || hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE))}
+        initialSettings={shiftModes}
+        onSettingsChanged={setShiftModes}
+      />
     </div>
   );
 };

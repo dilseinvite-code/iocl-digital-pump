@@ -36,6 +36,28 @@ import { receiptWorkstream } from '../utils/receiptWorkstream';
 import { shiftOpeningChoices } from '../utils/shiftOpeningChoices';
 import { getShiftCloseErrorGuidance } from '../utils/shiftCloseFeedback';
 import { dsrStatusLabel, getDsrWorkflowStatus, shiftCompletionWarnings } from '../../shared/dsrWorkflowStatus';
+import { ReceiptConfirmDialog, type ReceiptConfirmConfig } from '../components/pump/ReceiptConfirmDialog';
+import { ShiftModeAdminModal } from '../components/outlets/ShiftModeAdminModal';
+import {
+  createFullDay24hTemplate,
+  fetchOutletShiftModes,
+} from '../services/outletShiftModes';
+import {
+  getEffectiveOutletMode,
+  getShiftModeShortLabel,
+  selectChoicesForMode,
+  type OutletShiftModeSetting,
+} from '../../shared/shiftReadingMode';
+import {
+  focusNextEnabledInput,
+  formatShortFriendlyDate,
+  getOffsetLocalDateIso,
+  getPendingReadingsSummary,
+  isClosingLessThanOpening,
+  isTestingExceedingGross,
+  UNAVAILABLE_REASON_PRESETS,
+  VARIANCE_REASON_PRESETS,
+} from '../utils/dailyOpsHelpers';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -62,6 +84,7 @@ import {
   ClipboardList,
   MessageSquarePlus,
   Minus,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 export const DEFAULT_NOZZLE_TESTING_QUANTITY_LITRES = '5.000';
@@ -300,7 +323,13 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const { userCtx, hasPermission } = useAuth();
   const canOpenShift = hasPermission(PERMISSIONS.SHIFTS_OPEN);
   const canRecordUnavailability = hasPermission(PERMISSIONS.METER_READINGS_WRITE);
+  const canWriteShiftTemplates = hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE);
   const isGlobalAdmin = Boolean(userCtx?.roles?.includes('ADMIN') && userCtx?.isGlobalScope);
+  const canManageShiftModes = Boolean(
+    userCtx?.isGlobalScope ||
+      hasPermission(PERMISSIONS.OUTLETS_UPDATE) ||
+      canWriteShiftTemplates
+  );
   const {
     accessibleOutlets: outlets,
     activeOutletId,
@@ -340,6 +369,28 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const [unavailableReason, setUnavailableReason] = useState('');
   const [savingUnavailable, setSavingUnavailable] = useState(false);
 
+  // Per-outlet Easy (24h single slot) vs Advance (shift-wise slots) reading mode
+  const [outletShiftModes, setOutletShiftModes] = useState<Record<string, OutletShiftModeSetting>>({});
+  const [showAllShiftSlots, setShowAllShiftSlots] = useState(false);
+  const [shiftModeModalOpen, setShiftModeModalOpen] = useState(false);
+  const [creating24hTemplate, setCreating24hTemplate] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchOutletShiftModes()
+      .then((res) => {
+        if (active) setOutletShiftModes(res.settings);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedOutletId]);
+
+  useEffect(() => {
+    setShowAllShiftSlots(false);
+  }, [selectedOutletId, businessDate]);
+
   // Bulk save states
   const [savingAllTanks, setSavingAllTanks] = useState<boolean>(false);
   const [savingAllNozzles, setSavingAllNozzles] = useState<boolean>(false);
@@ -354,9 +405,37 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const [nozzleDrafts, setNozzleDrafts] = useState<Record<string, NozzleDraftRow>>({});
   const [pendingTestingConfirm, setPendingTestingConfirm] =
     useState<PendingTestingConfirmationState | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ReceiptConfirmConfig | null>(null);
+  const [quickToast, setQuickToast] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  // Refs for keyboard Enter/Tab navigation
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const showQuickToast = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
+    setQuickToast({ text, tone });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setQuickToast(null), 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Allow Escape key to dismiss secondary dialogs cleanly
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pendingTestingConfirm) {
+        setPendingTestingConfirm(null);
+      } else if (unavailableNozzle && !savingUnavailable) {
+        setUnavailableNozzle(null);
+      } else if (adminEmptyCloseOpen && !closingShiftBusy) {
+        setAdminEmptyCloseOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingTestingConfirm, unavailableNozzle, savingUnavailable, adminEmptyCloseOpen, closingShiftBusy]);
 
   const hydrateDraftsFromWorkspaces = useCallback((shifts: DailyOperationsShiftWorkspace[]) => {
     const nextTankDrafts: Record<string, TankDraftRow> = {};
@@ -476,13 +555,60 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const navigationBusy = loading || savingAllTanks || savingAllNozzles || openingShift || closingShiftBusy || runningReconciliation || savingUnavailable || !!pendingTestingConfirm || !!unavailableNozzle || adminEmptyCloseOpen;
   const followTask = (page: WorkbenchPage) => {
     if (!activeWorkspace || navigationBusy) return;
-    if(hasUnsaved && !window.confirm('Some entries or notes are unsaved. Leave this workspace without saving them?')) return;
-    remember(toWorkbenchSelection(activeWorkspace.shift));
-    navigate(page);
+    const go = () => {
+      remember(toWorkbenchSelection(activeWorkspace.shift));
+      navigate(page);
+    };
+    if (hasUnsaved) {
+      setConfirmDialog({
+        title: 'Leave without saving?',
+        description: 'Some readings or notes on this screen are not saved yet. If you leave now, those unsaved edits will be lost.',
+        confirmLabel: 'Leave page',
+        tone: 'danger',
+        onConfirm: () => { setConfirmDialog(null); go(); },
+      });
+      return;
+    }
+    go();
   };
   const handleWorkbenchOutletChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    if (navigationBusy || (hasUnsaved && !window.confirm('Unsaved entries may be lost. Change outlet?'))) return;
-    setSelectedOutletId(e.target.value);
+    if (navigationBusy) return;
+    const nextOutletId = e.target.value;
+    if (hasUnsaved) {
+      setConfirmDialog({
+        title: 'Switch outlet without saving?',
+        description: 'Some readings or notes are not saved yet. Switching outlets will discard those unsaved changes.',
+        confirmLabel: 'Switch outlet',
+        tone: 'danger',
+        onConfirm: () => { setConfirmDialog(null); setSelectedOutletId(nextOutletId); },
+      });
+      return;
+    }
+    setSelectedOutletId(nextOutletId);
+  };
+  const requestDateChange = (date: string) => {
+    if (!date || navigationBusy || date === businessDate) return;
+    const apply = () => {
+      scopeRef.current = { outletId: selectedOutletId, date };
+      requests.current++;
+      initialSelection.current = null;
+      setBootstrap(null);
+      setDailySummary(null);
+      setActiveShiftId('');
+      setBusinessDate(date);
+      remember({ outletId: selectedOutletId, businessDate: date, shiftId: null });
+    };
+    if (hasUnsaved) {
+      setConfirmDialog({
+        title: 'Change date without saving?',
+        description: 'Some readings or notes are not saved yet. Changing the business date will discard those unsaved edits.',
+        confirmLabel: 'Change date',
+        tone: 'danger',
+        onConfirm: () => { setConfirmDialog(null); apply(); },
+      });
+      return;
+    }
+    apply();
   };
   const isShiftReadOnly =
     !activeWorkspace ||
@@ -490,15 +616,42 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
 
   const verifiedOpeningWorkspace = bootstrap?.outletId === selectedOutletId && bootstrap.businessDate === businessDate ? bootstrap : null;
   const openingChoices = verifiedOpeningWorkspace ? shiftOpeningChoices(verifiedOpeningWorkspace.shiftTemplates, verifiedOpeningWorkspace.shifts) : [];
-  const selectedOpeningChoice = openingChoices.find(c => c.template.id === selectedTemplateId && c.canOpen);
+  const activeOutletShiftMode = getEffectiveOutletMode(outletShiftModes, selectedOutletId);
+  const preferredFullDayTemplateId = selectedOutletId ? (outletShiftModes[selectedOutletId]?.fullDayTemplateId ?? null) : null;
+  const modeSelection = selectChoicesForMode(
+    openingChoices,
+    activeOutletShiftMode,
+    preferredFullDayTemplateId,
+    showAllShiftSlots
+  );
+  const visibleOpeningChoices = modeSelection.visibleChoices;
+  const effectiveSelectedTemplateId =
+    selectedTemplateId ||
+    (activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice?.canOpen
+      ? modeSelection.fullDayChoice.template.id
+      : '');
+  const selectedOpeningChoice = openingChoices.find(c => c.template.id === effectiveSelectedTemplateId && c.canOpen);
   const activeReadingShift = verifiedOpeningWorkspace?.shifts.find(ws => ws.shift.status === 'OPEN' || ws.shift.status === 'CLOSING');
 
-  const handleOpenShift = async () => {
-    if (!canOpenShift || !selectedOutletId || !businessDate || !selectedOpeningChoice || navigationBusy || openingShiftRef.current) return;
-    const { template, overlaps } = selectedOpeningChoice;
-    if (overlaps.length && !window.confirm(
-      `Warning: ${template.code} — ${template.name} (${template.startTime}–${template.endTime}) overlaps recorded shift(s) on ${businessDate}: ${overlaps.map(ws=>ws.shiftTemplateCode+' — '+ws.shiftTemplateName).join(', ')}. Open only if this is an actual separate shift, not a duplicate or a correction. Continue?`
-    )) return;
+  const handleQuickCreate24hTemplate = async () => {
+    if (creating24hTemplate || !canWriteShiftTemplates) return;
+    setCreating24hTemplate(true);
+    setPageError(null);
+    setActionSuccess(null);
+    try {
+      const created = await createFullDay24hTemplate();
+      setActionSuccess(`Created "${created.name}" (${created.startTime}–${created.endTime}). Ready for 24-hour daily readings.`);
+      showQuickToast('24-hour template ready');
+      await loadBootstrap(selectedOutletId, businessDate, false);
+    } catch (err: any) {
+      setPageError(err?.message || 'Could not create 24-hour shift template.');
+    } finally {
+      setCreating24hTemplate(false);
+    }
+  };
+
+  const executeOpenShift = async (template: { id: string; code: string; name: string }) => {
+    if (openingShiftRef.current) return;
     openingShiftRef.current = true;
     setOpeningShift(true);
     setPageError(null);
@@ -520,7 +673,9 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       }
       setNewShiftNotes('');
       setSelectedTemplateId('');
-      setActionSuccess(`${template.name} (${template.code}) opened with active tank and nozzle snapshots.`);
+      const msg = `${template.name} (${template.code}) opened! You can now enter tank dips and nozzle meters.`;
+      setActionSuccess(msg);
+      showQuickToast('Shift opened');
       initialSelection.current = null;
       await loadBootstrap(outletId, date, false);
     } catch (err: any) {
@@ -529,6 +684,25 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       openingShiftRef.current = false;
       if (mounted.current) setOpeningShift(false);
     }
+  };
+
+  const handleOpenShift = async () => {
+    if (!canOpenShift || !selectedOutletId || !businessDate || !selectedOpeningChoice || navigationBusy || openingShiftRef.current) return;
+    const { template, overlaps } = selectedOpeningChoice;
+    if (overlaps.length) {
+      setConfirmDialog({
+        title: 'Open overlapping shift?',
+        description: `${template.code} — ${template.name} (${template.startTime}–${template.endTime}) overlaps recorded shift(s) on ${businessDate}: ${overlaps.map(ws => ws.shiftTemplateCode + ' — ' + ws.shiftTemplateName).join(', ')}. Only open this if it is a genuinely separate shift.`,
+        confirmLabel: 'Yes, open shift',
+        tone: 'primary',
+        onConfirm: async () => {
+          setConfirmDialog(null);
+          await executeOpenShift(template);
+        },
+      });
+      return;
+    }
+    await executeOpenShift(template);
   };
 
   // The old Shift Operations screen allowed operators to mark a nozzle unavailable.
@@ -661,6 +835,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       ...prev,
       [key]: { ...prev[key], saveStatus: 'SAVED', errorMessage: null },
     }));
+    showQuickToast(`Tank #${tankRow.tankNumber} saved`);
     await revalidateSummaryInBackground();
   };
 
@@ -759,7 +934,42 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     });
 
     setActionSuccess(`Saved ${savedReadings.length} tank dip reading(s) via server calibration.`);
+    showQuickToast(`Saved ${savedReadings.length} tank dip(s)`);
     await revalidateSummaryInBackground();
+  };
+
+  const handleFillAllOpeningDipsFromPrev = () => {
+    if (!activeWorkspace || isShiftReadOnly) return;
+    const shiftId = activeWorkspace.shift.id;
+    let filled = 0;
+    setTankDrafts((prev) => {
+      const next = { ...prev };
+      for (const t of activeWorkspace.tanks) {
+        if (!t.hasCalibrationChart || t.openingReading || !t.suggestedOpeningDipMm) continue;
+        const k = `${shiftId}:${t.tankId}`;
+        const cur = next[k] || {
+          openingDipMm: '',
+          openingWaterDipMm: '0.000',
+          closingDipMm: '',
+          closingWaterDipMm: '0.000',
+          saveStatus: 'IDLE' as const,
+          errorMessage: null,
+        };
+        if (cur.openingDipMm !== t.suggestedOpeningDipMm) {
+          next[k] = {
+            ...cur,
+            openingDipMm: t.suggestedOpeningDipMm,
+            saveStatus: 'DIRTY',
+            errorMessage: null,
+          };
+          filled++;
+        }
+      }
+      return next;
+    });
+    if (filled > 0) {
+      showQuickToast(`Copied previous dip to ${filled} tank(s). Now tap Save!`);
+    }
   };
 
   // Update local nozzle row after successful save without reloading page
@@ -878,6 +1088,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         errorMessage: null,
       },
     }));
+    showQuickToast(`Nozzle #${nozzleRow.nozzleNumber} (${nozzleRow.productCode}) saved`);
     await revalidateSummaryInBackground();
   };
 
@@ -966,12 +1177,14 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     });
 
     setActionSuccess(`Saved ${savedReadings.length} nozzle meter reading(s) in batch.`);
+    showQuickToast(`Saved ${savedReadings.length} nozzle reading(s)`);
     await revalidateSummaryInBackground();
   };
 
   const handleConfirmAllNozzleTestingInShift = () => {
     if (!activeWorkspace || isShiftReadOnly) return;
     const shiftId = activeWorkspace.shift.id;
+    let count = 0;
     setNozzleDrafts((prev) => {
       const next = { ...prev };
       for (const n of activeWorkspace.nozzles) {
@@ -981,10 +1194,33 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
           next[k] || createInitialNozzleDraftRow(n, activeWorkspace.shift.status);
         if (requiresNozzleTestingConfirmation(current, n)) {
           next[k] = confirmNozzleDraftTesting(current);
+          count++;
         }
       }
       return next;
     });
+    if (count > 0) showQuickToast(`5 L testing confirmed on ${count} nozzle(s)`);
+  };
+
+  const handleSetAllNozzleTestingZero = () => {
+    if (!activeWorkspace || isShiftReadOnly) return;
+    const shiftId = activeWorkspace.shift.id;
+    let count = 0;
+    setNozzleDrafts((prev) => {
+      const next = { ...prev };
+      for (const n of activeWorkspace.nozzles) {
+        if (n.unavailability || n.reading) continue;
+        const k = `${shiftId}:${n.nozzleId}`;
+        const current =
+          next[k] || createInitialNozzleDraftRow(n, activeWorkspace.shift.status);
+        if (current.testingQuantity.trim() !== ZERO_NOZZLE_TESTING_QUANTITY_LITRES) {
+          next[k] = updateNozzleDraftTestingQuantity(current, ZERO_NOZZLE_TESTING_QUANTITY_LITRES);
+          count++;
+        }
+      }
+      return next;
+    });
+    if (count > 0) showQuickToast(`Set testing to 0 L on ${count} nozzle(s)`);
   };
 
   const handleConfirmPendingTestingAndSave = async () => {
@@ -1086,29 +1322,39 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         !hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
     const deferReceipts=summary?.deferredReceiptClosureAvailable===true;
     const cngPending=activeWorkspace.shift.cngOperations?.status==='PENDING'&&activeWorkspace.shift.cngOperations.supplyMode!=='LEGACY_MFM';
-    if (!window.confirm((deferReceipts?'Close daily readings? Tank/nozzle readings will lock. Receipt documentation is independent; finance and final stock review may remain pending. Next shift can open.':'Close operational shift? Saved tank/nozzle/receipt/stock entries will be locked. The accounts team can enter and finalize real collections later.')+(cngPending?' CNG readings remain separately pending; finance cannot finalize until they are complete.':''))) return;
-    setClosingShiftBusy(true);
-    setPageError(null);
-    setActionSuccess(null);
-    try {
-      const res = await apiFetch(`/api/v1/shifts/${activeWorkspace.shift.id}/close-operations`, {
-        method: 'POST', body: JSON.stringify({confirm: true,deferReceipts}),
-      });
-      if (!res.success) {
-        // Refresh authoritative status first: loadBootstrap clears pageError on entry.
-        // Preserve the rejection reason so the operator knows what needs correction.
-        const guidance = getShiftCloseErrorGuidance(res.error);
-        await loadBootstrap(selectedOutletId, businessDate, true);
-        if (mounted.current && scopeRef.current.outletId === selectedOutletId && scopeRef.current.date === businessDate) {
-          setPageError(guidance);
-        }
-        return;
-      }
-      await loadBootstrap(selectedOutletId, businessDate, true);
-      setActionSuccess(deferReceipts?'Daily readings closed. Next shift can open; receipt documentation and final stock review remain separate.':'Operational shift closed. Fuel records are locked, financial reconciliation is pending, and the next shift can open.');
-    } catch {
-      setPageError('Operational closure outcome is uncertain. Refresh saved shift status before retrying.');
-    } finally {setClosingShiftBusy(false);}
+    const description=(deferReceipts?'Close daily readings? Tank and nozzle readings will lock. Fuel receipts are handled separately, and finance/final stock review can stay pending. The next shift can open right after.':'Close operational shift? Saved tank, nozzle, receipt and stock entries will lock. Accounts can finalize collections later.')+(cngPending?' Note: CNG readings are still pending, so finance cannot finalize until CNG is done.':'');
+    setConfirmDialog({
+      title: deferReceipts ? 'Close Daily Readings?' : 'Close Operational Shift?',
+      description,
+      confirmLabel: deferReceipts ? 'Yes, Close Readings' : 'Yes, Close Shift',
+      tone: 'emerald',
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        setClosingShiftBusy(true);
+        setPageError(null);
+        setActionSuccess(null);
+        try {
+          const res = await apiFetch(`/api/v1/shifts/${activeWorkspace.shift.id}/close-operations`, {
+            method: 'POST', body: JSON.stringify({confirm: true,deferReceipts}),
+          });
+          if (!res.success) {
+            // Refresh authoritative status first: loadBootstrap clears pageError on entry.
+            // Preserve the rejection reason so the operator knows what needs correction.
+            const guidance = getShiftCloseErrorGuidance(res.error);
+            await loadBootstrap(selectedOutletId, businessDate, true);
+            if (mounted.current && scopeRef.current.outletId === selectedOutletId && scopeRef.current.date === businessDate) {
+              setPageError(guidance);
+            }
+            return;
+          }
+          await loadBootstrap(selectedOutletId, businessDate, true);
+          showQuickToast(deferReceipts ? 'Daily readings closed' : 'Shift closed');
+          setActionSuccess(deferReceipts?'Daily readings closed. Next shift can open; receipt documentation and final stock review remain separate.':'Operational shift closed. Fuel records are locked, financial reconciliation is pending, and the next shift can open.');
+        } catch {
+          setPageError('Operational closure outcome is uncertain. Refresh saved shift status before retrying.');
+        } finally {setClosingShiftBusy(false);}
+      },
+    });
   };
 
   const handleCloseShift = async () => {
@@ -1165,16 +1411,12 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
 
   const handleKeyDownOnInput = (
     e: React.KeyboardEvent<HTMLInputElement>,
-    idx: number,
+    containerSelector: string,
     onEnterSave?: () => void
   ) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      const nextInput = inputRefs.current[idx + 1];
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.select();
-      }
+      focusNextEnabledInput(e, containerSelector);
       if (onEnterSave) {
         onEnterSave();
       }
@@ -1210,12 +1452,30 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     }
   };
 
-  let inputRefCounter = 0;
-  const registerInputRef = (el: HTMLInputElement | null) => {
-    const idx = inputRefCounter++;
-    inputRefs.current[idx] = el;
-    return idx;
-  };
+  const pendingCloseSummary = activeWorkspace
+    ? getPendingReadingsSummary(activeWorkspace.tanks, activeWorkspace.nozzles)
+    : null;
+  const hasAnyTankPrevToCopy = Boolean(
+    activeWorkspace &&
+      !isShiftReadOnly &&
+      activeWorkspace.tanks.some((t) => {
+        if (!t.hasCalibrationChart || t.openingReading || !t.suggestedOpeningDipMm) return false;
+        const d = tankDrafts[`${activeWorkspace.shift.id}:${t.tankId}`];
+        return !d || d.openingDipMm !== t.suggestedOpeningDipMm;
+      })
+  );
+  const hasAnyUnsetZeroTesting = Boolean(
+    activeWorkspace &&
+      !isShiftReadOnly &&
+      activeWorkspace.nozzles.some((n) => {
+        if (n.unavailability || n.reading) return false;
+        const d = nozzleDrafts[`${activeWorkspace.shift.id}:${n.nozzleId}`];
+        const qty = d ? d.testingQuantity.trim() : DEFAULT_NOZZLE_TESTING_QUANTITY_LITRES;
+        return qty !== ZERO_NOZZLE_TESTING_QUANTITY_LITRES;
+      })
+  );
+  const todayIso = getLocalTodayIso();
+  const yesterdayIso = getOffsetLocalDateIso(-1);
 
   const summary = dailySummary?.outletId===selectedOutletId && dailySummary.businessDate===businessDate ? dailySummary : null;
   const independentWorkflow=summary?.independentReceiptWorkflow===true;
@@ -1286,9 +1546,21 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const openReceiptWork=()=>{
     if(navigationBusy)return;
     if(activeWorkspace){followTask('independent-fuel-receipts');return;}
-    if(hasUnsaved&&!window.confirm('Some entries or notes are unsaved. Leave this workspace without saving them?'))return;
-    remember({outletId:selectedOutletId,businessDate,shiftId:null});
-    navigate('independent-fuel-receipts');
+    const go=()=>{
+      remember({outletId:selectedOutletId,businessDate,shiftId:null});
+      navigate('independent-fuel-receipts');
+    };
+    if(hasUnsaved){
+      setConfirmDialog({
+        title: 'Leave without saving?',
+        description: 'Some entries or notes are unsaved. Leave this workspace without saving them?',
+        confirmLabel: 'Leave page',
+        tone: 'danger',
+        onConfirm: () => { setConfirmDialog(null); go(); },
+      });
+      return;
+    }
+    go();
   };
   const statusCards=summary&&receiptStatus ? [
     {label:'Daily readings',status:operationalShiftClosure(summary),description:summary.shiftsCount+' recorded · '+openCount+' open. Closed daily readings are locked.',icon:Lock,color:'indigo',testId:'daily-readings-status'},
@@ -1349,17 +1621,47 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
 
             {/* Business Date */}
             <div className="dc-control-date flex flex-col">
-              <label htmlFor="daily-business-date" className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
-                Business Date
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="daily-business-date" className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Business Date
+                </label>
+                <span className="text-[11px] font-medium text-slate-500">{formatShortFriendlyDate(businessDate)}</span>
+              </div>
               <div className="relative">
                 <input
                   id="daily-business-date"
                   type="date"
+                  disabled={navigationBusy}
                   value={businessDate}
-                  onChange={(e) => { if(navigationBusy || (hasUnsaved && !window.confirm('Unsaved entries or notes may be lost. Change business date?'))) return; const date=e.target.value; if(!date)return; scopeRef.current={outletId:selectedOutletId,date}; requests.current++; initialSelection.current=null; setBootstrap(null); setDailySummary(null); setActiveShiftId(''); setBusinessDate(date); remember({outletId:selectedOutletId,businessDate:date,shiftId:null}); }}
+                  onChange={(e) => requestDateChange(e.target.value)}
                   className="h-9 pl-3 pr-3 rounded-lg border border-slate-300 bg-white text-sm font-mono font-medium text-slate-900 caret-slate-900 focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
+              </div>
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={navigationBusy || businessDate === yesterdayIso}
+                  onClick={() => requestDateChange(yesterdayIso)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap disabled:cursor-not-allowed ${
+                    businessDate === yesterdayIso
+                      ? 'border-[#17365D] bg-[#17365D] text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50'
+                  }`}
+                >
+                  Yesterday
+                </button>
+                <button
+                  type="button"
+                  disabled={navigationBusy || businessDate === todayIso}
+                  onClick={() => requestDateChange(todayIso)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap disabled:cursor-not-allowed ${
+                    businessDate === todayIso
+                      ? 'border-[#17365D] bg-[#17365D] text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50'
+                  }`}
+                >
+                  Today
+                </button>
               </div>
             </div>
 
@@ -1418,22 +1720,75 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
           <div className="dc-hero-grid">
             <section aria-label="Shift opening workspace" className="dc-hero">
               <div className="dc-hero-content">
-                <div className="dc-hero-tag"><CalendarDays size={14} aria-hidden="true"/> {businessDate} · {summary.shiftsCount} recorded shift{summary.shiftsCount!==1?'s':''}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="dc-hero-tag"><CalendarDays size={14} aria-hidden="true"/> {businessDate} · {summary.shiftsCount} recorded shift{summary.shiftsCount!==1?'s':''}</div>
+                  <div className="dc-hero-tag" data-testid="outlet-shift-mode-label">
+                    <Clock size={13} aria-hidden="true"/> {getShiftModeShortLabel(activeOutletShiftMode)}
+                  </div>
+                  {canManageShiftModes && (
+                    <button
+                      type="button"
+                      onClick={() => setShiftModeModalOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+                    >
+                      <SlidersHorizontal size={12} aria-hidden="true"/>
+                      Change mode
+                    </button>
+                  )}
+                </div>
                 <div className="dc-hero-title">
                   <div>
-                    <h2>{summary.shiftsCount===0?'Start daily operations':allOperationallyClosed?(receiptStatus?.overall==='PENDING'?'Daily readings closed · final closure pending':'Recorded shifts closed'):'Daily shift workspace'}</h2>
+                    <h2>{summary.shiftsCount===0?(activeOutletShiftMode==='EASY_24H'?'Start 24-hour daily reading':'Start daily operations'):allOperationallyClosed?(receiptStatus?.overall==='PENDING'?'Daily readings closed · final closure pending':'Recorded shifts closed'):'Daily shift workspace'}</h2>
                     <p>{selectedOutlet?.name || 'Selected outlet'} · RO {selectedOutlet?.roCode || '—'}{openCount>0?' · '+openCount+' shift(s) open':''}</p>
                   </div>
                   <div className="dc-hero-art" aria-hidden="true"><Fuel size={68} strokeWidth={1.4}/></div>
                 </div>
                 {canOpenShift && verifiedOpeningWorkspace && openingChoices.length > 0 ? (
                   <div className="dc-shift-form">
-                    <h3 className="dc-shift-choice-title">{verifiedOpeningWorkspace.shifts.length ? 'Open a different shift' : 'Open a new shift'}</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="dc-shift-choice-title">
+                        {activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice
+                          ? (verifiedOpeningWorkspace.shifts.length ? 'Full-Day 24-Hour Reading' : 'Open today’s 24-hour reading')
+                          : (verifiedOpeningWorkspace.shifts.length ? 'Open a different shift' : 'Open a new shift')}
+                      </h3>
+                      {activeOutletShiftMode === 'EASY_24H' && modeSelection.fullDayChoice && openingChoices.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllShiftSlots((prev) => !prev)}
+                          className="text-[11px] font-semibold text-amber-200 underline underline-offset-2 hover:text-white"
+                        >
+                          {showAllShiftSlots ? 'Back to Easy 24-hour slot' : 'Need shift-wise slots? Show all shifts'}
+                        </button>
+                      )}
+                    </div>
                     <p className="dc-shift-choice-guidance">{activeReadingShift
-                      ? 'Close the active daily readings first. Receipt approval and finance remain separate.'
-                      : 'Choose the actual shift for this business date. Recorded shifts cannot be opened again.'}</p>
+                      ? 'Step 1: Finish and close the open shift below before starting the next reading.'
+                      : activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice
+                        ? 'Easy Mode is active: enter all tank dips and nozzle totalizers once for the full 24-hour day. Press the orange button to start.'
+                        : 'Tap a shift card below (e.g. Morning), then press the orange Open Shift button.'}</p>
+
+                    {activeOutletShiftMode === 'EASY_24H' && modeSelection.missingFullDayTemplate && (
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
+                        <span className="flex items-center gap-2 font-medium">
+                          <AlertTriangle size={15} className="shrink-0 text-amber-700" aria-hidden="true"/>
+                          Easy Mode (24-Hour Slot) is enabled for this pump, but no 24-hour template exists yet. Showing all available shifts below.
+                        </span>
+                        {canWriteShiftTemplates && (
+                          <button
+                            type="button"
+                            disabled={creating24hTemplate}
+                            onClick={handleQuickCreate24hTemplate}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#C45E15] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#A64E11] disabled:opacity-60"
+                          >
+                            <Plus size={13} aria-hidden="true"/>
+                            {creating24hTemplate ? 'Creating…' : 'Create 24-Hour Template'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     <div role="group" aria-label="Choose shift to open" className="dc-shift-choice-grid">
-                      {openingChoices.map(({template, existing, overlaps, canOpen}) => (
+                      {visibleOpeningChoices.map(({template, existing, overlaps, canOpen}) => (
                         <button type="button" key={template.id}
                           aria-pressed={selectedOpeningChoice?.template.id === template.id}
                           disabled={navigationBusy || !canOpen}
@@ -1442,17 +1797,19 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                           onClick={() => setSelectedTemplateId(template.id)}>
                           <strong>{template.name}</strong>
                           <span>{template.code} · {template.startTime}–{template.endTime}</span>
-                          <small>{existing ? (existing.shift.status === 'OPEN' || existing.shift.status === 'CLOSING' ? 'Already open' : 'Already recorded')
-                            : activeReadingShift ? 'Waiting for readings closure'
-                            : overlaps.length ? 'Overlapping recorded shift' : 'Available to open'}</small>
+                          <small>{existing ? (existing.shift.status === 'OPEN' || existing.shift.status === 'CLOSING' ? 'Already open' : 'Already done')
+                            : activeReadingShift ? 'Close current shift first'
+                            : overlaps.length ? 'Overlaps another shift'
+                            : selectedOpeningChoice?.template.id === template.id ? 'Selected — press button below'
+                            : 'Tap to select'}</small>
                         </button>
                       ))}
                     </div>
                     {selectedOpeningChoice?.overlaps.length ? <p role="alert" className="dc-shift-overlap-warning"><AlertTriangle size={15} aria-hidden="true"/> This schedule overlaps {selectedOpeningChoice.overlaps.map(ws=>ws.shiftTemplateCode+' — '+ws.shiftTemplateName).join(', ')}. Confirm only if it is a separate actual shift.</p> : null}
                     <div className="dc-shift-open-action">
-                      <span>{selectedOpeningChoice ? `Selected: ${selectedOpeningChoice.template.code} · ${selectedOpeningChoice.template.name}` : 'Select a shift above to continue.'}</span>
+                      <span>{selectedOpeningChoice ? `Ready to open: ${selectedOpeningChoice.template.name} (${selectedOpeningChoice.template.code})` : 'Tap one of the shift boxes above first.'}</span>
                       <button type="button" onClick={handleOpenShift} disabled={navigationBusy || !selectedOpeningChoice} className="dc-primary-action">
-                        <Plus size={17} aria-hidden="true"/>{openingShift ? 'Opening...' : 'Open Shift'}
+                        <Plus size={17} aria-hidden="true"/>{openingShift ? 'Opening...' : (activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice ? 'Open Full-Day Reading' : 'Open Shift')}
                       </button>
                     </div>
                     <details className="dc-shift-notes">
@@ -1676,6 +2033,58 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                 </div>
               )}
               </div>
+              {activeWorkspace && activeWorkspace.shift.status === 'OPEN' && pendingCloseSummary && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-700">
+                    <span className="font-bold text-[#17365D]">Quick checklist:</span>
+                    <button
+                      type="button"
+                      onClick={() => document.getElementById('daily-tank-readings')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold transition-colors whitespace-nowrap ${
+                        pendingCloseSummary.tankOpeningMissing === 0 && pendingCloseSummary.tankClosingMissing === 0
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {pendingCloseSummary.tankOpeningMissing === 0 && pendingCloseSummary.tankClosingMissing === 0 ? (
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      1. Tank dips{' '}
+                      {pendingCloseSummary.tankOpeningMissing === 0 && pendingCloseSummary.tankClosingMissing === 0
+                        ? 'done'
+                        : `(${pendingCloseSummary.tankOpeningMissing + pendingCloseSummary.tankClosingMissing} left)`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => document.getElementById('daily-nozzle-readings')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold transition-colors whitespace-nowrap ${
+                        pendingCloseSummary.nozzleMissing === 0
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {pendingCloseSummary.nozzleMissing === 0 ? (
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      2. Nozzle meters{' '}
+                      {pendingCloseSummary.nozzleMissing === 0
+                        ? 'done'
+                        : `(${pendingCloseSummary.nozzleMissing} left)`}
+                    </button>
+                    <span className="text-slate-600">
+                      {hasUnsaved
+                        ? 'You have unsaved edits — press Save before closing.'
+                        : pendingCloseSummary.totalMissing === 0 && pendingCloseSummary.noCalibrationCount === 0
+                        ? 'All readings saved! Ready to close.'
+                        : `Still needed: ${pendingCloseSummary.labels.join(', ')}.`}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           ) : loading ? <p role="status" className="dc-panel p-4 text-sm text-slate-600">Loading saved shifts…</p> : !summary ? (
             <div className="dc-panel dc-empty"><Fuel size={27} aria-hidden="true"/><div><h3>Saved shift details unavailable</h3><p>Check the selected outlet and date, or refresh the workspace.</p></div></div>
@@ -1738,15 +2147,26 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                   </div>
 
                   {!isShiftReadOnly && (
-                    <button
-                      type="button"
-                      onClick={handleSaveAllTanks}
-                      disabled={savingAllTanks}
-                      className="h-9 px-4 rounded-lg bg-[#003366] hover:bg-[#002244] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      {savingAllTanks ? 'Saving All Tank Dips...' : 'Save All Tank Dips'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasAnyTankPrevToCopy && (
+                        <button
+                          type="button"
+                          onClick={handleFillAllOpeningDipsFromPrev}
+                          className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#17365D] text-xs font-semibold whitespace-nowrap"
+                        >
+                          Use prev for all openings
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleSaveAllTanks}
+                        disabled={savingAllTanks}
+                        className="h-9 px-4 rounded-lg bg-[#003366] hover:bg-[#002244] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {savingAllTanks ? 'Saving All Tank Dips...' : 'Save All Tank Dips'}
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -1808,9 +2228,6 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                 {/* Opening Dip */}
                                 <td className="py-2.5 px-3">
                                   <input
-                                    ref={(el) => {
-                                      registerInputRef(el);
-                                    }}
                                     type="text"
                                     inputMode="decimal"
                                     disabled={isShiftReadOnly}
@@ -1827,12 +2244,31 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                         },
                                       }))
                                     }
-                                    onKeyDown={(e) => handleKeyDownOnInput(e, inputRefCounter - 1)}
+                                    onKeyDown={(e) => handleKeyDownOnInput(e, '#daily-tank-readings')}
                                     className="w-28 h-8 px-2 rounded border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                   />
                                   {tank.suggestedOpeningDipMm && !tank.openingReading && (
-                                    <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                                      Prev: {tank.suggestedOpeningDipMm} mm
+                                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 font-mono">
+                                      <span>Prev: {tank.suggestedOpeningDipMm} mm</span>
+                                      {!isShiftReadOnly && draft.openingDipMm !== tank.suggestedOpeningDipMm && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setTankDrafts((prev) => ({
+                                              ...prev,
+                                              [key]: {
+                                                ...draft,
+                                                openingDipMm: tank.suggestedOpeningDipMm || '',
+                                                saveStatus: 'DIRTY',
+                                                errorMessage: null,
+                                              },
+                                            }))
+                                          }
+                                          className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#17365D] hover:bg-slate-100"
+                                        >
+                                          Use prev
+                                        </button>
+                                      )}
                                     </div>
                                   )}
                                 </td>
@@ -1840,9 +2276,6 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                 {/* Opening Water Dip */}
                                 <td className="py-2.5 px-3">
                                   <input
-                                    ref={(el) => {
-                                      registerInputRef(el);
-                                    }}
                                     type="text"
                                     inputMode="decimal"
                                     disabled={isShiftReadOnly}
@@ -1858,9 +2291,28 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                         },
                                       }))
                                     }
-                                    onKeyDown={(e) => handleKeyDownOnInput(e, inputRefCounter - 1)}
+                                    onKeyDown={(e) => handleKeyDownOnInput(e, '#daily-tank-readings')}
                                     className="w-24 h-8 px-2 rounded border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                   />
+                                  {!isShiftReadOnly && draft.openingWaterDipMm.trim() !== '0.000' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setTankDrafts((prev) => ({
+                                          ...prev,
+                                          [key]: {
+                                            ...draft,
+                                            openingWaterDipMm: '0.000',
+                                            saveStatus: 'DIRTY',
+                                            errorMessage: null,
+                                          },
+                                        }))
+                                      }
+                                      className="mt-1 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                                    >
+                                      0 (no water)
+                                    </button>
+                                  )}
                                 </td>
 
                                 {/* Opening Calculated Volume */}
@@ -1883,9 +2335,6 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                 {/* Closing Dip */}
                                 <td className="py-2.5 px-3">
                                   <input
-                                    ref={(el) => {
-                                      registerInputRef(el);
-                                    }}
                                     type="text"
                                     inputMode="decimal"
                                     disabled={isShiftReadOnly}
@@ -1902,7 +2351,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                         },
                                       }))
                                     }
-                                    onKeyDown={(e) => handleKeyDownOnInput(e, inputRefCounter - 1)}
+                                    onKeyDown={(e) => handleKeyDownOnInput(e, '#daily-tank-readings')}
                                     className="w-28 h-8 px-2 rounded border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                   />
                                 </td>
@@ -1910,9 +2359,6 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                 {/* Closing Water Dip */}
                                 <td className="py-2.5 px-3">
                                   <input
-                                    ref={(el) => {
-                                      registerInputRef(el);
-                                    }}
                                     type="text"
                                     inputMode="decimal"
                                     disabled={isShiftReadOnly}
@@ -1929,12 +2375,31 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                       }))
                                     }
                                     onKeyDown={(e) =>
-                                      handleKeyDownOnInput(e, inputRefCounter - 1, () =>
+                                      handleKeyDownOnInput(e, '#daily-tank-readings', () =>
                                         handleSaveSingleTankRow(tank)
                                       )
                                     }
                                     className="w-24 h-8 px-2 rounded border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                   />
+                                  {!isShiftReadOnly && draft.closingWaterDipMm.trim() !== '0.000' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setTankDrafts((prev) => ({
+                                          ...prev,
+                                          [key]: {
+                                            ...draft,
+                                            closingWaterDipMm: '0.000',
+                                            saveStatus: 'DIRTY',
+                                            errorMessage: null,
+                                          },
+                                        }))
+                                      }
+                                      className="mt-1 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                                    >
+                                      0 (no water)
+                                    </button>
+                                  )}
                                 </td>
 
                                 {/* Closing Calculated Volume */}
@@ -1966,10 +2431,14 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                 </span>
                               ) : draft.saveStatus === 'ERROR' ? (
                                 <span
-                                  className="text-xs font-semibold text-red-700"
+                                  className="block max-w-[180px] text-xs font-semibold leading-snug text-red-700"
                                   title={draft.errorMessage || ''}
                                 >
                                   {draft.errorMessage || 'Error'}
+                                </span>
+                              ) : draft.saveStatus === 'DIRTY' ? (
+                                <span className="text-xs font-semibold text-amber-700">
+                                  Unsaved
                                 </span>
                               ) : tank.openingReading && tank.closingReading ? (
                                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
@@ -1991,9 +2460,17 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                   type="button"
                                   onClick={() => handleSaveSingleTankRow(tank)}
                                   disabled={draft.saveStatus === 'SAVING'}
-                                  className="h-7 px-2.5 rounded bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                                  className={`h-8 px-3 rounded-md text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap transition-colors ${
+                                    draft.saveStatus === 'DIRTY' || draft.saveStatus === 'ERROR'
+                                      ? 'bg-[#C45E15] hover:bg-[#a94e0e]'
+                                      : 'bg-slate-800 hover:bg-slate-900'
+                                  }`}
                                 >
-                                  Save
+                                  {draft.saveStatus === 'SAVING'
+                                    ? 'Saving…'
+                                    : tank.openingReading || tank.closingReading
+                                    ? 'Update'
+                                    : 'Save'}
                                 </button>
                               )}
                             </td>
@@ -2027,6 +2504,16 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
 
                   {!isShiftReadOnly && (
                     <div className="flex flex-wrap items-center gap-2">
+                      {hasAnyUnsetZeroTesting && (
+                        <button
+                          type="button"
+                          onClick={handleSetAllNozzleTestingZero}
+                          className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap"
+                          title="Set testing to 0.000 L on all unsaved nozzles if no testing was done"
+                        >
+                          Set all 0 L test
+                        </button>
+                      )}
                       {activeWorkspace.nozzles.some((n) => {
                         const k = `${activeWorkspace.shift.id}:${n.nozzleId}`;
                         const d =
@@ -2038,7 +2525,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                           type="button"
                           data-testid="confirm-all-testing-btn"
                           onClick={handleConfirmAllNozzleTestingInShift}
-                          className="h-9 px-3 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5"
+                          className="h-9 px-3 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5 text-amber-700" />
                           Confirm All 5.000 L Testing
@@ -2048,7 +2535,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                         type="button"
                         onClick={() => handleSaveAllNozzles()}
                         disabled={savingAllNozzles}
-                        className="h-9 px-4 rounded-lg bg-[#003366] hover:bg-[#002244] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                        className="h-9 px-4 rounded-lg bg-[#003366] hover:bg-[#002244] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                       >
                         <Save className="w-3.5 h-3.5" />
                         {savingAllNozzles
@@ -2115,6 +2602,15 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                             draft.testingQuantity,
                             nozzle.reading
                           );
+                        const closingTooLow = isClosingLessThanOpening(
+                          draft.openingTotalizer,
+                          draft.closingTotalizer
+                        );
+                        const testingTooHigh = isTestingExceedingGross(
+                          draft.openingTotalizer,
+                          draft.closingTotalizer,
+                          draft.testingQuantity
+                        );
 
                         return (
                           <tr key={nozzle.nozzleId} data-dispenser-start={index > 0 && activeWorkspace.nozzles[index - 1].dispenserId !== nozzle.dispenserId} className="hover:bg-slate-50/80 align-top">
@@ -2139,9 +2635,6 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                             {/* Opening Totalizer + Continuity Variance Check */}
                             <td className="py-2.5 px-3">
                               <input
-                                ref={(el) => {
-                                  registerInputRef(el);
-                                }}
                                 type="text"
                                 inputMode="decimal"
                                 disabled={isShiftReadOnly || Boolean(nozzle.unavailability)}
@@ -2157,7 +2650,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                     },
                                   }))
                                 }
-                                onKeyDown={(e) => handleKeyDownOnInput(e, inputRefCounter - 1)}
+                                onKeyDown={(e) => handleKeyDownOnInput(e, '#daily-nozzle-readings')}
                                 className={`w-32 h-8 px-2 rounded border text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                   hasContinuityDiff
                                     ? 'border-amber-400 bg-amber-50/40'
@@ -2165,8 +2658,31 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                 }`}
                               />
                               {nozzle.suggestedOpeningTotalizerMilliunits !== null && (
-                                <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                                  Previous Closing: {nozzle.suggestedOpeningTotalizer}
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-500">
+                                  <span>Previous Closing: {nozzle.suggestedOpeningTotalizer}</span>
+                                  {!isShiftReadOnly &&
+                                    !nozzle.unavailability &&
+                                    hasContinuityDiff &&
+                                    nozzle.suggestedOpeningTotalizer && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setNozzleDrafts((prev) => ({
+                                            ...prev,
+                                            [key]: {
+                                              ...draft,
+                                              openingTotalizer: nozzle.suggestedOpeningTotalizer || '',
+                                              varianceReason: '',
+                                              saveStatus: 'DIRTY',
+                                              errorMessage: null,
+                                            },
+                                          }))
+                                        }
+                                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#17365D] hover:bg-slate-100"
+                                      >
+                                        Use prev
+                                      </button>
+                                    )}
                                 </div>
                               )}
                               {hasContinuityDiff && (
@@ -2193,6 +2709,30 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                     }
                                     className="w-full h-7 px-2 rounded border border-amber-300 bg-white text-xs text-slate-900 placeholder:text-slate-400 caret-slate-900 focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                   />
+                                  {!isShiftReadOnly && (
+                                    <div className="flex flex-wrap gap-1 pt-0.5">
+                                      {VARIANCE_REASON_PRESETS.map((preset) => (
+                                        <button
+                                          key={preset}
+                                          type="button"
+                                          onClick={() =>
+                                            setNozzleDrafts((prev) => ({
+                                              ...prev,
+                                              [key]: {
+                                                ...draft,
+                                                varianceReason: preset,
+                                                saveStatus: 'DIRTY',
+                                                errorMessage: null,
+                                              },
+                                            }))
+                                          }
+                                          className="rounded border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-amber-100"
+                                        >
+                                          {preset}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -2200,9 +2740,6 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                             {/* Closing Totalizer */}
                             <td className="py-2.5 px-3">
                               <input
-                                ref={(el) => {
-                                  registerInputRef(el);
-                                }}
                                 type="text"
                                 inputMode="decimal"
                                 disabled={isShiftReadOnly || Boolean(nozzle.unavailability)}
@@ -2219,17 +2756,21 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                     },
                                   }))
                                 }
-                                onKeyDown={(e) => handleKeyDownOnInput(e, inputRefCounter - 1)}
-                                className="w-32 h-8 px-2 rounded border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                                onKeyDown={(e) => handleKeyDownOnInput(e, '#daily-nozzle-readings')}
+                                className={`w-32 h-8 px-2 rounded border text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
+                                  closingTooLow ? 'border-red-400 bg-red-50' : 'border-slate-300 bg-white'
+                                }`}
                               />
+                              {closingTooLow && (
+                                <p className="mt-1 text-[10px] font-semibold text-red-700">
+                                  Must be ≥ Opening
+                                </p>
+                              )}
                             </td>
 
                             {/* Testing Quantity */}
                             <td className="py-2.5 px-3">
                               <input
-                                ref={(el) => {
-                                  registerInputRef(el);
-                                }}
                                 type="text"
                                 inputMode="decimal"
                                 disabled={isShiftReadOnly || Boolean(nozzle.unavailability)}
@@ -2241,12 +2782,19 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                   }))
                                 }
                                 onKeyDown={(e) =>
-                                  handleKeyDownOnInput(e, inputRefCounter - 1, () =>
+                                  handleKeyDownOnInput(e, '#daily-nozzle-readings', () =>
                                     handleSaveSingleNozzleRow(nozzle)
                                   )
                                 }
-                                className="w-24 h-8 px-2 rounded border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                                className={`w-24 h-8 px-2 rounded border text-slate-900 placeholder:text-slate-400 caret-slate-900 font-mono text-xs text-right focus:outline-none focus:ring-2 focus:ring-[#003366] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
+                                  testingTooHigh ? 'border-red-400 bg-red-50' : 'border-slate-300 bg-white'
+                                }`}
                               />
+                              {testingTooHigh && (
+                                <p className="mt-1 text-[10px] font-semibold text-red-700">
+                                  Exceeds gross sales
+                                </p>
+                              )}
                               {!isShiftReadOnly && !nozzle.unavailability && (
                                 <div className="mt-1 flex flex-wrap items-center gap-1">
                                   {needsTestingConfirmation ? (
@@ -2342,16 +2890,24 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                                   <button
                                     type="button"
                                     onClick={() => handleSaveSingleNozzleRow(nozzle)}
-                                    disabled={draft.saveStatus === 'SAVING'}
-                                    className="h-7 px-2.5 rounded bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                                    disabled={draft.saveStatus === 'SAVING' || closingTooLow || testingTooHigh}
+                                    className={`h-8 px-3 rounded-md text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap transition-colors ${
+                                      draft.saveStatus === 'DIRTY' || draft.saveStatus === 'ERROR'
+                                        ? 'bg-[#C45E15] hover:bg-[#a94e0e]'
+                                        : 'bg-slate-800 hover:bg-slate-900'
+                                    }`}
                                   >
-                                    Save
+                                    {draft.saveStatus === 'SAVING'
+                                      ? 'Saving…'
+                                      : nozzle.reading
+                                      ? 'Update'
+                                      : 'Save'}
                                   </button>
                                   {canRecordUnavailability && activeWorkspace.shift.status === 'OPEN' && !nozzle.reading && (
                                     <button
                                       type="button"
                                       onClick={() => { setUnavailableNozzle(nozzle); setUnavailableReason(''); }}
-                                      className="h-7 px-2.5 rounded border border-amber-400 bg-amber-50 text-amber-900 text-xs font-semibold"
+                                      className="h-8 px-2.5 rounded-md border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold whitespace-nowrap"
                                     >
                                       Mark Unavailable
                                     </button>
@@ -2809,6 +3365,22 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
             <p className="text-sm text-slate-700">
               Dispenser #{unavailableNozzle.dispenserNumber} · Nozzle #{unavailableNozzle.nozzleNumber} · {unavailableNozzle.productCode}
             </p>
+            <div className="flex flex-wrap gap-1.5">
+              {UNAVAILABLE_REASON_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setUnavailableReason(preset)}
+                  className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    unavailableReason === preset
+                      ? 'border-amber-600 bg-amber-100 text-amber-950'
+                      : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
             <label htmlFor="nozzle-unavailable-reason" className="block text-xs font-semibold text-slate-700">
               Reason (at least 3 characters)
             </label>
@@ -2913,6 +3485,39 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
           onResetCompleted={() => {setTankDrafts({});setNozzleDrafts({});return loadBootstrap(selectedOutletId, businessDate, false);}}
         /></div>
       </details>}
+
+      <ReceiptConfirmDialog
+        config={confirmDialog}
+        busy={closingShiftBusy || openingShift}
+        onClose={() => setConfirmDialog(null)}
+      />
+
+      {quickToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold shadow-lg ${
+            quickToast.tone === 'error'
+              ? 'border-red-300 bg-red-50 text-red-900'
+              : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+          }`}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{quickToast.text}</span>
+        </div>
+      )}
+
+      <ShiftModeAdminModal
+        open={shiftModeModalOpen}
+        onClose={() => setShiftModeModalOpen(false)}
+        outlets={outlets}
+        canCreateTemplate={canWriteShiftTemplates}
+        initialSettings={outletShiftModes}
+        onSettingsChanged={setOutletShiftModes}
+        onTemplateCreated={() => {
+          void loadBootstrap(selectedOutletId, businessDate, true);
+        }}
+      />
 
     </div>
   );

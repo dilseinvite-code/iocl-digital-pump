@@ -6,6 +6,7 @@ import { LoginPage } from './frontend/pages/LoginPage';
 const PublicFuelPage = lazy(() => import('./frontend/pages/PublicFuelPage').then(m => ({ default: m.PublicFuelPage })));
 import { DashboardShell } from './frontend/components/layout/DashboardShell';
 const DashboardPage = lazy(() => import('./frontend/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const NotificationsPage = lazy(() => import('./frontend/pages/NotificationsPage').then(m => ({ default: m.NotificationsPage })));
 const OutletsPage = lazy(() => import('./frontend/pages/OutletsPage').then(m => ({ default: m.OutletsPage })));
 const UsersPage = lazy(() => import('./frontend/pages/UsersPage').then(m => ({ default: m.UsersPage })));
 const ScopesPage = lazy(() => import('./frontend/pages/ScopesPage').then(m => ({ default: m.ScopesPage })));
@@ -35,6 +36,7 @@ import { PERMISSIONS } from './shared/constants';
 
 const ROUTE_TAB_MAP: Record<string, string> = {
   '/dashboard': 'dashboard',
+  '/notifications': 'notifications',
   '/daily-operations': 'daily-ops',
   '/business-date-progress': 'date-progress',
   '/outlets': 'outlets',
@@ -179,6 +181,7 @@ function MainAppContent() {
       <DashboardShell activeTab={activeTab} setActiveTab={handleSetActiveTab}>
         <Suspense fallback={<div role="status" className="p-5 text-sm text-slate-600">Loading workspace…</div>}>
         {activeTab === 'dashboard' && <DashboardPage onNavigate={handleSetActiveTab} />}
+        {activeTab === 'notifications' && <NotificationsPage onNavigate={handleSetActiveTab} />}
         {activeTab === 'date-progress' && <OutletScopedPage><BusinessDateProgressPage onNavigate={handleSetActiveTab}/></OutletScopedPage>}
         {activeTab === 'daily-ops' && <OutletScopedPage><DailyOperationsPage onNavigate={handleSetActiveTab} /></OutletScopedPage>}
         {activeTab === 'outlets' && <OutletsPage />}

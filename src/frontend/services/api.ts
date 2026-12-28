@@ -1,4 +1,5 @@
 import { ApiResponse } from '../../shared/types';
+import { getApiBaseUrl } from './apiBase';
 
 let authToken: string | null = null;
 let sessionGeneration=0;
@@ -12,8 +13,7 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const API_BASE_URL = getApiBaseUrl();
 
 // Tracks logical POST submission keys so retries of a failed/in-flight request reuse the same Idempotency-Key,
 // while new logical operations after completion receive a fresh UUID.

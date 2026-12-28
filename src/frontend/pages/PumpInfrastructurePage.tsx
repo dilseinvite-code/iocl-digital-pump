@@ -45,7 +45,9 @@ import {
   GitBranch,
   FileSpreadsheet,
   FlaskConical,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { ShiftModeAdminModal } from '../components/outlets/ShiftModeAdminModal';
 import {
   getDuTypeLabel,
   getAvailableNozzleNumbers,
@@ -101,7 +103,7 @@ type PendingQuickTank = {
 };
 
 export const PumpInfrastructurePage: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, userCtx } = useAuth();
   const canPublishFuel = hasPermission(PERMISSIONS.OUTLETS_UPDATE) && hasPermission(PERMISSIONS.TANK_STOCK_READ);
   const canViewForecourt = hasPermission(PERMISSIONS.TANKS_READ) && hasPermission(PERMISSIONS.DISPENSERS_READ) && hasPermission(PERMISSIONS.NOZZLES_READ);
   const canWriteProducts = hasPermission(PERMISSIONS.OUTLET_PRODUCTS_WRITE);
@@ -157,6 +159,7 @@ export const PumpInfrastructurePage: React.FC = () => {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Modals
+  const [shiftModeModalOpen, setShiftModeModalOpen] = useState(false);
   const [modalType, setModalType] = useState<
     | 'mapProduct'
     | 'addTank'
@@ -2105,23 +2108,35 @@ export const PumpInfrastructurePage: React.FC = () => {
                 Centrally defined shift definitions shared across all retail outlets ({shiftTemplates.length} templates)
               </p>
             </div>
-            {canWriteShifts && (
-              <button
-                onClick={() => {
-                  setShiftCode(`SHIFT_${shiftTemplates.length + 1}`);
-                  setShiftName(`Shift ${shiftTemplates.length + 1}`);
-                  setShiftStart('06:00');
-                  setShiftEnd('14:00');
-                  setShiftSeq(shiftTemplates.length + 1);
-                  setModalError(null);
-                  setModalType('addShift');
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 text-[#17365D] rounded-lg text-xs font-bold shadow-md shadow-orange-500/20"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Shift Template</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {(userCtx?.isGlobalScope || hasPermission(PERMISSIONS.OUTLETS_UPDATE) || canWriteShifts) && (
+                <button
+                  type="button"
+                  onClick={() => setShiftModeModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#D7E0EA] hover:bg-[#F1F5F9] text-[#17365D] rounded-lg text-xs font-bold"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#C45E15]" />
+                  <span>Pump Shift Modes (Easy / Advance)</span>
+                </button>
+              )}
+              {canWriteShifts && (
+                <button
+                  onClick={() => {
+                    setShiftCode(`SHIFT_${shiftTemplates.length + 1}`);
+                    setShiftName(`Shift ${shiftTemplates.length + 1}`);
+                    setShiftStart('06:00');
+                    setShiftEnd('14:00');
+                    setShiftSeq(shiftTemplates.length + 1);
+                    setModalError(null);
+                    setModalType('addShift');
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 text-[#17365D] rounded-lg text-xs font-bold shadow-md shadow-orange-500/20"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Shift Template</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -4402,6 +4417,16 @@ export const PumpInfrastructurePage: React.FC = () => {
           </div>
         );
       })()}
+      <ShiftModeAdminModal
+        open={shiftModeModalOpen}
+        onClose={() => setShiftModeModalOpen(false)}
+        outlets={outlets}
+        canCreateTemplate={canWriteShifts}
+        onTemplateCreated={() => {
+          clearApiCache();
+          if (selectedOutletId) void loadOutletData();
+        }}
+      />
     </div>
   );
 };

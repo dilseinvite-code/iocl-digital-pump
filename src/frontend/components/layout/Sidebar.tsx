@@ -4,6 +4,7 @@ import { PERMISSIONS, PermissionCode } from '../../../shared/constants';
 import {findWorkspaceTasks,openWorkspaceTask,WORKSPACE_TASKS} from './workspaceTaskCatalog';
 import {
   LayoutDashboard,
+  Bell,
   Building2,
   Building,
   Users,
@@ -66,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   },[mobileOpen]);
   const navigationGroups = [
-    { id: 'overview', label: 'Home', ids: ['dashboard'] },
+    { id: 'overview', label: 'Home', ids: ['dashboard', 'notifications'] },
     { id: 'operations', label: 'Daily Work', ids: ['date-progress', 'daily-ops', 'independent-fuel-receipts', 'stock-ops', 'cng-ops', 'lube-ops'] },
     { id: 'finance', label: 'Finance & Reports', ids: ['financials', 'dsr-reports', 'reports'] },
     { id: 'compliance', label: 'Compliance & Outlet Support', ids: ['documents', 'equipment-ops', 'utilities-ops', 'hr-workforce', 'payroll', 'municipal-taxes', 'nfr-ops'] },
@@ -86,6 +87,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'dashboard',
       label: 'Outlet Work Desk',
       icon: LayoutDashboard,
+      perm: null,
+    },
+    {
+      id: 'notifications',
+      label: 'Notifications',
+      icon: Bell,
       perm: null,
     },
     { id: 'date-progress', label: 'Business Date Progress', icon: FileCheck2, perm: PERMISSIONS.SHIFTS_READ },
@@ -228,6 +235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const filteredNav = navItems.filter(item => (item.perm === null || hasPermission(item.perm as PermissionCode)) && (item.id !== 'dsr-reports' || hasPermission(PERMISSIONS.SHIFTS_READ)) && (item.id !== 'fuel-receipts' || (hasPermission(PERMISSIONS.FUEL_RECEIPTS_READ)&&hasPermission(PERMISSIONS.SHIFTS_READ))));
   const searchAliases: Record<string,string> = {
     dashboard: 'executive dashboard home daily work desk',
+    notifications: 'notifications alerts issues birds eye all pumps overview pending readings',
     'daily-ops': 'daily operations dsr tank dips nozzle readings shift closing',
     'stock-ops': 'tank dips stock reconciliation opening closing',
     'independent-fuel-receipts': 'independent tanker invoice pdf register incoming cross date',

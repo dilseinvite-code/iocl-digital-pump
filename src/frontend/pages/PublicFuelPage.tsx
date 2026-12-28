@@ -3,7 +3,8 @@ import { ArrowLeft, ChevronRight, Clock3, Fuel, MapPin, Navigation, RefreshCw, S
 import type { PublicFuelGrade, PublicFuelList, PublicFuelOutlet } from '../../shared/publicFuel';
 import { PUBLIC_FUEL_MAX_AGE_HOURS } from '../../shared/publicFuel';
 import './publicFuel.css';
-const apiBase=(import.meta.env.VITE_API_BASE_URL||'').replace(/\/+$/,'');
+import { getApiBaseUrl } from '../services/apiBase';
+const apiBase=getApiBaseUrl();
 const base='/api/v1/public/fuel/outlets';
 export const publicFuelPath=(id?:string|null)=>id?'/fuel/'+encodeURIComponent(id):'/fuel';
 export function publicFuelDirections(o:PublicFuelOutlet){

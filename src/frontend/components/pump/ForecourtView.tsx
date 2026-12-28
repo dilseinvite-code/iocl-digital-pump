@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import { Fuel, UserRound, Map as MapIcon, Clock, RefreshCw, ArrowLeft, ArrowRight, Phone, ShieldCheck, AlertTriangle, Plus, X, CheckCircle2, GripVertical, Maximize, Minimize, LayoutGrid, MapPin, Users, ArrowRightCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, getAuthToken } from '../../services/api';
+import { getApiBaseUrl } from '../../services/apiBase';
 import { PERMISSIONS } from '../../../shared/constants';
 import type { Dispenser, Nozzle, Tank, ShiftTemplate, OutletProduct } from '../../../shared/types';
 import { assignmentCounts, orderedDispensers, forecourtContactSchema, forecourtBuildSchema } from '../../../shared/forecourt';
@@ -47,7 +48,7 @@ function StaffPhoto({id,name}:{id:string|null;name:string}){
     let stopped=false, local:string|null=null;setUrl(null);
     if(!id)return;
     const ctrl=new AbortController();
-    const token=getAuthToken(),base=(import.meta.env.VITE_API_BASE_URL||'').replace(/\/+$/,'');
+    const token=getAuthToken(),base=getApiBaseUrl();
     fetch(`${base}/api/v1/documents/${encodeURIComponent(id)}/download`,{credentials:'include',cache:'no-store',signal:ctrl.signal,
       headers:token?{Authorization:`Bearer ${token}`}:{}}).then(async r=>{
         if(!r.ok||!/^image\/(jpeg|png|webp|gif)(;|$)/i.test(r.headers.get('content-type')||''))return;

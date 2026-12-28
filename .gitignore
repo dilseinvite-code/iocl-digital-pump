@@ -20,3 +20,6 @@ package-lock.json
 
 # Stage 01K: never commit a live staging D1 target configuration
 scripts/stage01k/wrangler.staging.local.jsonc
+
+# Runtime server-side configuration store
+data/
