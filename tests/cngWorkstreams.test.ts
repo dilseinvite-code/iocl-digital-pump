@@ -126,9 +126,16 @@ describe('Independent CNG workstream',()=>{
   await ok(base+'/'+saved.id,'PATCH',{payload,expectedRevision:1,reason:'Verified receipt',review:true,confirm:true});
   const query=endpoint+'?outletId=ro-1001&businessDate='+date;
   const entry=(await ok(query)).records.find((r:any)=>r.id===saved.id);
-  expect(entry.archiveBlockedReason).toBeTruthy();expect(entry.reopenBlockedReason).toBeUndefined();
+  expect(entry.archiveBlockedReason).toBeUndefined();expect(entry.reopenBlockedReason).toBeUndefined();
   const command={outletId:'ro-1001',businessDate:date,shiftId:null,kind:'RECEIPT',reason:'Verified receipt correction',confirm:true,recordId:saved.id,expectedSnapshot:entry.snapshot};
-  expect((await call(endpoint,'POST',{...command,action:'ARCHIVE'})).status).toBe(409);
+  await ok(endpoint,'POST',{...command,action:'ARCHIVE'});
+  const archivedState=await ok(query);
+  expect(archivedState.records).toHaveLength(0);
+  const deletedDay=await ok(outlet+'/fuel/daily-summary?businessDate='+date);
+  expect(deletedDay.independentIncoming.reviewedReceiptCount).toBe(0);
+  expect(deletedDay.dailyStockReconciliation?.status).toBe('PENDING');
+  await ok(endpoint,'POST',{...command,recordId:archivedState.archives.find((a:any)=>a.action==='ARCHIVE').id,action:'RESTORE'});
+  expect((await ok(query)).records[0].snapshot).toBe(entry.snapshot);
   const stockBefore=await local.prepare('SELECT * FROM shift_stock_reconciliations').all();
   await ok(endpoint,'POST',{...command,action:'REOPEN'});
   expect(await local.prepare('SELECT * FROM shift_stock_reconciliations').all()).toEqual(stockBefore);

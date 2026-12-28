@@ -36,8 +36,8 @@ describe('Historical liquid correction',()=>{
     if(body!==undefined)headers['Content-Type']='application/json';
     return app.request(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)},{DB:localD1});
   }
-  it.each(['legacy','modern','pipeline'])('corrects liquid readings and preserves protected data (%s)', async (mode) => {
-    const legacyFinance=mode==='legacy', pipeline=mode==='pipeline';
+  it.each(['legacy','modern','pipeline','pending'])('corrects liquid readings and preserves protected data (%s)', async (mode) => {
+    const legacyFinance=mode==='legacy', pipeline=mode==='pipeline', pending=mode==='pending';
     const day=pipeline?'2026-12-01':'2026-10-15';
     const db=getDb(localD1);
     if(pipeline){
@@ -64,7 +64,7 @@ describe('Historical liquid correction',()=>{
     const closed=await req(base+'/close-operations','POST',{confirm:true,deferReceipts:false});
     expect(closed.status,await closed.clone().text()).toBe(200);
     expect((await closed.json() as any).data.status).toBe('CLOSED');
-    expect((await req(base+'/finalize-finance','POST',{confirm:true,varianceReason:'Fixture collection variance reviewed'})).status).toBe(200);
+    if(!pending)expect((await req(base+'/finalize-finance','POST',{confirm:true,varianceReason:'Fixture collection variance reviewed'})).status).toBe(200);
     // Fixture only: emulate older completed finance created before independent finance markers existed.
     if(legacyFinance)await localD1.prepare('DELETE FROM deferred_shift_finance WHERE operational_shift_id=?').bind(shift.id).run();
     const beforeFinance=await db.select().from(schema.shiftFinancialReconciliations);
@@ -110,8 +110,8 @@ describe('Historical liquid correction',()=>{
     expect((await localD1.prepare('SELECT * FROM independent_fuel_receipts').all()).results).toEqual(beforeIndependentReceipts.results);
     expect(await db.select().from(schema.operationalShifts).where(eq(schema.operationalShifts.id,shift.id))).toEqual(beforeShift);
     const financial=await db.select().from(schema.shiftFinancialReconciliations);
-    expect(financial[0].fuelSalesRevenuePaise).toBe(result.after.fuel);
-    expect(financial[0].totalCollectionsPaise).toBe(beforeFinance[0].totalCollectionsPaise);
+    if(pending){expect(financial).toHaveLength(0);expect((await localD1.prepare('SELECT finance_status FROM deferred_shift_finance WHERE operational_shift_id=?').bind(shift.id).first())?.finance_status).toBe('PENDING');}
+    else{expect(financial[0].fuelSalesRevenuePaise).toBe(result.after.fuel);expect(financial[0].totalCollectionsPaise).toBe(beforeFinance[0].totalCollectionsPaise);}
     const audit=await localD1.prepare("SELECT * FROM audit_logs WHERE action='HISTORICAL_LIQUID_CORRECTION' AND entity_id=?").bind(shift.id).first();
     expect(audit).toBeTruthy();
     expect((await req(endpoint+'apply','POST',{...body,reviewToken:result.reviewToken})).status).toBe(409);
@@ -121,6 +121,14 @@ describe('Historical liquid correction',()=>{
     const nextId=(await next.json() as any).data.id;
     const nextRead=await req('/api/v1/shifts/'+nextId+'/readings/batch','POST',{readings:nozzles.map((n:any)=>({...n,openingTotalizer:after.find(r=>r.nozzleId===n.nozzleId)!.closingTotalizerMilliunits/1000+'',closingTotalizer:(after.find(r=>r.nozzleId===n.nozzleId)!.closingTotalizerMilliunits/1000+100).toFixed(3)}))});
     expect(nextRead.status,await nextRead.clone().text()).toBe(200);
-    expect((await req(endpoint+'preview','POST',{...body,meters:[{...body.meters[0],closing:((meter.closingTotalizerMilliunits+6000)/1000).toFixed(3)}],dips:[]})).status).toBe(409);
+    const nextBefore=await db.select().from(schema.nozzleMeterReadings).where(and(eq(schema.nozzleMeterReadings.operationalShiftId,nextId),eq(schema.nozzleMeterReadings.nozzleId,meter.nozzleId)));
+    const newBody={...body,meters:[{...body.meters[0],closing:((meter.closingTotalizerMilliunits+6000)/1000).toFixed(3)}],dips:[]};
+    const nextPreview=await req(endpoint+'preview','POST',newBody);expect(nextPreview.status,await nextPreview.clone().text()).toBe(200);
+    const nextPlan=(await nextPreview.json() as any).data;expect(nextPlan.nextVariances[0].newVariance).toBe(-1000);
+    const nextApplied=await req(endpoint+'apply','POST',{...newBody,reviewToken:nextPlan.reviewToken});expect(nextApplied.status,await nextApplied.clone().text()).toBe(200);
+    const nextAfter=await db.select().from(schema.nozzleMeterReadings).where(and(eq(schema.nozzleMeterReadings.operationalShiftId,nextId),eq(schema.nozzleMeterReadings.nozzleId,meter.nozzleId)));
+    expect(nextAfter[0].openingTotalizerMilliunits).toBe(nextBefore[0].openingTotalizerMilliunits);
+    expect(nextAfter[0].netSalesQuantityMilliunits).toBe(nextBefore[0].netSalesQuantityMilliunits);
+    expect(nextAfter[0].openingVarianceMilliunits).toBe(-1000);expect(nextAfter[0].hasOpeningVariance).toBe(true);
   });
 });

@@ -48,10 +48,10 @@ function statement(d1:D1Database,table:string,columns:Record<string,string|numbe
 }
 async function adjacent(d1:D1Database,shift:OperationalShift,nozzleId:string,next:boolean){
   const op=next?'>':'<',order=next?'ASC':'DESC';
-  return d1.prepare('SELECT n.id,n.opening_totalizer_milliunits AS opening,n.closing_totalizer_milliunits AS closing,s.business_date AS date FROM nozzle_meter_readings n JOIN operational_shifts s ON s.id=n.operational_shift_id WHERE n.outlet_id=? AND s.outlet_id=? AND n.nozzle_id=? AND s.id<>? AND (s.business_date '+op+' ? OR (s.business_date=? AND s.started_at '+op+' ?)) ORDER BY s.business_date '+order+',s.started_at '+order+',s.id '+order+' LIMIT 1').bind(shift.outletId,shift.outletId,nozzleId,shift.id,shift.businessDate,shift.businessDate,shift.startedAt).first<{id:string;opening:number;closing:number;date:string}>();
+  return d1.prepare('SELECT n.id,n.operational_shift_id AS shiftId,n.opening_totalizer_milliunits AS opening,n.closing_totalizer_milliunits AS closing,n.opening_variance_milliunits AS variance,n.variance_reason AS varianceReason,s.status AS shiftStatus,s.business_date AS date FROM nozzle_meter_readings n JOIN operational_shifts s ON s.id=n.operational_shift_id WHERE n.outlet_id=? AND s.outlet_id=? AND n.nozzle_id=? AND s.id<>? AND (s.business_date '+op+' ? OR (s.business_date=? AND s.started_at '+op+' ?)) ORDER BY s.business_date '+order+',s.started_at '+order+',s.id '+order+' LIMIT 1').bind(shift.outletId,shift.outletId,nozzleId,shift.id,shift.businessDate,shift.businessDate,shift.startedAt).first<{id:string;shiftId:string;opening:number;closing:number;variance:number;varianceReason:string|null;shiftStatus:string;date:string}>();
 }
 export async function deriveLiquidCorrection(db:AppDatabase,d1:D1Database,shift:OperationalShift,input:Input){
-  ensure(shift.status==='CLOSED','Only CLOSED shifts with finalized finance can use historical liquid correction.');
+  ensure(shift.status==='CLOSED','Only closed shifts can be opened here for editing.');
   ensure(input.outletId===shift.outletId&&input.businessDate===shift.businessDate,'Outlet or business date does not match.');
   const pump=new PumpRepository(db),fr=new FinancialRepository(db);
   // Fence the authoritative source tables at preview and then again in the atomic commit.
@@ -61,14 +61,15 @@ export async function deriveLiquidCorrection(db:AppDatabase,d1:D1Database,shift:
   fences.push(await fence(d1,'operational_shifts','id=?',[shift.id]));
   fences.push(await fence(d1,'fuel_receipt_tank_lines','fuel_receipt_id IN (SELECT id FROM fuel_receipts WHERE operational_shift_id=?)',[shift.id]));
   const finance=await fr.findShiftFinancialReconciliation(shift.id);
-  ensure(finance&&finance.outletId===shift.outletId,'Finalized finance is required.');
+  ensure(!finance||finance.outletId===shift.outletId,'Finance outlet does not match.');
   const deferred=JSON.parse(fences[12].json) as any[];
-  ensure(!deferred.length||(deferred.length===1&&deferred[0].finance_status==='COMPLETED'&&deferred[0].financial_reconciliation_id===finance.id),'Finance completion evidence requires review.');
+  ensure(finance?(!deferred.length||(deferred.length===1&&deferred[0].finance_status==='COMPLETED'&&deferred[0].financial_reconciliation_id===finance.id)):(deferred.length===1&&deferred[0].finance_status==='PENDING'),'Finance completion evidence requires review.');
   ensure(!(JSON.parse(fences[14].json) as any[]).some(x=>x.status!=='COMPLETED'),'Historical receipt correction is active. Complete it first.');
   const oldMeters=ordered(await pump.listReadingsForShift(shift.id)),oldDips=ordered(await pump.listShiftTankReadings(shift.id));
   const snapshots=await pump.listShiftNozzleSnapshots(shift.id),tanks=await pump.listShiftTankSnapshots(shift.id);
   type ExactMeter=NozzleMeterReading & Required<Pick<NozzleMeterReading,'openingTotalizerMilliunits'|'closingTotalizerMilliunits'|'testingQuantityMilliunits'|'grossSalesQuantityMilliunits'|'netSalesQuantityMilliunits'|'openingVarianceMilliunits'>>;
   const meters:ExactMeter[]=[],dips:TankStockReading[]=[];
+  const nextVariances:{id:string;shiftId:string;date:string;oldVariance:number;oldReason:string|null;newVariance:number;reason:string}[]=[];
   const seenShift=JSON.parse(fences[shiftTables.length].json)[0];
   ensure(seenShift?.status==='CLOSED'&&seenShift.outlet_id===shift.outletId&&seenShift.business_date===shift.businessDate&&seenShift.started_at===shift.startedAt,'Shift changed; refresh before correcting.');
   const meterImpact:{id:string;before:string[];after:string[]}[]=[];
@@ -83,8 +84,13 @@ export async function deriveLiquidCorrection(db:AppDatabase,d1:D1Database,shift:
     fences.push(await fence(d1,'nozzle_meter_readings','outlet_id=? AND nozzle_id=?',[shift.outletId,old.nozzleId]));
     fences.push(await fence(d1,'operational_shifts','id IN (SELECT operational_shift_id FROM nozzle_meter_readings WHERE outlet_id=? AND nozzle_id=?)',[shift.outletId,old.nozzleId]));
     const prev=await adjacent(d1,shift,old.nozzleId,false),next=await adjacent(d1,shift,old.nozzleId,true);
-    // Existing downstream opening-variance evidence must not be invalidated silently.
-    ensure(!next||closing===old.closingTotalizerMilliunits,'A later shift already has this nozzle reading. Closing totalizer correction requires a linked historical continuity review; opening/testing can be corrected here.');
+    // Keep the next actual meter reading and its revenue intact. Recompute the derived opening difference against the corrected prior close in the same batch.
+    if(next&&closing!==old.closingTotalizerMilliunits){
+      ensure(next.shiftStatus!=='CLOSING','The next shift is closing. Retry after its closure completes.');
+      const newVariance=next.opening-closing;
+      ensure(Number.isSafeInteger(newVariance),'Next opening variance overflow.');
+      nextVariances.push({id:next.id,shiftId:next.shiftId,date:next.date,oldVariance:next.variance,oldReason:next.varianceReason,newVariance,reason:input.reason});
+    }
     const variance=prev?opening-prev.closing:0;
     meterImpact.push({id:old.id,before:[old.openingTotalizerStr,old.closingTotalizerStr,old.testingQuantityStr],after:[formatMilliunits(opening),formatMilliunits(closing),formatMilliunits(testing)]});
     meters.push({...old,openingTotalizer:opening/1000,closingTotalizer:closing/1000,testingQuantity:testing/1000,grossSalesQuantity:(closing-opening)/1000,netSalesQuantity:(closing-opening-testing)/1000,openingVarianceQuantity:variance/1000,openingTotalizerStr:formatMilliunits(opening),closingTotalizerStr:formatMilliunits(closing),testingQuantityStr:formatMilliunits(testing),grossSalesQuantityStr:formatMilliunits(closing-opening),netSalesQuantityStr:formatMilliunits(closing-opening-testing),openingVarianceStr:formatMilliunits(variance),openingTotalizerMilliunits:opening,closingTotalizerMilliunits:closing,testingQuantityMilliunits:testing,grossSalesQuantityMilliunits:closing-opening,netSalesQuantityMilliunits:closing-opening-testing,openingVarianceMilliunits:variance,hasOpeningVariance:variance!==0,varianceReason:variance!==0?input.reason:null});
@@ -108,8 +114,9 @@ export async function deriveLiquidCorrection(db:AppDatabase,d1:D1Database,shift:
   }
   ensure(meters.length+dips.length>0,'No reading changes found.');
   const baseService=new FinancialService(fr,pump,new CngRepository(db),new LubeRepository(db));
-  const baseline=await baseService.performFinancialReconciliation(shift.id,finance.varianceReason||'Historical baseline review',false);
-  ensure(JSON.stringify(metric(baseline))===JSON.stringify(metric(finance)),'Existing finance differs from authoritative readings or collections. Independent review required.');
+  const summaryMetric=(r:Awaited<ReturnType<FinancialService['getShiftFinancialSummary']>>)=>({fuel:r.salesRevenue.fuelTotalPaise,cng:r.salesRevenue.cngTotalPaise??0,lube:r.salesRevenue.lubeTotalPaise,total:r.salesRevenue.authoritativeTotalPaise,collections:r.collections.totalPaise,variance:r.variancePaise,cash:r.collections.cashPaise,pos:r.collections.posCardPaise,upi:r.collections.upiPaise,fleet:r.collections.fleetCardPaise,credit:r.collections.creditSalesPaise,bank:r.collections.directBankDropPaise});
+  const baseline=finance?metric(await baseService.performFinancialReconciliation(shift.id,finance.varianceReason||'Historical baseline review',false)):summaryMetric(await baseService.getShiftFinancialSummary(shift.id));
+  if(finance)ensure(JSON.stringify(baseline)===JSON.stringify(metric(finance)),'Existing finance differs from authoritative readings or collections. Independent review required.');
   // Read-only overlay reuses the production pricing/rounding/stock calculations.
   const overlay=Object.create(pump) as PumpRepository;
   overlay.listReadingsForShift=async i=>i===shift.id?oldMeters.map(r=>meters.find(m=>m.id===r.id)??r):pump.listReadingsForShift(i);
@@ -117,8 +124,8 @@ export async function deriveLiquidCorrection(db:AppDatabase,d1:D1Database,shift:
   const changedService=new FinancialService(fr,overlay,new CngRepository(db),new LubeRepository(db));
   const revenue=await changedService.calculateShiftFuelRevenue(shift.id);
   ensure(revenue.readingCoverage.status==='COMPLETE','Liquid readings are incomplete.');
-  const revised=await changedService.performFinancialReconciliation(shift.id,input.reason,false);
-  const oldMetric=metric(finance),newMetric=metric(revised);
+  const revised=finance?await changedService.performFinancialReconciliation(shift.id,input.reason,false):null;
+  const oldMetric=baseline,newMetric=revised?metric(revised):summaryMetric(await changedService.getShiftFinancialSummary(shift.id));
   ensure(['cng','lube','collections','cash','pos','upi','fleet','credit','bank'].every(k=>oldMetric[k as keyof typeof oldMetric]===newMetric[k as keyof typeof newMetric]),'Protected CNG, lube or collection components changed.');
   const originalStock=await pump.listShiftStockReconciliations(shift.id);
   let revisedStock:typeof originalStock=[];
@@ -133,9 +140,9 @@ export async function deriveLiquidCorrection(db:AppDatabase,d1:D1Database,shift:
   // Ensure the calculation did not span a source change; guard these same fingerprints at commit.
   for(const f of fences){const r=await d1.prepare(f.query).bind(...f.args).first<{snapshot:string}>();ensure(r?.snapshot===f.json,'Data changed during review. Refresh and preview again.');}
   const dipImpact=dips.map(d=>{const old=oldDips.find(x=>x.id===d.id)!;return {id:d.id,before:[formatMilliunits(old.productDipMmMilliunits),formatMilliunits(old.waterDipMmMilliunits)],after:[formatMilliunits(d.productDipMmMilliunits),formatMilliunits(d.waterDipMmMilliunits)]};});
-  const preview={meterImpact,dipImpact,outletId:shift.outletId,businessDate:shift.businessDate,shiftId:shift.id,before:oldMetric,after:newMetric,metersChanged:meters.length,dipsChanged:dips.length,tankImpact,continuity,stockLedgerUpdated:revisedStock.length>0};
+  const preview={meterImpact,dipImpact,outletId:shift.outletId,businessDate:shift.businessDate,shiftId:shift.id,before:oldMetric,after:newMetric,metersChanged:meters.length,dipsChanged:dips.length,tankImpact,continuity,nextVariances,stockLedgerUpdated:revisedStock.length>0};
   const reviewToken=await hash({input:{outletId:input.outletId,businessDate:input.businessDate,reason:input.reason,meters:input.meters,dips:input.dips},preview,fences:fences.map(f=>f.json)});
-  return {preview:{...preview,reviewToken},fences,meters,dips,oldMeters,oldDips,finance,revised,originalStock,revisedStock};
+  return {preview:{...preview,reviewToken},fences,meters,dips,oldMeters,oldDips,finance,revised,originalStock,revisedStock,nextVariances};
 }
 export async function applyLiquidCorrection(db:AppDatabase,d1:D1Database,shift:OperationalShift,input:Input,actor:Actor){
   const plan=await deriveLiquidCorrection(db,d1,shift,input);
@@ -145,12 +152,13 @@ export async function applyLiquidCorrection(db:AppDatabase,d1:D1Database,shift:O
   // A malformed JSON expression aborts the whole transactional D1 batch if any source fence changed.
   for(const f of new Map(plan.fences.map(f=>[JSON.stringify([f.query,f.args]),f])).values())writes.push(d1.prepare("SELECT CASE WHEN ("+f.query+")=? THEN 1 ELSE json('STALE_CORRECTION_SOURCE') END AS guarded").bind(...f.args,f.json));
   for(const m of plan.meters)writes.push(statement(d1,'nozzle_meter_readings',{opening_totalizer_milliunits:m.openingTotalizerMilliunits,closing_totalizer_milliunits:m.closingTotalizerMilliunits,testing_quantity_milliunits:m.testingQuantityMilliunits,gross_sales_quantity_milliunits:m.grossSalesQuantityMilliunits,net_sales_quantity_milliunits:m.netSalesQuantityMilliunits,opening_variance_milliunits:m.openingVarianceMilliunits,has_opening_variance:m.hasOpeningVariance?1:0,variance_reason:m.varianceReason??null,updated_at:at},m.id,shift.id,shift.outletId));
+  for(const n of plan.nextVariances)writes.push(statement(d1,'nozzle_meter_readings',{opening_variance_milliunits:n.newVariance,has_opening_variance:n.newVariance!==0?1:0,variance_reason:n.newVariance!==0?n.reason:null,updated_at:at},n.id,n.shiftId,shift.outletId));
   for(const d of plan.dips)writes.push(statement(d1,'tank_stock_readings',{product_dip_mm_milliunits:d.productDipMmMilliunits,water_dip_mm_milliunits:d.waterDipMmMilliunits,gross_observed_volume_milliunits:d.grossObservedVolumeMilliunits,water_volume_milliunits:d.waterVolumeMilliunits,net_product_volume_milliunits:d.netProductVolumeMilliunits,updated_at:at},d.id,shift.id,shift.outletId));
   for(const s of plan.revisedStock)writes.push(statement(d1,'shift_stock_reconciliations',{opening_stock_milliunits:s.openingStockMilliunits,receipt_quantity_milliunits:s.receiptQuantityMilliunits,sales_quantity_milliunits:s.salesQuantityMilliunits,theoretical_closing_stock_milliunits:s.theoreticalClosingStockMilliunits,physical_closing_stock_milliunits:s.physicalClosingStockMilliunits,variance_milliunits:s.varianceMilliunits,variance_status:s.varianceStatus,calculated_at:at,updated_at:at},s.id,shift.id,shift.outletId));
   const f=plan.revised;
-  writes.push(statement(d1,'shift_financial_reconciliations',{fuel_sales_revenue_paise:f.fuelSalesRevenuePaise,authoritative_sales_revenue_paise:f.authoritativeSalesRevenuePaise,sales_collection_variance_paise:f.salesCollectionVariancePaise,variance_status:f.varianceStatus,variance_reason:input.reason,calculated_at:at,updated_at:at},plan.finance.id,shift.id,shift.outletId));
-  const old={meters:plan.oldMeters.filter(x=>plan.meters.some(m=>m.id===x.id)),dips:plan.oldDips.filter(x=>plan.dips.some(d=>d.id===x.id)),finance:plan.finance,stock:plan.originalStock};
-  const amended={reason:input.reason,preview:plan.preview,meters:plan.meters.map(m=>({...m,updatedAt:at})),dips:plan.dips.map(d=>({...d,updatedAt:at})),finance:{...f,id:plan.finance.id,createdAt:plan.finance.createdAt,calculatedAt:at,updatedAt:at},stock:plan.revisedStock.map(s=>({...s,calculatedAt:at,updatedAt:at}))};
+  if(f&&plan.finance)writes.push(statement(d1,'shift_financial_reconciliations',{fuel_sales_revenue_paise:f.fuelSalesRevenuePaise,authoritative_sales_revenue_paise:f.authoritativeSalesRevenuePaise,sales_collection_variance_paise:f.salesCollectionVariancePaise,variance_status:f.varianceStatus,variance_reason:input.reason,calculated_at:at,updated_at:at},plan.finance.id,shift.id,shift.outletId));
+  const old={meters:plan.oldMeters.filter(x=>plan.meters.some(m=>m.id===x.id)),dips:plan.oldDips.filter(x=>plan.dips.some(d=>d.id===x.id)),finance:plan.finance,stock:plan.originalStock,nextVariances:plan.nextVariances.map(n=>({id:n.id,shiftId:n.shiftId,date:n.date,variance:n.oldVariance,reason:n.oldReason}))};
+  const amended={reason:input.reason,preview:plan.preview,meters:plan.meters.map(m=>({...m,updatedAt:at})),dips:plan.dips.map(d=>({...d,updatedAt:at})),finance:f&&plan.finance?{...f,id:plan.finance.id,createdAt:plan.finance.createdAt,calculatedAt:at,updatedAt:at}:null,stock:plan.revisedStock.map(s=>({...s,calculatedAt:at,updatedAt:at}))};
   writes.push(d1.prepare("INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,old_value_json,new_value_json,ip_address,user_agent,created_at) VALUES(?,?,'HISTORICAL_LIQUID_CORRECTION','OPERATIONAL_SHIFT',?,?,?,?,?,?) RETURNING id").bind(auditId,actor.id,shift.id,JSON.stringify(old),JSON.stringify(amended),actor.ip??null,actor.agent??null,at));
   ensure(writes.length<=96,'Correction is too large for one atomic batch. Correct fewer rows at once.');
   try{
