@@ -61,7 +61,7 @@ routes.post(base+'/confirm-daily-receipts',requirePermission(PERMISSIONS.SHIFTS_
  if(!await ready(c))return fail(c,503,'REGISTER_NOT_READY','Independent receipt register unavailable.');
  const body=await c.req.json().catch(()=>({})),date=body.businessDate,outlet=c.req.param('outletId')!,key=body.reviewKey;
  const reason=typeof body.reason==='string'?body.reason.trim():'';
- if(typeof date!=='string'||!validReceiptDate(date)||date<INDEPENDENT_RECEIPT_CUTOVER||date>'2026-12-15'||body.confirm!==true||typeof key!=='string'||!(/^[a-f0-9]{64}$/).test(key)||reason.length<10||reason.length>500)
+ if(typeof date!=='string'||!validReceiptDate(date)||date<INDEPENDENT_RECEIPT_CUTOVER||date>new Date(Date.now()+19800000).toISOString().slice(0,10)||body.confirm!==true||typeof key!=='string'||!(/^[a-f0-9]{64}$/).test(key)||reason.length<10||reason.length>500)
    return fail(c,400,'VALIDATION_ERROR','Verify the independent register and enter a supporting reference (10–500 characters).');
  try{
    const summary=await FuelDailyOperationsService.getDailySummary(getDb(c.env.DB),outlet,date);
@@ -181,15 +181,22 @@ async function save(c:AppContext){
   if(old&&(old.status!=='DRAFT'||old.revision!==body.expectedRevision))return fail(c,409,'STALE_OR_REVIEWED','Receipt changed or has already been reviewed. Refresh the register.');
   if(old&&(typeof body.reason!=='string'||body.reason.trim().length<5||body.reason.trim().length>500))return fail(c,400,'REASON_REQUIRED','Enter a correction reason of 5–500 characters.');
   if(review&&(!old||body.confirm!==true))return fail(c,400,'REVIEW_CONFIRM_REQUIRED','Save the draft first, then explicitly confirm manager document review.');
-  // Historical reopened receipts must continue covering the same business dates, so no prior
-  // day can silently fall back to obsolete stock or no-delivery evidence after re-review.
-  if(old&&old.arrival_date>=INDEPENDENT_RECEIPT_CUTOVER&&await raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='admin_operation_archives'").first()){
+  // Date corrections on reopened independent documents are global-admin only.
+  // Track both old and new business dates in the same atomic save, including
+  // dates removed from the receipt interval, so DSR cannot reuse obsolete stock.
+  let affectedDates:string[]=[];
+  if(old&&await raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='admin_operation_archives'").first()){
     const archive=await raw.prepare("SELECT before_json FROM admin_operation_archives WHERE outlet_id=? AND kind='RECEIPT' AND record_id=? AND action='REOPEN' ORDER BY rowid DESC LIMIT 1").bind(outlet,id).first<{before_json:string}>();
     if(archive){
       const previous=JSON.parse(JSON.parse(archive.before_json).payload_json) as typeof input;
-      const dates=(p:typeof input)=>JSON.stringify([...new Set(p.lines.flatMap(l=>l.allocations.map(a=>a.date)))].sort());
-      if(input.arrivalAt.slice(0,10)!==previous.arrivalAt.slice(0,10)||input.startAt.slice(0,10)!==previous.startAt.slice(0,10)||input.endAt.slice(0,10)!==previous.endAt.slice(0,10)||(review&&dates(input)!==dates(previous)))
-        return fail(c,409,'HISTORICAL_RECEIPT_DATES_LOCKED','Keep the original arrival, unloading and allocation dates. Historical date changes require linked stock review; quantities, tank allocation and evidence can be corrected within these dates.');
+      const dates=(p:typeof input)=>[...new Set(p.lines.flatMap(l=>l.allocations.map(a=>a.date)))].sort();
+      const signature=(p:typeof input)=>JSON.stringify([p.arrivalAt.slice(0,10),p.startAt.slice(0,10),p.endAt.slice(0,10),dates(p)]);
+      const prior=JSON.parse(old.payload_json) as typeof input;
+      if(signature(input)!==signature(previous)||signature(input)!==signature(prior)){
+        if(!c.var.user!.isGlobalAdmin||originalReceiptId(id)||previous.arrivalAt.slice(0,10)<INDEPENDENT_RECEIPT_CUTOVER||input.arrivalAt.slice(0,10)<INDEPENDENT_RECEIPT_CUTOVER)
+          return fail(c,409,'HISTORICAL_RECEIPT_DATES_LOCKED','Only a global admin can correct dates on reopened independent receipts from 1 December 2026. Original shift-linked dates remain protected.');
+        affectedDates=[...new Set([previous,prior,input].flatMap(p=>[p.arrivalAt.slice(0,10),p.startAt.slice(0,10),p.endAt.slice(0,10),...dates(p)]))].filter(validReceiptDate).sort();
+      }
     }
   }
   const sourceId=old?originalReceiptId(id):null;
@@ -227,9 +234,13 @@ async function save(c:AppContext){
     const batch=await raw.batch([
       raw.prepare("INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,old_value_json,new_value_json,ip_address,user_agent,created_at) SELECT ?,? ,?,'INDEPENDENT_FUEL_RECEIPT',?,?,?,?,?,? WHERE "+auditGuard+" AND "+noLegacy+" RETURNING id").bind(audit,actor,review?'INDEPENDENT_RECEIPT_REVIEW':old?'INDEPENDENT_RECEIPT_EDIT':'INDEPENDENT_RECEIPT_CREATE',id,old?old.payload_json:null,newAudit,c.req.header('cf-connecting-ip')||null,c.req.header('user-agent')||null,now,...auditArgs,outlet,input.invoiceNumber,sourceId||'',...sourceGuardArgs),
       old?raw.prepare("UPDATE independent_fuel_receipts SET invoice_number=?,arrival_date=?,status=?,revision=?,payload_json=?,tanks_json=?,updated_at=?,reviewed_by=?,reviewed_at=? WHERE id=? AND outlet_id=? AND revision=? AND status='DRAFT' AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?) RETURNING id").bind(input.invoiceNumber,input.arrivalAt.slice(0,10),status,revision,p,ts,now,review?actor:null,review?now:null,id,outlet,old.revision,audit):
-      raw.prepare("INSERT INTO independent_fuel_receipts(id,outlet_id,invoice_number,arrival_date,status,revision,payload_json,tanks_json,created_by,created_at,updated_at) SELECT ?,?,?,?,'DRAFT',1,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_logs WHERE id=?) RETURNING id").bind(id,outlet,input.invoiceNumber,input.arrivalAt.slice(0,10),p,ts,actor,now,now,audit)
+      raw.prepare("INSERT INTO independent_fuel_receipts(id,outlet_id,invoice_number,arrival_date,status,revision,payload_json,tanks_json,created_by,created_at,updated_at) SELECT ?,?,?,?,'DRAFT',1,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_logs WHERE id=?) RETURNING id").bind(id,outlet,input.invoiceNumber,input.arrivalAt.slice(0,10),p,ts,actor,now,now,audit),
+      ...(affectedDates.length?[raw.prepare(`INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,new_value_json,created_at)
+        SELECT ?||':'||j.value,?,'DAILY_RECEIPT_DATE_CHANGED','DAILY_STOCK',?||':'||j.value,?,?
+        FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM audit_logs WHERE id=?) RETURNING id`)
+        .bind(audit,actor,outlet,JSON.stringify({receiptId:id,revision,reason:body.reason.trim()}),now,JSON.stringify(affectedDates),audit)]:[])
     ]);
-    if(!batch.every(r=>r.success&&r.results.length===1))return fail(c,409,'STALE_OR_DUPLICATE','Receipt was not saved. Refresh and check for a duplicate invoice.');
+    if(!batch.every((r,i)=>r.success&&r.results.length===(i===2?affectedDates.length:1)))return fail(c,409,'STALE_OR_DUPLICATE','Receipt was not saved. Refresh and check for a duplicate invoice.');
     const saved=await raw.prepare("SELECT * FROM independent_fuel_receipts WHERE id=? AND outlet_id=?").bind(id,outlet).first<Row>();
     if(!saved)return fail(c,503,'SAVE_UNVERIFIED','Save could not be verified. Refresh before retrying.');
     return c.json({success:true,data:decode(saved),error:null},old?200:201);

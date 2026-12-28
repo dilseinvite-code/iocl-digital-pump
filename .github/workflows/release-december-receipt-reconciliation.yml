@@ -1,5 +1,5 @@
 name: Release December receipt reconciliation
-# Code-only release: no production data deletion, reset, migration or write.
+# Admin receipt date correction and December reconciliation. Code-only release: no production data deletion, reset, migration or write.
 on:
   push:
     branches: [main]
