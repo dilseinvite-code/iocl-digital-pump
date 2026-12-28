@@ -1,5 +1,6 @@
 import type {AppContext} from '../middleware/auth';
 import {z} from 'zod';
+import {INDEPENDENT_RECEIPT_CUTOVER} from '../../shared/independentFuelReceipt';
 type Scalar=string|number|null;
 type Row=Record<string,Scalar>;
 const kinds={FINANCE:'shift_financial_reconciliations',COLLECTION:'shift_collections',NOZZLE:'nozzle_meter_readings',DIP:'tank_stock_readings',RECEIPT:'independent_fuel_receipts',LEGACY_CNG:'cng_shift_logs'} as const;
@@ -34,8 +35,25 @@ async function getShift(d:D1Database,b:Pick<Input,'shiftId'|'outletId'|'business
  return d.prepare('SELECT * FROM operational_shifts WHERE id=? AND outlet_id=? AND business_date=?').bind(b.shiftId,b.outletId,b.businessDate).first<Row>();
 }
 const financePending=(d:D1Database,s:Row)=>requireSql(d,`SELECT EXISTS(SELECT 1 FROM operational_shifts s WHERE s.id=? AND s.outlet_id=? AND (s.status='OPEN' OR (s.status='CLOSED' AND EXISTS(SELECT 1 FROM deferred_shift_finance f WHERE f.operational_shift_id=s.id AND f.finance_status='PENDING'))) AND NOT EXISTS(SELECT 1 FROM shift_financial_reconciliations f WHERE f.operational_shift_id=s.id))`,[s.id,s.outlet_id]);
-const noLater=(d:D1Database,s:Row)=>requireSql(d,`SELECT NOT EXISTS(SELECT 1 FROM operational_shifts n WHERE n.outlet_id=? AND n.id<>? AND (n.business_date>? OR (n.business_date=? AND n.started_at>=?)))`,[s.outlet_id,s.id,s.business_date,s.business_date,s.started_at]);
-const noLegacyReceipt=(d:D1Database,s:Row)=>requireSql(d,"SELECT NOT EXISTS(SELECT 1 FROM fuel_receipts WHERE outlet_id=? AND (id=substr(?,12) OR lower(trim(invoice_number))=lower(trim(?))) AND status!='CANCELLED')",[s.outlet_id,s.id,s.invoice_number]);
+const noLaterSql=`SELECT NOT EXISTS(SELECT 1 FROM operational_shifts n WHERE n.outlet_id=? AND n.id<>? AND (n.business_date>? OR (n.business_date=? AND n.started_at>=?)))`;
+const noLaterArgs=(s:Row)=>[s.outlet_id,s.id,s.business_date,s.business_date,s.started_at];
+const noLater=(d:D1Database,s:Row)=>requireSql(d,noLaterSql,noLaterArgs(s));
+const legacyReceiptGuard="SELECT NOT EXISTS(SELECT 1 FROM fuel_receipts WHERE outlet_id=? AND (id=substr(?,12) OR lower(trim(invoice_number))=lower(trim(?))) AND status!='CANCELLED')";
+const receiptStockGuard=(onlyLegacyQuantity:boolean)=>`SELECT NOT EXISTS(SELECT 1 FROM shift_stock_reconciliations x JOIN operational_shifts s ON s.id=x.operational_shift_id WHERE s.outlet_id=? AND (s.business_date=? OR s.business_date BETWEEN ? AND substr(json_extract(?,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(?,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=s.business_date))${onlyLegacyQuantity?' AND x.receipt_quantity_milliunits<>0':''})`;
+const receiptGuardArgs=(r:Row)=>[r.outlet_id,r.arrival_date,r.arrival_date,r.payload_json,r.payload_json];
+async function guardWithReason(d:D1Database,statement:string,args:Scalar[],reason:string){
+ const ok=await d.prepare('SELECT ('+statement+') AS ok').bind(...args).first<{ok:number}>();
+ check(ok?.ok===1,reason);
+ return requireSql(d,statement,args);
+}
+async function receiptPolicy(d:D1Database,r:Row,reopen:boolean){
+ check(!String(r.id).startsWith('ifr-legacy-'),'Imported original receipt: use linked evidence review.');
+ const independentDay=String(r.arrival_date)>=INDEPENDENT_RECEIPT_CUTOVER;
+ return [
+  await guardWithReason(d,legacyReceiptGuard,[r.outlet_id,r.id,r.invoice_number],'Invoice is linked to an original shift receipt; review the original evidence first.'),
+  await guardWithReason(d,receiptStockGuard(reopen&&independentDay),receiptGuardArgs(r),reopen?'Receipt is linked to saved shift receipt quantities. Use linked stock correction; historical evidence is protected.':'Saved stock reconciliation exists for this delivery. Use Reopen for edit instead of deleting historical receipt evidence.')
+ ];
+}
 function getScope(b:Input,table:string){return b.kind==='RECEIPT'?{where:'id=? AND outlet_id=? AND arrival_date=?',args:[b.recordId,b.outletId,b.businessDate]}:{where:'id=? AND outlet_id=? AND operational_shift_id=?',args:[b.recordId,b.outletId,b.shiftId]};}
 function insertRow(d:D1Database,table:string,row:Row,cols:string[]){
  check(cols.every(c=>Object.prototype.hasOwnProperty.call(row,c)),'Archive does not match current schema.');
@@ -45,10 +63,10 @@ const audit=(c:AppContext,id:string,b:Input,old:unknown,archiveId:string,at:stri
 async function policy(d:D1Database,b:Input,s:Row|null,r:Row){
  const statements:D1PreparedStatement[]=[];
  if(b.kind==='RECEIPT'){
-   check(b.shiftId===null&&!String(r.id).startsWith('ifr-legacy-'),'Imported original receipts require linked evidence review.');
-   statements.push(noLegacyReceipt(d,r));
-   // A stored stock reconciliation is historical evidence; do not silently invalidate it.
-   statements.push(requireSql(d,`SELECT NOT EXISTS(SELECT 1 FROM shift_stock_reconciliations x JOIN operational_shifts s ON s.id=x.operational_shift_id WHERE s.outlet_id=? AND (s.business_date=? OR s.business_date BETWEEN ? AND substr(json_extract(?,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(?,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=s.business_date)))`,[r.outlet_id,r.arrival_date,r.arrival_date,r.payload_json,r.payload_json]));
+   check(b.shiftId===null,'Select the receipt without a shift scope.');
+   // The independent register has no stock posting; after cutover daily DSR is recalculated from reviewed allocations.
+   // Preserve stored shift reconciliations and block any legacy receipt quantity; archive/restore still require no ledger.
+   statements.push(...await receiptPolicy(d,r,b.action==='REOPEN'));
    return statements;
  }
  check(s,'Select exact outlet/date/shift.');
@@ -61,9 +79,9 @@ async function policy(d:D1Database,b:Input,s:Row|null,r:Row){
  }else{
    // Closed liquid records require a continuity/stock correction, not deletion in place.
    check(s.status==='OPEN','For closed liquid readings use Historical Liquid Correction. Safe deletion requires an open shift.');
-   statements.push(requireSql(d,"SELECT EXISTS(SELECT 1 FROM operational_shifts WHERE id=? AND status='OPEN')",[s.id]),noLater(d,s));
+   statements.push(requireSql(d,"SELECT EXISTS(SELECT 1 FROM operational_shifts WHERE id=? AND status='OPEN')",[s.id]),await guardWithReason(d,noLaterSql,noLaterArgs(s),'A later shift depends on these readings. Safe deletion is blocked.'));
    // Do not leave an already calculated stock ledger falsely current.
-   statements.push(requireSql(d,'SELECT NOT EXISTS(SELECT 1 FROM shift_stock_reconciliations WHERE operational_shift_id=?)',[s.id]));
+   statements.push(await guardWithReason(d,'SELECT NOT EXISTS(SELECT 1 FROM shift_stock_reconciliations WHERE operational_shift_id=?)',[s.id],'Saved stock reconciliation depends on these readings. Edit through the reading workspace instead.'));
    if(b.kind==='DIP'){check(['OPENING','CLOSING'].includes(String(r.reading_type)),'Receipt dip evidence must remain with the receipt.');statements.push(requireSql(d,'SELECT NOT EXISTS(SELECT 1 FROM fuel_receipt_tank_lines WHERE pre_decant_reading_id=? OR post_decant_reading_id=?)',[r.id,r.id]));}
  }
  return statements;
@@ -126,10 +144,31 @@ export async function adminOperationArchives(c:AppContext,write:boolean){
    const shift=await getShift(d,{outletId,businessDate,shiftId});
    if(shiftId&&!shift)return fail(404,'NOT_FOUND','Shift not found in selected outlet/date.');
    const records=[];
+   let liquidArchiveBlock:string|undefined;
+   if(shift){
+     if(shift.status!=='OPEN')liquidArchiveBlock='Closed or closing readings cannot be deleted. Use Historical Liquid Correction for a closed shift.';
+     else {
+       const later=await d.prepare('SELECT ('+noLaterSql+') AS ok').bind(...noLaterArgs(shift)).first<{ok:number}>();
+       if(later?.ok!==1)liquidArchiveBlock='A later shift depends on these readings. Safe deletion is blocked.';
+       else if(await d.prepare('SELECT 1 FROM shift_stock_reconciliations WHERE operational_shift_id=? LIMIT 1').bind(shift.id).first())liquidArchiveBlock='Saved stock reconciliation depends on these readings. Edit through the reading workspace instead.';
+     }
+   }
    for(const [kind,table] of Object.entries(kinds) as [Kind,string][]){
      if(kind!=='RECEIPT'&&!shift)continue;
      const s=await rowSnapshot(d,table,kind==='RECEIPT'?'outlet_id=? AND arrival_date=?':'outlet_id=? AND operational_shift_id=?',[outletId,kind==='RECEIPT'?businessDate:shiftId]);
-     records.push(...s.rows.map(r=>summary(kind,r)));
+     for(const r of s.rows){
+       const entry=summary(kind,r);
+       let archiveBlockedReason:string|undefined,reopenBlockedReason:string|undefined;
+       if(kind==='NOZZLE'||kind==='DIP'){
+         if(liquidArchiveBlock)archiveBlockedReason=liquidArchiveBlock;
+         else if(kind==='DIP'&&!['OPENING','CLOSING'].includes(String(r.reading_type)))archiveBlockedReason='Receipt dip evidence must remain with the receipt.';
+       }
+       if(kind==='RECEIPT'){
+         try{await receiptPolicy(d,r,false);}catch(e){if(!(e instanceof Blocked))throw e;archiveBlockedReason=e.message;}
+         if(r.status==='REVIEWED'){try{await receiptPolicy(d,r,true);}catch(e){if(!(e instanceof Blocked))throw e;reopenBlockedReason=e.message;}}
+       }
+       records.push({...entry,archiveBlockedReason,reopenBlockedReason});
+     }
    }
    const archives=(await d.prepare('SELECT a.id,a.kind,a.record_id AS recordId,a.action,a.reason,a.created_at AS createdAt,a.shift_id AS shiftId, r.created_at AS restoredAt FROM admin_operation_archives a LEFT JOIN admin_operation_restores r ON r.archive_id=a.id WHERE a.outlet_id=? AND a.business_date=? AND (a.shift_id IS NULL OR a.shift_id=?) ORDER BY a.created_at DESC LIMIT 100').bind(outletId,businessDate,shiftId).all()).results;
    return c.json({success:true,data:{records,archives,shiftStatus:shift?.status??null}});

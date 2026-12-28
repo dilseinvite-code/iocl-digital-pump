@@ -317,6 +317,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const mounted = useRef(true);
   useEffect(()=>{ mounted.current=true; return ()=>{mounted.current=false; requests.current++; summaryRequests.current++;}; },[]);
   const [viewMode, setViewMode] = useState<'WORKSPACE' | 'DSR'>('WORKSPACE');
+  const [adminEditLaunch,setAdminEditLaunch]=useState(0);
 
   const trackerSection=useRef<string|null>(null);
   useEffect(()=>{trackerSection.current=consumeWorkspaceSection('daily-ops',['daily-nozzle-readings','daily-shift-actions']);},[]);
@@ -1717,7 +1718,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                 </div>
               </nav>
               {hasPermission(PERMISSIONS.REPORTS_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('dsr-reports')} className="text-xs font-semibold text-[#17365D] underline disabled:opacity-50">Open DSR Reports for this business date</button>}
-              {isGlobalAdmin && activeWorkspace.shift.status==='CLOSED' && <HistoricalLiquidCorrectionPanel key={activeWorkspace.shift.id} workspace={activeWorkspace} onSaved={()=>loadBootstrap(selectedOutletId,businessDate,false)}/>}
+              {isGlobalAdmin && activeWorkspace.shift.status==='CLOSED' && <HistoricalLiquidCorrectionPanel key={activeWorkspace.shift.id+'-'+adminEditLaunch} initiallyOpen={adminEditLaunch>0} workspace={activeWorkspace} onSaved={()=>loadBootstrap(selectedOutletId,businessDate,false)}/>}
               {/* 3. TANK DIP ENTRY GRID */}
               <div id="daily-tank-readings" className="scroll-mt-24 bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
@@ -2904,7 +2905,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
       {/* ADMIN-ONLY CONTROLLED DAILY OPERATIONS TEST DATA RESET */}
       {isGlobalAdmin && <details className="dc-admin-tools">
         <summary><span className="dc-admin-icon"><ShieldAlert size={20} aria-hidden="true"/></span><span><strong>Administrative tools</strong><small>UAT test data reset, backups and audit history · not part of daily operations</small></span><span className="dc-admin-badge">ADMIN ONLY</span><ChevronDown size={17} className="dc-summary-chevron" aria-hidden="true"/></summary>
-        <div className="dc-admin-inner"><AdminOperationCorrectionPanel key={selectedOutletId+businessDate+(activeWorkspace?.shift.id??"")} outletId={selectedOutletId} businessDate={businessDate} shiftId={activeWorkspace?.shift.id??null} onSaved={()=>{setTankDrafts({});setNozzleDrafts({});void loadBootstrap(selectedOutletId,businessDate,false);}}/><DailyOperationsTestDataResetPanel
+        <div className="dc-admin-inner"><AdminOperationCorrectionPanel key={selectedOutletId+businessDate+(activeWorkspace?.shift.id??"")} outletId={selectedOutletId} businessDate={businessDate} shiftId={activeWorkspace?.shift.id??null} onOpenReceipt={openReceiptWork} onEditReading={(kind)=>{if(!activeWorkspace||navigationBusy)return;setViewMode('WORKSPACE');const closed=activeWorkspace.shift.status==='CLOSED';if(closed)setAdminEditLaunch(x=>x+1);const target=closed?'historical-liquid-correction':kind==='NOZZLE'?'daily-nozzle-readings':'daily-tank-readings';requestAnimationFrame(()=>document.getElementById(target)?.scrollIntoView({block:'start',behavior:'smooth'}));}} onSaved={()=>{setTankDrafts({});setNozzleDrafts({});void loadBootstrap(selectedOutletId,businessDate,false);}}/><DailyOperationsTestDataResetPanel
           outlets={outlets}
           selectedOutletId={selectedOutletId}
           onResetCompleted={() => {setTankDrafts({});setNozzleDrafts({});return loadBootstrap(selectedOutletId, businessDate, false);}}

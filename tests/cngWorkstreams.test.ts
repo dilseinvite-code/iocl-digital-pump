@@ -37,8 +37,8 @@ describe('Independent CNG workstream',()=>{
   await ok(outlet+'/product-prices','POST',{productId:'prod-cng',pricePaisePerUnit:'104.00',effectiveFrom:'2026-10-01'},201);
  }
  async function open(date=day){return ok(outlet+'/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date},201);}
- async function fillLiquid(id:string){
-  const ws=(await ok(outlet+'/daily-operations?businessDate='+day)).shifts[0];
+ async function fillLiquid(id:string,date=day){
+  const ws=(await ok(outlet+'/daily-operations?businessDate='+date)).shifts[0];
   const tanks=ws.tanks.flatMap((t:any)=>['OPENING','CLOSING'].map(readingType=>({tankId:t.tankId,readingType,source:'MANUAL',productDipMm:'1000.000',waterDipMm:'0.000'})));
   const nozzles=ws.nozzles.map((n:any)=>({nozzleId:n.nozzleId,openingTotalizer:n.suggestedOpeningTotalizer||'0.000',closingTotalizer:(Number(n.suggestedOpeningTotalizer||'0.000')+100).toFixed(3),testingQuantity:'0.000'}));
   await ok('/api/v1/shifts/'+id+'/tank-readings/batch','POST',{readings:tanks});
@@ -115,6 +115,38 @@ describe('Independent CNG workstream',()=>{
   expect((await ok(base+'?from='+day+'&to=2026-10-16')).records).toHaveLength(1);
   await ok(endpoint,'POST',{...cmd,recordId:saved.id,expectedSnapshot:entry.snapshot,action:'REOPEN'});
   expect((await ok(base+'?from='+day+'&to=2026-10-16')).records[0].status).toBe('DRAFT');
+ });
+ it('reopens post-cutover independently reviewed receipt with zero-receipt frozen stock, preserves evidence and blocks historical date changes',async()=>{
+  const date='2026-12-02',base=outlet+'/independent-fuel-receipts',endpoint='/api/v1/admin/operation-corrections';
+  const shift=await open(date);await fillLiquid(shift.id,date);
+  // Isolated test fixture: saved per-shift ledger predates independent day receipt review.
+  await local.prepare("INSERT INTO shift_stock_reconciliations(id,operational_shift_id,outlet_id,tank_id,product_id,opening_stock_milliunits,receipt_quantity_milliunits,sales_quantity_milliunits,theoretical_closing_stock_milliunits,physical_closing_stock_milliunits,variance_milliunits,variance_status,calculated_at,created_at,updated_at) SELECT ?,s.id,s.outlet_id,t.tank_id,t.product_id,1000000,0,100000,900000,900000,0,'BALANCED',?,?,? FROM operational_shifts s JOIN operational_shift_tanks t ON t.operational_shift_id=s.id WHERE s.id=? LIMIT 1").bind('stock-correction-test',date,date,date,shift.id).run();
+  const payload={ttNumber:'TT-HIST',invoiceNumber:'INV-HIST',invoiceDate:date,arrivalAt:date+'T09:00',startAt:date+'T09:20',endAt:date+'T10:00',seal:'INTACT',sealNote:'',remarks:'',lines:[{...emptyIndependentLine(),tankId:'tank-ro1-1',invoiceQty:'1000',preDip:'500',preWater:'0',preAt:date+'T09:10',postDip:'600',postWater:'0',postAt:date+'T10:15',density:'740',invoiceDensity:'740',temperature:'25',receivedQty:'1000',source:'Verified unloading record',allocations:[{date,qty:'1000'}]}]};
+  const saved=await ok(base,'POST',{payload},201);
+  await ok(base+'/'+saved.id,'PATCH',{payload,expectedRevision:1,reason:'Verified receipt',review:true,confirm:true});
+  const query=endpoint+'?outletId=ro-1001&businessDate='+date;
+  const entry=(await ok(query)).records.find((r:any)=>r.id===saved.id);
+  expect(entry.archiveBlockedReason).toBeTruthy();expect(entry.reopenBlockedReason).toBeUndefined();
+  const command={outletId:'ro-1001',businessDate:date,shiftId:null,kind:'RECEIPT',reason:'Verified receipt correction',confirm:true,recordId:saved.id,expectedSnapshot:entry.snapshot};
+  expect((await call(endpoint,'POST',{...command,action:'ARCHIVE'})).status).toBe(409);
+  const stockBefore=await local.prepare('SELECT * FROM shift_stock_reconciliations').all();
+  await ok(endpoint,'POST',{...command,action:'REOPEN'});
+  expect(await local.prepare('SELECT * FROM shift_stock_reconciliations').all()).toEqual(stockBefore);
+  const reopened=(await ok(base+'?from='+date+'&to='+date)).records.find((r:any)=>r.id===saved.id);
+  expect(reopened.status).toBe('DRAFT');
+  const pending=await ok(outlet+'/fuel/daily-summary?businessDate='+date);
+  expect(pending.dailyStockReconciliation?.status).toBe('PENDING');
+  expect(pending.independentIncoming.reviewedReceiptCount).toBe(0);
+  const nextDay='2026-12-03';
+  const moved={...payload,arrivalAt:nextDay+'T09:00',startAt:nextDay+'T09:20',endAt:nextDay+'T10:00'};
+  expect((await call(base+'/'+saved.id,'PATCH',{payload:moved,expectedRevision:reopened.revision,reason:'Move historical date'})).status).toBe(409);
+  const edited={...payload,remarks:'Corrected verified document',lines:[{...payload.lines[0],invoiceQty:'1200',receivedQty:'1200',allocations:[{date,qty:'1200'}]}]};
+  const reviewed=await ok(base+'/'+saved.id,'PATCH',{payload:edited,expectedRevision:reopened.revision,reason:'Verified corrected quantity',review:true,confirm:true});
+  expect(reviewed.status).toBe('REVIEWED');expect(reviewed.payload.lines[0].receivedQty).toBe('1200');
+  const revised=await ok(outlet+'/fuel/daily-summary?businessDate='+date);
+  expect(revised.independentIncoming.byProduct[0].quantityMilliunits).toBe(1200000);
+  expect(await local.prepare('SELECT * FROM shift_stock_reconciliations').all()).toEqual(stockBefore);
+  expect((await ok(query)).archives.some((a:any)=>a.action==='REOPEN')).toBe(true);
  });
  it('non-CNG outlet has no workstream and no CNG pending status',async()=>{
   expect((await ok(outlet+'/cng/configuration')).applicable).toBe(false);
