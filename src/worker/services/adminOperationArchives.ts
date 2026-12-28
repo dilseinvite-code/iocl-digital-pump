@@ -1,12 +1,14 @@
 import type {AppContext} from '../middleware/auth';
 import {z} from 'zod';
+import {DirectDeletionError,directDeletionAvailable,shiftDeletionPreview,deleteShift,continuityWrites,invalidateShiftCalculations,legacyReceiptPreview,changeLegacyReceipt} from './adminDirectDeletion';
 import {INDEPENDENT_RECEIPT_CUTOVER} from '../../shared/independentFuelReceipt';
 type Scalar=string|number|null;
 type Row=Record<string,Scalar>;
 const kinds={FINANCE:'shift_financial_reconciliations',COLLECTION:'shift_collections',NOZZLE:'nozzle_meter_readings',DIP:'tank_stock_readings',RECEIPT:'independent_fuel_receipts',LEGACY_CNG:'cng_shift_logs'} as const;
 type Kind=keyof typeof kinds;
-const input=z.object({outletId:z.string().min(1).max(120),businessDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),shiftId:z.string().max(120).nullable(),kind:z.enum(['FINANCE','COLLECTION','NOZZLE','DIP','RECEIPT','LEGACY_CNG']),recordId:z.string().min(1).max(120),expectedSnapshot:z.string().max(750000).optional(),reason:z.string().trim().min(5).max(500),action:z.enum(['ARCHIVE','RESTORE','REOPEN']),confirm:z.literal(true)}).strict();
-type Input=z.infer<typeof input>;
+const input=z.object({outletId:z.string().min(1).max(120),businessDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),shiftId:z.string().max(120).nullable(),kind:z.enum(['FINANCE','COLLECTION','NOZZLE','DIP','RECEIPT','LEGACY_CNG','SHIFT','LEGACY_RECEIPT']),recordId:z.string().min(1).max(120),expectedSnapshot:z.string().max(750000).optional(),reason:z.string().trim().min(5).max(500),action:z.enum(['ARCHIVE','RESTORE','REOPEN']),confirm:z.literal(true)}).strict();
+type FullInput=z.infer<typeof input>;
+type Input=Omit<FullInput,'kind'>&{kind:Kind};
 class Blocked extends Error{}
 function check(ok:unknown,msg:string):asserts ok {if(!ok)throw new Blocked(msg);}
 const ident=(s:string)=>{check(/^[a-z_][a-z_0-9]*$/.test(s),'Invalid database schema.');return '"'+s+'"';};
@@ -47,11 +49,16 @@ async function guardWithReason(d:D1Database,statement:string,args:Scalar[],reaso
  return requireSql(d,statement,args);
 }
 async function receiptPolicy(d:D1Database,r:Row,reopen:boolean){
- check(!String(r.id).startsWith('ifr-legacy-'),'Imported original receipt: use linked evidence review.');
+ const imported=String(r.id).startsWith('ifr-legacy-');
  const independentDay=String(r.arrival_date)>=INDEPENDENT_RECEIPT_CUTOVER;
+ if(imported){
+   const source=String(r.id).slice(11);
+   if(!reopen)return []; // Delete both linked records atomically in execute().
+   return [await guardWithReason(d,"SELECT EXISTS(SELECT 1 FROM fuel_receipts WHERE id=? AND outlet_id=? AND status IN ('ARRIVED','VERIFIED','DECANTED'))",[source,r.outlet_id],'Original linked receipt is no longer pending.')];
+ }
  return [
-  await guardWithReason(d,legacyReceiptGuard,[r.outlet_id,r.id,r.invoice_number],'Invoice is linked to an original shift receipt; review the original evidence first.'),
-  await guardWithReason(d,receiptStockGuard(independentDay),receiptGuardArgs(r),'Receipt is linked to saved legacy stock quantities. Correct the original linked receipt first.')
+  await guardWithReason(d,legacyReceiptGuard,[r.outlet_id,r.id,r.invoice_number],'Invoice is linked to an original shift receipt; correct the original record first.'),
+  ...(!independentDay?[await guardWithReason(d,receiptStockGuard(false),receiptGuardArgs(r),'Pre-cutover receipt is linked to saved shift stock quantities.')]:[])
  ];
 }
 function getScope(b:Input,table:string){return b.kind==='RECEIPT'?{where:'id=? AND outlet_id=? AND arrival_date=?',args:[b.recordId,b.outletId,b.businessDate]}:{where:'id=? AND outlet_id=? AND operational_shift_id=?',args:[b.recordId,b.outletId,b.shiftId]};}
@@ -77,11 +84,8 @@ async function policy(d:D1Database,b:Input,s:Row|null,r:Row){
    statements.push(financePending(d,s));
    if(b.kind==='LEGACY_CNG'){statements.push(noLater(d,s));statements.push(requireSql(d,'SELECT NOT EXISTS(SELECT 1 FROM cng_shift_workstreams WHERE operational_shift_id=?)',[s.id]));}
  }else{
-   // Closed liquid records require a continuity/stock correction, not deletion in place.
-   check(s.status==='OPEN','For closed liquid readings use Historical Liquid Correction. Safe deletion requires an open shift.');
-   statements.push(requireSql(d,"SELECT EXISTS(SELECT 1 FROM operational_shifts WHERE id=? AND status='OPEN')",[s.id]),await guardWithReason(d,noLaterSql,noLaterArgs(s),'A later shift depends on these readings. Safe deletion is blocked.'));
-   // Do not leave an already calculated stock ledger falsely current.
-   statements.push(await guardWithReason(d,'SELECT NOT EXISTS(SELECT 1 FROM shift_stock_reconciliations WHERE operational_shift_id=?)',[s.id],'Saved stock reconciliation depends on these readings. Edit through the reading workspace instead.'));
+   check(['OPEN','CLOSED'].includes(String(s.status)),'Shift is closing or locked. Refresh.');
+   statements.push(requireSql(d,"SELECT EXISTS(SELECT 1 FROM operational_shifts WHERE id=? AND status IN ('OPEN','CLOSED'))",[s.id]));
    if(b.kind==='DIP'){check(['OPENING','CLOSING'].includes(String(r.reading_type)),'Receipt dip evidence must remain with the receipt.');statements.push(requireSql(d,'SELECT NOT EXISTS(SELECT 1 FROM fuel_receipt_tank_lines WHERE pre_decant_reading_id=? OR post_decant_reading_id=?)',[r.id,r.id]));}
  }
  return statements;
@@ -104,14 +108,24 @@ async function execute(c:AppContext,b:Input){
      check(JSON.stringify(source.map(s=>s.snapshot))===a.source_json,'Sales or collections changed. Re-finalize finance instead of restoring stale totals.');
      writes.push(...financeSourceFences(d,source));
    }
+   if((b.kind==='NOZZLE'||b.kind==='DIP')&&shift)writes.push(...await invalidateShiftCalculations(c,shift,b.reason,at));
    writes.push(insertRow(d,table,old,empty.cols));
+   if(b.kind==='NOZZLE'&&shift)writes.push(...continuityWrites(d,shift,[String(old.nozzle_id)],b.reason,at));
    if(b.kind==='FINANCE')writes.push(d.prepare("UPDATE deferred_shift_finance SET finance_status='COMPLETED',financial_reconciliation_id=?,financial_closed_at=?,financial_closed_by_user_id=? WHERE operational_shift_id=? AND finance_status='PENDING' RETURNING operational_shift_id").bind(old.id,at,actor,b.shiftId));
    writes.push(d.prepare('INSERT INTO admin_operation_restores(archive_id,actor_id,reason,created_at) VALUES(?,?,?,?) RETURNING archive_id').bind(a.id,actor,b.reason,at),audit(c,event,actual,null,String(a.id),at));
    await d.batch(writes);return;
  }
  check(snap.rows.length===1,'Record not found in selected outlet/date/shift.');
  const old=snap.rows[0];check(b.expectedSnapshot===JSON.stringify(old),'Saved record changed. Refresh before confirming.');
+ if(b.kind==='RECEIPT'&&b.action==='ARCHIVE'&&String(old.id).startsWith('ifr-legacy-')){
+   check(await directDeletionAvailable(d),'Direct linked receipt deletion is not enabled.');
+   const source=String(old.id).slice(11);
+   const linked=await d.prepare('SELECT s.* FROM operational_shifts s JOIN fuel_receipts r ON r.operational_shift_id=s.id AND r.outlet_id=s.outlet_id WHERE r.id=? AND s.outlet_id=?').bind(source,b.outletId).first<Row>();
+   check(linked,'Original linked receipt no longer exists.');
+   await changeLegacyReceipt(c,linked,source,undefined,b.reason,false,b.expectedSnapshot);return;
+ }
  const writes=[fence(d,snap),...await policy(d,b,shift,old)];
+ if((b.kind==='NOZZLE'||b.kind==='DIP')&&shift&&b.action==='ARCHIVE')writes.push(...await invalidateShiftCalculations(c,shift,b.reason,at));
  if(b.action==='REOPEN'){check(b.kind==='RECEIPT'&&old.status==='REVIEWED','Only reviewed independent receipts can reopen directly here. Use Safe Delete for finalized finance.');}
  let sourceJson:null|string=null;
  if(b.kind==='FINANCE'){
@@ -128,6 +142,7 @@ async function execute(c:AppContext,b:Input){
    // Retain before image for audit; a revised draft can be reviewed by normal receipt workflow.
    writes.push(d.prepare("UPDATE independent_fuel_receipts SET status='DRAFT',reviewed_by=NULL,reviewed_at=NULL,revision=revision+1,updated_at=? WHERE id=? AND outlet_id=? AND status='REVIEWED' RETURNING id").bind(at,b.recordId,b.outletId));
  }else writes.push(d.prepare('DELETE FROM '+ident(table)+' WHERE '+scope.where+' RETURNING id').bind(...scope.args));
+ if(b.kind==='NOZZLE'&&shift&&b.action==='ARCHIVE')writes.push(...continuityWrites(d,shift,[String(old.nozzle_id)],b.reason,at));
  writes.push(audit(c,event,b,old,event,at));
  await d.batch(writes);
 }
@@ -138,19 +153,34 @@ export async function adminOperationArchives(c:AppContext,write:boolean){
  if(!await schemaAvailable(d))return fail(409,'NOT_ENABLED','Admin correction migration is not enabled.');
  try{
    if(write){const parsed=input.safeParse(await c.req.json().catch(()=>null));if(!parsed.success)return fail(400,'VALIDATION_ERROR','Confirm exact outlet, date, record, action and reason.');
-     await execute(c,parsed.data);return c.json({success:true,data:{saved:true}});}
+     const cmd=parsed.data;
+     if(cmd.kind==='SHIFT'||cmd.kind==='LEGACY_RECEIPT'){
+       check(cmd.action!=='RESTORE','Full shift/receipt backup is retained internally; restore is not available here.');
+       const s=await getShift(d,cmd);check(s,'Select the exact outlet/date/shift.');
+       check(await directDeletionAvailable(d),'Direct deletion is not enabled.');
+       if(cmd.kind==='SHIFT'){check(cmd.action==='ARCHIVE'&&cmd.recordId===s.id,'Confirm the exact shift deletion.');await deleteShift(c,s,cmd.expectedSnapshot,cmd.reason);}
+       else await changeLegacyReceipt(c,s,cmd.recordId,cmd.expectedSnapshot,cmd.reason,cmd.action==='REOPEN');
+     }else await execute(c,cmd as Input);
+     return c.json({success:true,data:{saved:true}});}
    const outletId=c.req.query('outletId')||'',businessDate=c.req.query('businessDate')||'',shiftId=c.req.query('shiftId')||null;
    if(!outletId||!/^\d{4}-\d{2}-\d{2}$/.test(businessDate))return fail(400,'VALIDATION_ERROR','Choose outlet and date.');
    const shift=await getShift(d,{outletId,businessDate,shiftId});
    if(shiftId&&!shift)return fail(404,'NOT_FOUND','Shift not found in selected outlet/date.');
    const records=[];
+   if(c.req.query('only')==='SHIFT'){
+     check(shift,'Select exact shift.');
+     return c.json({success:true,data:{records:[await shiftDeletionPreview(d,shift)],archives:[],shiftStatus:shift.status}});
+   }
    let liquidArchiveBlock:string|undefined;
+   const enabled=await directDeletionAvailable(d);
    if(shift){
-     if(shift.status!=='OPEN')liquidArchiveBlock='Closed or closing readings cannot be deleted. Use Historical Liquid Correction for a closed shift.';
-     else {
-       const later=await d.prepare('SELECT ('+noLaterSql+') AS ok').bind(...noLaterArgs(shift)).first<{ok:number}>();
-       if(later?.ok!==1)liquidArchiveBlock='A later shift depends on these readings. Safe deletion is blocked.';
-       else if(await d.prepare('SELECT 1 FROM shift_stock_reconciliations WHERE operational_shift_id=? LIMIT 1').bind(shift.id).first())liquidArchiveBlock='Saved stock reconciliation depends on these readings. Edit through the reading workspace instead.';
+     if(!['OPEN','CLOSED'].includes(String(shift.status)))liquidArchiveBlock='Shift is closing or locked.';
+     if(enabled){
+       try{records.push(await shiftDeletionPreview(d,shift));}catch(e){if(!(e instanceof DirectDeletionError))throw e;records.push({id:shift.id,kind:'SHIFT',label:'Shift · '+shift.status,snapshot:'',archiveBlockedReason:e.message});}
+       const legacy=(await rowSnapshot(d,'fuel_receipts','operational_shift_id=? AND outlet_id=?',[shift.id,outletId])).rows;
+       for(const receipt of legacy){
+         try{records.push(await legacyReceiptPreview(d,shift,String(receipt.id)));}catch(e){if(!(e instanceof DirectDeletionError))throw e;records.push({id:receipt.id,kind:'LEGACY_RECEIPT',label:String(receipt.invoice_number),snapshot:'',archiveBlockedReason:e.message,reopenBlockedReason:e.message});}
+       }
      }
    }
    for(const [kind,table] of Object.entries(kinds) as [Kind,string][]){
@@ -172,5 +202,5 @@ export async function adminOperationArchives(c:AppContext,write:boolean){
    }
    const archives=(await d.prepare('SELECT a.id,a.kind,a.record_id AS recordId,a.action,a.reason,a.created_at AS createdAt,a.shift_id AS shiftId, r.created_at AS restoredAt FROM admin_operation_archives a LEFT JOIN admin_operation_restores r ON r.archive_id=a.id WHERE a.outlet_id=? AND a.business_date=? AND (a.shift_id IS NULL OR a.shift_id=?) ORDER BY a.created_at DESC LIMIT 100').bind(outletId,businessDate,shiftId).all()).results;
    return c.json({success:true,data:{records,archives,shiftStatus:shift?.status??null}});
- }catch(e){return fail(409,'CORRECTION_BLOCKED',e instanceof Blocked?e.message:'Action blocked by linked evidence or concurrent changes. Refresh and review before retrying.');}
+ }catch(e){return fail(409,'CORRECTION_BLOCKED',e instanceof Blocked||e instanceof DirectDeletionError?e.message:'Action blocked by linked evidence or concurrent changes. Refresh and review before retrying.');}
 }

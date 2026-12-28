@@ -18,7 +18,7 @@ export async function deferredReceiptStates(db: AppDatabase, ids: string[]) {
     for(const row of rows) result.set(row.id,row.state==='FINALIZING'?'REVIEW_REQUIRED':row.state as DeferredReceiptStatus);
   }
   }
-  for(const [id,entry] of await historicalReceiptStates(db,ids))result.set(id,entry.status);
+  for(const [id,entry] of await historicalReceiptStates(db,ids))if(entry.status!=='COMPLETED'||!result.has(id))result.set(id,entry.status);
   return result;
 }
 /** Only an OPEN shift or an explicitly deferred CLOSED shift may accept receipt evidence.
