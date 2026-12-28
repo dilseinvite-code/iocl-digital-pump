@@ -8,8 +8,8 @@ type Dip={id:string;label:string;productDip:string;waterDip:string};
 type Amounts={fuel:number;cng:number;lube:number;total:number;collections:number;variance:number};
 type Preview={meterImpact:{id:string;before:string[];after:string[]}[];dipImpact:{id:string;before:string[];after:string[]}[];reviewToken:string;before:Amounts;after:Amounts;metersChanged:number;dipsChanged:number;tankImpact:{tankId:string;tankNumber:number;changes:{type:string;before:number;after:number}[];salesDelta:number}[];continuity:{readingId:string;nozzleId:string;previousDate:string|null;previousClosing:number|null;nextDate:string|null;nextOpening:number|null;newOpening:number;newClosing:number}[];stockLedgerUpdated:boolean};
 const field='w-full rounded border border-slate-300 bg-white px-2 py-2 text-sm';
-export function HistoricalLiquidCorrectionPanel({workspace,onSaved}:{workspace:DailyOperationsShiftWorkspace;onSaved:()=>Promise<unknown>}){
-  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
+export function HistoricalLiquidCorrectionPanel({workspace,onSaved,initiallyOpen=false}:{workspace:DailyOperationsShiftWorkspace;onSaved:()=>Promise<unknown>;initiallyOpen?:boolean}){
+  const [open,setOpen]=useState(initiallyOpen),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
   const originalMeters=():Meter[]=>workspace.nozzles.filter(n=>n.reading&&n.productUnit==='LITRE'&&n.productCategory!=='CNG').map(n=>({id:n.reading!.id,label:'DU '+n.dispenserNumber+' / N'+n.nozzleNumber+' · '+n.productCode,opening:n.reading!.openingTotalizerStr,closing:n.reading!.closingTotalizerStr,testing:n.reading!.testingQuantityStr}));
   const originalDips=():Dip[]=>workspace.tanks.filter(t=>t.productUnit==='LITRE').flatMap(t=>[t.openingReading,t.closingReading].flatMap(r=>r?[{id:r.id,label:'Tank '+t.tankNumber+' · '+t.productCode+' · '+r.readingType,productDip:r.productDipMmStr??formatMilliunits(r.productDipMmMilliunits),waterDip:r.waterDipMmStr??formatMilliunits(r.waterDipMmMilliunits)}]:[]));
   const [meters,setMeters]=useState<Meter[]>(originalMeters),[dips,setDips]=useState<Dip[]>(originalDips),[reason,setReason]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[verified,setVerified]=useState(false);
@@ -29,7 +29,7 @@ export function HistoricalLiquidCorrectionPanel({workspace,onSaved}:{workspace:D
     finally{setBusy(false);}
   };
   const money=(n:number)=>'₹'+formatPaiseToMoney(n);
-  return <section className="rounded-xl border border-amber-300 bg-white p-4 space-y-3" data-testid="historical-liquid-correction">
+  return <section id="historical-liquid-correction" className="scroll-mt-24 rounded-xl border border-amber-300 bg-white p-4 space-y-3" data-testid="historical-liquid-correction">
     <div className="flex flex-wrap justify-between gap-3 items-center"><div><h3 className="font-bold text-[#17365D]">Admin historical reading correction</h3><p className="text-xs text-slate-600">Correct saved liquid nozzle and opening/closing dip readings without reopening the shift. CNG, receipts and collections stay unchanged.</p></div>
     <button type="button" className="rounded bg-[#17365D] px-4 py-2 text-sm text-white" disabled={busy} onClick={()=>{if(open){setOpen(false);invalidate();}else{setMeters(originalMeters());setBaseMeters(originalMeters());setDips(originalDips());setBaseDips(originalDips());setReason('');invalidate();setOpen(true);}}}>{open?'Cancel correction':'Edit closed readings'}</button></div>
     {success&&<p role="status" className="text-sm text-green-700">{success}</p>}

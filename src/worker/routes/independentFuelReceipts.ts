@@ -160,6 +160,17 @@ async function save(c:AppContext){
   if(old&&(old.status!=='DRAFT'||old.revision!==body.expectedRevision))return fail(c,409,'STALE_OR_REVIEWED','Receipt changed or has already been reviewed. Refresh the register.');
   if(old&&(typeof body.reason!=='string'||body.reason.trim().length<5||body.reason.trim().length>500))return fail(c,400,'REASON_REQUIRED','Enter a correction reason of 5–500 characters.');
   if(review&&(!old||body.confirm!==true))return fail(c,400,'REVIEW_CONFIRM_REQUIRED','Save the draft first, then explicitly confirm manager document review.');
+  // Historical reopened receipts must continue covering the same business dates, so no prior
+  // day can silently fall back to obsolete stock or no-delivery evidence after re-review.
+  if(old&&old.arrival_date>=INDEPENDENT_RECEIPT_CUTOVER&&await raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='admin_operation_archives'").first()){
+    const archive=await raw.prepare("SELECT before_json FROM admin_operation_archives WHERE outlet_id=? AND kind='RECEIPT' AND record_id=? AND action='REOPEN' ORDER BY rowid DESC LIMIT 1").bind(outlet,id).first<{before_json:string}>();
+    if(archive){
+      const previous=JSON.parse(JSON.parse(archive.before_json).payload_json) as typeof input;
+      const dates=(p:typeof input)=>JSON.stringify([...new Set(p.lines.flatMap(l=>l.allocations.map(a=>a.date)))].sort());
+      if(input.arrivalAt.slice(0,10)!==previous.arrivalAt.slice(0,10)||input.startAt.slice(0,10)!==previous.startAt.slice(0,10)||input.endAt.slice(0,10)!==previous.endAt.slice(0,10)||(review&&dates(input)!==dates(previous)))
+        return fail(c,409,'HISTORICAL_RECEIPT_DATES_LOCKED','Keep the original arrival, unloading and allocation dates. Historical date changes require linked stock review; quantities, tank allocation and evidence can be corrected within these dates.');
+    }
+  }
   const sourceId=old?originalReceiptId(id):null;
   const original=sourceId?await raw.prepare("SELECT id,invoice_number,status FROM fuel_receipts WHERE id=? AND outlet_id=?").bind(sourceId,outlet).first<{id:string;invoice_number:string;status:string}>():null;
   if(sourceId&&(!original||!['ARRIVED','VERIFIED','DECANTED'].includes(original.status)||input.invoiceNumber!==original.invoice_number.trim()))return fail(c,409,'ORIGINAL_LINK_CONFLICT','The linked original invoice or status changed. Do not post this document; authorized review is required.');
