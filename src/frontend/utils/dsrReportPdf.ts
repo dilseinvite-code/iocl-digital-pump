@@ -327,7 +327,7 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     activeDay=undefined;
     const heading='Independent incoming fuel | Separate ledger';
     start(heading);
-    note('Reviewed receipt-date allocations may include historical invoice basis. Dates marked daily stock calculated already include receipts in the main DSR; remaining dates are provisional. Do not count twice.',heading,amber);
+    note('Reviewed receipt-date allocations may include historical invoice basis. Reviewed quantities may already appear in provisional main DSR rows. Dates marked daily stock calculated are reconciled. Do not count twice.',heading,amber);
     table({title:'Reviewed independent incoming evidence',headers:['Actual receipt date','Product','Reviewed incoming (L)'],rows:report.days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>({cells:[d.businessDate,p.productName,savedQuantity(p.quantityMilliunits)]})):[{cells:[d.businessDate,'No reviewed independent entries','0.000']}]):[{cells:[d.businessDate,'Evidence unavailable','Not recorded']}]),weights:[1.2,2,1.3],numeric:[2],heading});
   }
   const calculatedDates=report.days.flatMap(d=>d.dailyStockReconciliation?.status==='CALCULATED'?[d.businessDate+' ('+d.dailyStockReconciliation.basis.replaceAll('_',' ').toLowerCase()+')']:[]);

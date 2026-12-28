@@ -1045,6 +1045,29 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const dailyCalculated=dailyState==='CALCULATED'&&verifiedDay?.dailyStockReconciliation?.status==='CALCULATED'?verifiedDay.dailyStockReconciliation:null;
   const dailyReason=verifiedDay?.dailyStockReconciliation?.status==='PENDING'?verifiedDay.dailyStockReconciliation.reason:'Daily stock status not yet verified. Refresh or open DSR.';
   const deferredReceiptPending=currentShift?.deferredReceiptStatus==='PENDING'&&!dailyCalculated;
+  const pendingStock=verifiedDay?.dailyStockReconciliation?.status==='PENDING'?verifiedDay.dailyStockReconciliation:null;
+  const canConfirmDaily=hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ);
+  const confirmDailyStock=async()=>{
+    if(!currentShift||!selectedOutletId||!pendingStock||!canConfirmDaily||computeSubmitting)return;
+    const reviewKey=pendingStock.receiptReviewKey;
+    if(!reviewKey&&!pendingStock.canConfirmNoDelivery)return;
+    const message=reviewKey?'Confirm the reviewed independent receipt register is complete for this date; unlinked old dips are not additional deliveries.':'Confirm that NO fuel delivery occurred on this date. Check the register first.';
+    if(!window.confirm(message))return;
+    const reason=window.prompt('Enter delivery-register reference or explanation (at least 10 characters).')?.trim();
+    if(!reason||reason.length<10||reason.length>500)return;
+    setComputeSubmitting(true);setErrorMsg(null);setSuccessMsg(null);
+    try{
+      const res=await apiFetch<DailyFuelSummary>('/api/v1/outlets/'+encodeURIComponent(selectedOutletId)+'/independent-fuel-receipts/'+(reviewKey?'confirm-daily-receipts':'confirm-no-delivery'),{method:'POST',body:JSON.stringify({businessDate:currentShift.businessDate,reason,confirm:true,reviewKey})});
+      if(!res.success||res.data?.dailyStockReconciliation?.status!=='CALCULATED')throw Error(res.error?.message||'Daily stock could not be confirmed. Refresh.');
+      if(selectedRef.current===currentShift.id){setStockDay(res.data);setSuccessMsg('Daily stock reconciliation closed.');setStockRefresh(n=>n+1);}
+    }catch(e){setErrorMsg(e instanceof Error?e.message:'Daily stock confirmation failed.');}
+    finally{setComputeSubmitting(false);}
+  };
+  const dailyStockActions=independentDay&&pendingStock&&<div className="flex flex-wrap gap-2 mt-2">
+    {canConfirmDaily&&(pendingStock.receiptReviewKey||pendingStock.canConfirmNoDelivery)&&<button type="button" disabled={computeSubmitting} onClick={()=>void confirmDailyStock()} className="receipt-primary">{computeSubmitting?'Closing…':pendingStock.receiptReviewKey?'Verify receipts & close reconciliation':'Confirm no delivery & close reconciliation'}</button>}
+    <button type="button" onClick={()=>navigate('independent-fuel-receipts')} className="receipt-secondary">Review fuel receipts</button>
+    <button type="button" onClick={()=>{setStockDay(null);setStockRefresh(n=>n+1);}} className="receipt-secondary">Refresh reconciliation</button>
+  </div>;
   const openDayDsr=()=>{if(currentShift){remember(toWorkbenchSelection(currentShift));navigate('dsr-reports');}};
   const approveReceiptWork=async()=>{
     if(!currentShift||currentShift.historicalReceiptCorrection?.status==='PENDING'||!deferredReceiptPending||receiptApprovalBusy||!hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
@@ -1319,7 +1342,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           {[
             { label: 'Tanks', value: tankSnapshots.length, tone: 'blue', icon:Layers },
             { label: 'Dip readings', value: tankReadings.length, tone: 'orange', icon:Droplets },
-            { label: independentDay?'Original shift receipts':'Fuel receipts', value: receipts.length, tone: 'green', icon:Fuel },
+            { label: independentDay?'Reviewed daily receipts':'Fuel receipts', value: independentDay?(verifiedDay?.independentIncoming?.status==='AVAILABLE'?verifiedDay.independentIncoming.reviewedReceiptCount:'—'):receipts.length, tone: 'green', icon:Fuel },
             { label: independentDay?'Original pending receipts':'Pending receipts', value: shiftReceiptSummary.pendingReceipts.length, tone: 'purple', icon:Clock },
           ].map(stat => (
             <div key={stat.label} className="stock-metric" data-color={stat.tone}>
@@ -1483,7 +1506,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           </div>
 
               {currentShift.businessDate>='2026-12-01'&&<div className="dc-panel p-3 text-sm"><strong>Receipt entry is independent from 1 December 2026.</strong><p>This screen retains historical evidence and stock review. Enter tanker documents in the unified register.</p><button type="button" className="font-semibold underline" onClick={()=>navigate('independent-fuel-receipts')}>Open Fuel Receipt &amp; Decantation</button></div>}
-              {independentDay&&<div className="dc-panel p-3 text-sm"><strong>{dailyCalculated?'DAILY STOCK RECONCILED':dailyState==='PENDING'?'DAILY STOCK PENDING':'CHECK DAILY STOCK'}</strong><p>{dailyCalculated?'Daily receipt quantities already included in DSR. No separate approval required.':dailyReason}</p>{hasPermission(PERMISSIONS.REPORTS_READ)&&<button type="button" onClick={openDayDsr} className="font-semibold underline">Open day DSR</button>}</div>}
+              {independentDay&&<div className="dc-panel p-3 text-sm"><strong>{dailyCalculated?'DAILY STOCK RECONCILED':dailyState==='PENDING'?'DAILY STOCK PENDING':'CHECK DAILY STOCK'}</strong><p>{dailyCalculated?'Reviewed daily receipt quantities included in DSR. No separate approval required.':dailyReason}</p>{hasPermission(PERMISSIONS.REPORTS_READ)&&<button type="button" onClick={openDayDsr} className="font-semibold underline">Open day DSR</button>}{dailyStockActions}</div>}
               {!independentDay&&receiptOnly&&currentShift.status==='OPEN'&&<div className="dc-panel p-4"><strong>Receipt work — PENDING</strong><p className="text-sm text-slate-600">Add or complete deliveries whenever they occur. After daily readings close, the authorized manager can approve all deliveries or confirm no delivery and save final stock. Finance is a separate operation.</p></div>}
               {deferredReceiptPending && !history && !independentDay && <div className="dc-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div><strong>Fuel receipt &amp; decantation — PENDING</strong><p className="text-sm text-slate-600">Daily readings are locked. Add each delivery, complete tank dips, and approve all receipts. Stock reconciliation remains provisional until approval.</p></div>
@@ -1724,7 +1747,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       {/* Tab Content: RECONCILIATION */}
       {currentShift && activeTab === 'RECONCILIATION' && (
         <div className="stock-task-content space-y-4">
-          {independentDay&&<div className="dc-panel p-4 space-y-3"><h2 className="font-bold">Daily stock reconciliation · {currentShift.businessDate}</h2><p className="text-sm">{dailyCalculated?'DAILY STOCK RECONCILED · '+dailyCalculated.basis.replaceAll('_',' '):dailyReason}</p>{dailyCalculated&&<div className="overflow-x-auto"><table className="stock-data-table w-full text-left text-xs"><thead><tr>{['Tank','Product','Opening','Receipts','Net sales','Book close','Physical close','Gain / loss'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{dailyCalculated.tanks.map(t=><tr key={t.tankId}>{['Tank '+t.tankNumber,verifiedDay?.byProduct.find(p=>p.productId===t.productId)?.productCode||t.productId,...[t.openingMilliunits,t.receiptsMilliunits,t.netSalesMilliunits,t.bookClosingMilliunits,t.physicalClosingMilliunits,t.varianceMilliunits].map(n=>formatMilliunits(n))].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>}<p className="text-xs text-slate-600">Business-date totals, not a separate shift ledger. Original shift reconciliation below remains historical.</p>{hasPermission(PERMISSIONS.REPORTS_READ)&&<button type="button" onClick={openDayDsr} className="font-semibold underline text-sm">Open day DSR</button>}</div>}
+          {independentDay&&<div className="dc-panel p-4 space-y-3"><h2 className="font-bold">Daily stock reconciliation · {currentShift.businessDate}</h2><p className="text-sm">{dailyCalculated?'DAILY STOCK RECONCILED · '+dailyCalculated.basis.replaceAll('_',' '):dailyReason}</p>{dailyCalculated&&<div className="overflow-x-auto"><table className="stock-data-table w-full text-left text-xs"><thead><tr>{['Tank','Product','Opening','Receipts','Net sales','Book close','Physical close','Gain / loss'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{dailyCalculated.tanks.map(t=><tr key={t.tankId}>{['Tank '+t.tankNumber,verifiedDay?.byProduct.find(p=>p.productId===t.productId)?.productCode||t.productId,...[t.openingMilliunits,t.receiptsMilliunits,t.netSalesMilliunits,t.bookClosingMilliunits,t.physicalClosingMilliunits,t.varianceMilliunits].map(n=>formatMilliunits(n))].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>}<p className="text-xs text-slate-600">Business-date totals, not a separate shift ledger. Original shift reconciliation below remains historical.</p>{hasPermission(PERMISSIONS.REPORTS_READ)&&<button type="button" onClick={openDayDsr} className="font-semibold underline text-sm">Open day DSR</button>}{dailyStockActions}</div>}
           {!independentDay&&deferredReceiptPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">Provisional stock only. Receipt work is pending. Final stock is recalculated during receipt approval.</div>}
 
           <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-4">

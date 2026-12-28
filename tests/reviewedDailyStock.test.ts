@@ -30,6 +30,15 @@ describe('Reviewed daily stock cutover',()=>{
   if(noDelivery.status==='CALCULATED')expect(noDelivery.products[0].receiptsMilliunits).toBe(0);
   expect(calculateReviewedDayStock({...e,noDeliveryConfirmed:true,unresolvedReceipts:true}).status).toBe('PENDING');
  });
+ it('accepts reviewed invoice allocations only with explicit historical policy and never treats them as measured evidence',()=>{
+  const e=fixture();e.allocations[0].invoiceBasis=true;
+  expect(calculateReviewedDayStock(e).status).toBe('PENDING');
+  const result=calculateReviewedDayStock({...e,acceptReviewedInvoiceBasis:true});
+  expect(result.status).toBe('CALCULATED');
+  if(result.status==='CALCULATED')expect(result.products[0].receiptsMilliunits).toBe(3880000);
+  expect(calculateReviewedDayStock({...e,acceptReviewedInvoiceBasis:true,unresolvedReceipts:true}).status).toBe('PENDING');
+  expect(calculateReviewedDayStock({...e,acceptReviewedInvoiceBasis:true,legacyReceiptsPresent:true}).status).toBe('PENDING');
+ });
  it('does not finalize unresolved, invoice-only, legacy, incomplete or open-shift evidence',()=>{
   for(const mutate of [
    (e:ReturnType<typeof fixture>)=>{e.unresolvedReceipts=true;},

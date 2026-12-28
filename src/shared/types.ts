@@ -2907,9 +2907,9 @@ export interface DailyFuelSummary {
   /** Subset of missingFields pertaining to final receipt/stock review, not shift closure. */
   separateStockReviewWarnings?: string[];
   /** Daily stock calculation from reviewed measured receipts; never a saved shift reconciliation. */
-  dailyStockReconciliation?: {status:'CALCULATED';basis:'REVIEWED_MEASURED'|'MIXED_MEASURED'|'LEGACY_MEASURED'|'CONFIRMED_NO_DELIVERY';tanks:Array<{tankId:string;tankNumber:number;productId:string;openingMilliunits:number;receiptsMilliunits:number;netSalesMilliunits:number;bookClosingMilliunits:number;physicalClosingMilliunits:number;varianceMilliunits:number}>}|{status:'PENDING';reason:string;canConfirmNoDelivery?:boolean};
-  /** Reviewed incoming evidence. Already included in daily totals only when dailyStockReconciliation is CALCULATED. */
-  independentIncoming?: {status:'AVAILABLE'|'UNAVAILABLE';byProduct:Array<{productId:string;productName:string;quantityMilliunits:number;invoiceBasisMilliunits?:number}>;reviewedReceiptCount:number};
+  dailyStockReconciliation?: {status:'CALCULATED';basis:'REVIEWED_MEASURED'|'MIXED_MEASURED'|'LEGACY_MEASURED'|'CONFIRMED_NO_DELIVERY'|'REVIEWED_INVOICE'|'CONFIRMED_INDEPENDENT'|'CONFIRMED_INDEPENDENT_INVOICE';tanks:Array<{tankId:string;tankNumber:number;productId:string;openingMilliunits:number;receiptsMilliunits:number;netSalesMilliunits:number;bookClosingMilliunits:number;physicalClosingMilliunits:number;varianceMilliunits:number}>}|{status:'PENDING';reason:string;canConfirmNoDelivery?:boolean;receiptReviewKey?:string};
+  /** Reviewed incoming evidence. Included in daily totals when calculated or includedInDailyTotals is set (provisional). */
+  independentIncoming?: {status:'AVAILABLE'|'UNAVAILABLE';byProduct:Array<{productId:string;productName:string;quantityMilliunits:number;invoiceBasisMilliunits?:number}>;reviewedReceiptCount:number;includedInDailyTotals?:boolean};
   cng?: CngDailyDsr;
   deferredShiftClosureAvailable?: boolean;
   deferredReceiptClosureAvailable?: boolean;
