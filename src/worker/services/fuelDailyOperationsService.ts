@@ -67,21 +67,24 @@ function dailySummaryAvailability(db: DrizzleD1Database<typeof schema>): DailySu
   };
 }
 
-type IncomingEvidence=NonNullable<DailyFuelSummary['independentIncoming']>&{allocations?:ReviewedDayAllocation[];unresolved?:boolean;related?:boolean};
+type IncomingEvidence=NonNullable<DailyFuelSummary['independentIncoming']>&{allocations?:ReviewedDayAllocation[];unresolved?:boolean;related?:boolean;dateCorrections?:string[]};
 async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string,tableAvailable:Promise<boolean>):Promise<IncomingEvidence|undefined>{
   try{
     if(!(await tableAvailable))return undefined;
-    const [rows,blocked,related]=await Promise.all([db.all<{id:string;tankId:string;productId:string;productName:string;qty:string;basis:string|null;revision:number}>(sql`
+    const [rows,blocked,related,corrections]=await Promise.all([db.all<{id:string;tankId:string;productId:string;productName:string;qty:string;basis:string|null;revision:number}>(sql`
       SELECT i.id,i.revision,json_extract(l.value,'$.tankId') AS tankId,json_extract(t.value,'$.productId') AS productId,json_extract(t.value,'$.productName') AS productName,json_extract(a.value,'$.qty') AS qty,json_extract(l.value,'$.quantityBasis') AS basis
       FROM independent_fuel_receipts i,json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a LEFT JOIN json_each(i.tanks_json) t ON json_extract(t.value,'$.id')=json_extract(l.value,'$.tankId')
       WHERE i.outlet_id=${outletId} AND i.status='REVIEWED' AND json_extract(a.value,'$.date')=${businessDate}
       AND NOT EXISTS(SELECT 1 FROM fuel_receipts r WHERE r.outlet_id=i.outlet_id AND r.status='COMPLETED' AND (i.id='ifr-legacy-'||r.id OR lower(trim(r.invoice_number))=lower(trim(i.invoice_number))))`),
       db.all<{count:number}>(sql`SELECT COUNT(*) AS count FROM independent_fuel_receipts i WHERE i.outlet_id=${outletId} AND ((i.status='DRAFT' AND (i.arrival_date=${businessDate} OR ${businessDate} BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${businessDate}))) OR (i.status='REVIEWED' AND EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${businessDate}) AND EXISTS(SELECT 1 FROM fuel_receipts r WHERE r.outlet_id=i.outlet_id AND r.status!='CANCELLED' AND (i.id='ifr-legacy-'||r.id OR lower(trim(r.invoice_number))=lower(trim(i.invoice_number))))))`),
-      db.all<{count:number}>(sql`SELECT COUNT(*) AS count FROM independent_fuel_receipts i WHERE i.outlet_id=${outletId} AND (i.arrival_date=${businessDate} OR ${businessDate} BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${businessDate}))`)]);
+      db.all<{count:number}>(sql`SELECT COUNT(*) AS count FROM independent_fuel_receipts i WHERE i.outlet_id=${outletId} AND (i.arrival_date=${businessDate} OR ${businessDate} BETWEEN i.arrival_date AND substr(json_extract(i.payload_json,'$.endAt'),1,10) OR EXISTS(SELECT 1 FROM json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a WHERE json_extract(a.value,'$.date')=${businessDate}))`),
+      db.all<{id:string;draft:number}>(sql`SELECT a.id,CASE WHEN i.status='DRAFT' THEN 1 ELSE 0 END AS draft FROM audit_logs a
+        LEFT JOIN independent_fuel_receipts i ON i.id=json_extract(a.new_value_json,'$.receiptId') AND i.outlet_id=${outletId}
+        WHERE a.entity_type='DAILY_STOCK' AND a.entity_id=${outletId+':'+businessDate} AND a.action='DAILY_RECEIPT_DATE_CHANGED' ORDER BY a.id`)]);
     const by=new Map<string,{productId:string;productName:string;quantityMilliunits:number;invoiceBasisMilliunits:number}>();
     const seenAllocations=new Set<string>();
     for(const row of rows){const key=JSON.stringify([row.id,row.tankId]);if(seenAllocations.has(key)||!row.tankId||(row.basis!==null&&row.basis!=='INVOICE'&&row.basis!=='MEASURED'))throw Error('Invalid or duplicate allocation');seenAllocations.add(key);const qty=parseMilliunits(row.qty);if(!row.productId||!Number.isSafeInteger(qty)||qty<=0)throw Error('Invalid receipt quantity');const total=(by.get(row.productId)?.quantityMilliunits||0)+qty;if(!Number.isSafeInteger(total))throw Error('Quantity overflow');by.set(row.productId,{productId:row.productId,productName:row.productName,quantityMilliunits:total,invoiceBasisMilliunits:(by.get(row.productId)?.invoiceBasisMilliunits||0)+(row.basis==='INVOICE'?qty:0)});}
-    return {status:'AVAILABLE',byProduct:[...by.values()].sort((a,b)=>a.productId.localeCompare(b.productId)),reviewedReceiptCount:new Set(rows.map(r=>r.id)).size,allocations:rows.map(r=>({id:r.id,tankId:r.tankId,productId:r.productId,quantityMilliunits:parseMilliunits(r.qty),invoiceBasis:r.basis==='INVOICE',revision:r.revision})),unresolved:Number(blocked[0]?.count||0)>0,related:Number(related[0]?.count||0)>0};
+    return {status:'AVAILABLE',byProduct:[...by.values()].sort((a,b)=>a.productId.localeCompare(b.productId)),reviewedReceiptCount:new Set(rows.map(r=>r.id)).size,allocations:rows.map(r=>({id:r.id,tankId:r.tankId,productId:r.productId,quantityMilliunits:parseMilliunits(r.qty),invoiceBasis:r.basis==='INVOICE',revision:r.revision})),unresolved:Number(blocked[0]?.count||0)>0||corrections.some(r=>r.draft===1),related:Number(related[0]?.count||0)>0,dateCorrections:corrections.map(r=>r.id)};
   }catch{return {status:'UNAVAILABLE',byProduct:[],reviewedReceiptCount:0};}
 }
 
@@ -1168,10 +1171,13 @@ export class FuelDailyOperationsService {
         // only when there is no active original invoice, no stale stock posting and all reviewed evidence is valid.
         const earlyDate=businessDate>='2026-12-01'&&businessDate<='2026-12-15';
         const invoiceBasis=independent.some(a=>a.invoiceBasis);
-        const orphanReviewEligible=earlyDate&&orphanDips.length>0&&!activeReceipts.length&&!conflict&&independent.length>0&&!independentIncoming.unresolved;
+        const correctedZeroDay=!!independentIncoming.dateCorrections?.length&&!independent.length&&!activeReceipts.length;
+        // A moved-away delivery requires explicit confirmation of the remaining
+        // register, even if the old shift has a frozen zero-receipt reconciliation.
+        const orphanReviewEligible=!activeReceipts.length&&!conflict&&!independentIncoming.unresolved&&((earlyDate&&orphanDips.length>0&&independent.length>0)||(correctedZeroDay&&(earlyDate||!orphanDips.length)));
         let reviewKey:string|undefined,reviewConfirmed=false;
         if(orphanReviewEligible){
-          const fingerprint=JSON.stringify([shifts,tankSnapshots,tankReadingsList,nozzleSnapshots,nozzleReadings,independent].map(list=>list.map(row=>JSON.stringify(row)).sort()));
+          const fingerprint=JSON.stringify([shifts,tankSnapshots,tankReadingsList,nozzleSnapshots,nozzleReadings,independent,...(independentIncoming.dateCorrections?.length?[independentIncoming.dateCorrections]:[])].map(list=>list.map(row=>JSON.stringify(row)).sort()));
           reviewKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fingerprint))),n=>n.toString(16).padStart(2,'0')).join('');
           reviewConfirmed=(await db.all(sql`SELECT id FROM audit_logs WHERE entity_type='DAILY_STOCK' AND entity_id=${outletId+':'+businessDate} AND action='DAILY_INDEPENDENT_RECEIPTS_CONFIRMED' AND json_extract(new_value_json,'$.reviewKey')=${reviewKey} LIMIT 1`)).length===1;
         }
@@ -1190,15 +1196,15 @@ export class FuelDailyOperationsService {
           AND (${businessDate} BETWEEN json_extract(a.old_value_json,'$.arrival_date') AND COALESCE(substr(json_extract(json_extract(a.old_value_json,'$.payload_json'),'$.endAt'),1,10),json_extract(a.old_value_json,'$.arrival_date')) OR EXISTS(SELECT 1 FROM json_each(json_extract(a.old_value_json,'$.payload_json'),'$.lines') l,json_each(l.value,'$.allocations') x WHERE json_extract(x.value,'$.date')=${businessDate}))) LIMIT 1`);
           confirmed=rows.length===1;
         }
-        if(independentIncoming.unresolved||conflict||allocations.length||((!allShiftsReconciled||archivedDelivery)&&noDeliveryCandidate)||(!allShiftsReconciled&&independentIncoming.related)){
-          const result=calculateReviewedDayStock({shifts,tanks:tankSnapshots,dips:tankReadingsList,nozzles:nozzleSnapshots,meters:nozzleReadings,allocations,products:byProduct,unresolvedReceipts:!!independentIncoming.unresolved,legacyReceiptsPresent:baseConflict||(!orphanReviewEligible&&orphanDips.length>0),calibrationMissing:uncalibratedTanks.size>0,noDeliveryConfirmed:noDeliveryCandidate,acceptReviewedInvoiceBasis:earlyDate});
+        if(independentIncoming.unresolved||conflict||allocations.length||correctedZeroDay||((!allShiftsReconciled||archivedDelivery)&&noDeliveryCandidate)||(!allShiftsReconciled&&independentIncoming.related)){
+          const result=calculateReviewedDayStock({shifts,tanks:tankSnapshots,dips:tankReadingsList,nozzles:nozzleSnapshots,meters:nozzleReadings,allocations,products:byProduct,unresolvedReceipts:!!independentIncoming.unresolved,legacyReceiptsPresent:baseConflict||(!orphanReviewEligible&&orphanDips.length>0),calibrationMissing:uncalibratedTanks.size>0,noDeliveryConfirmed:noDeliveryCandidate||(correctedZeroDay&&orphanReviewEligible),acceptReviewedInvoiceBasis:earlyDate});
           // An orphan review is possible only if all other stock evidence passes validation.
           if(result.status==='CALCULATED'&&orphanReviewEligible&&!reviewConfirmed){
-            dailyStockReconciliation={status:'PENDING',reason:'Review unlinked old receipt dips against the independent register, then confirm daily stock. No old dips will be posted as receipts.',receiptReviewKey:reviewKey};
+            dailyStockReconciliation={status:'PENDING',reason:correctedZeroDay?'Receipt dates changed. Verify the remaining register quantities and close daily stock.':'Review unlinked old receipt dips against the independent register, then confirm daily stock. No old dips will be posted as receipts.',receiptReviewKey:reviewKey};
           } else
-          if(result.status==='CALCULATED'&&(allocations.length||confirmed)){
+          if(result.status==='CALCULATED'&&(allocations.length||confirmed||(correctedZeroDay&&reviewConfirmed))){
             byProduct.splice(0,byProduct.length,...result.products);
-            dailyStockReconciliation={status:'CALCULATED',basis:!allocations.length?'CONFIRMED_NO_DELIVERY':reviewConfirmed?(invoiceBasis?'CONFIRMED_INDEPENDENT_INVOICE':'CONFIRMED_INDEPENDENT'):invoiceBasis?'REVIEWED_INVOICE':legacy.length?(independent.length?'MIXED_MEASURED':'LEGACY_MEASURED'):'REVIEWED_MEASURED',tanks:result.tanks};
+            dailyStockReconciliation={status:'CALCULATED',basis:!allocations.length?(correctedZeroDay?'CONFIRMED_INDEPENDENT':'CONFIRMED_NO_DELIVERY'):reviewConfirmed?(invoiceBasis?'CONFIRMED_INDEPENDENT_INVOICE':'CONFIRMED_INDEPENDENT'):invoiceBasis?'REVIEWED_INVOICE':legacy.length?(independent.length?'MIXED_MEASURED':'LEGACY_MEASURED'):'REVIEWED_MEASURED',tanks:result.tanks};
             // Clear only day-level stock warnings; per-shift persisted flags stay unchanged.
             for(const warnings of [globalMissingFields,separateStockReviewWarnings])for(let i=warnings.length-1;i>=0;i--)if(/^Shift #\d+ stock reconciliation pending$/.test(warnings[i]))warnings.splice(i,1);
           }else if(result.status==='CALCULATED')warning('Manager confirmation of no fuel delivery is required.',true);

@@ -240,7 +240,7 @@ describe('Independent CNG workstream',()=>{
   await ok(endpoint,'POST',{...cmd,recordId:saved.id,expectedSnapshot:entry.snapshot,action:'REOPEN'});
   expect((await ok(base+'?from='+day+'&to=2026-10-16')).records[0].status).toBe('DRAFT');
  });
- it('reopens post-cutover independently reviewed receipt with zero-receipt frozen stock, preserves evidence and blocks historical date changes',async()=>{
+ it('reopens post-cutover independently reviewed receipt with zero-receipt frozen stock, preserves evidence and supports validated historical date changes',async()=>{
   const date='2026-12-02',base=outlet+'/independent-fuel-receipts',endpoint='/api/v1/admin/operation-corrections';
   const shift=await open(date);await fillLiquid(shift.id,date);
   // Isolated test fixture: saved per-shift ledger predates independent day receipt review.
@@ -270,7 +270,7 @@ describe('Independent CNG workstream',()=>{
   expect(pending.independentIncoming.reviewedReceiptCount).toBe(0);
   const nextDay='2026-12-03';
   const moved={...payload,arrivalAt:nextDay+'T09:00',startAt:nextDay+'T09:20',endAt:nextDay+'T10:00'};
-  expect((await call(base+'/'+saved.id,'PATCH',{payload:moved,expectedRevision:reopened.revision,reason:'Move historical date'})).status).toBe(409);
+  expect((await call(base+'/'+saved.id,'PATCH',{payload:moved,expectedRevision:reopened.revision,reason:'Move historical date',review:true,confirm:true})).status).toBe(400);
   const edited={...payload,remarks:'Corrected verified document',lines:[{...payload.lines[0],invoiceQty:'1200',receivedQty:'1200',allocations:[{date,qty:'1200'}]}]};
   const reviewed=await ok(base+'/'+saved.id,'PATCH',{payload:edited,expectedRevision:reopened.revision,reason:'Verified corrected quantity',review:true,confirm:true});
   expect(reviewed.status).toBe('REVIEWED');expect(reviewed.payload.lines[0].receivedQty).toBe('1200');
@@ -278,6 +278,39 @@ describe('Independent CNG workstream',()=>{
   expect(revised.independentIncoming.byProduct[0].quantityMilliunits).toBe(1200000);
   expect(await local.prepare('SELECT * FROM shift_stock_reconciliations').all()).toEqual(stockBefore);
   expect((await ok(query)).archives.some((a:any)=>a.action==='REOPEN')).toBe(true);
+ });
+ it('moves a reopened invoice-basis receipt from arrival day to actual decantation day and recomputes both daily summaries',async()=>{
+  const date='2026-12-05',next='2026-12-06',base=outlet+'/independent-fuel-receipts',endpoint='/api/v1/admin/operation-corrections';
+  for(const day of [date,next]){
+   const shift=await open(day);await fillLiquid(shift.id,day);
+   await ok('/api/v1/shifts/'+shift.id+'/close-operations','POST',{confirm:true,deferReceipts:false});
+  }
+  const summary=(day:string)=>ok(outlet+'/fuel/daily-summary?businessDate='+day);
+  const payload={ttNumber:'TT-DECANT',invoiceNumber:'INV-DECANT',invoiceDate:date,arrivalAt:date+'T17:17',startAt:date+'T17:25',endAt:next+'T17:42',seal:'INTACT',sealNote:'',remarks:'',lines:[{...emptyIndependentLine(),tankId:'tank-ro1-1',quantityBasis:'INVOICE',missingDipReason:'Original dips unavailable',invoiceQty:'14000',source:'Documented delivery register',allocations:[{date,qty:'14000'}]}]};
+  const saved=await ok(base,'POST',{payload},201);
+  await ok(base+'/'+saved.id,'PATCH',{payload,expectedRevision:1,reason:'Original invoice review',review:true,confirm:true});
+  expect((await summary(date)).totals.receiptsMilliunits).toBe(14000000);
+  const state=await ok(endpoint+'?outletId=ro-1001&businessDate='+date);
+  const entry=state.records.find((r:any)=>r.id===saved.id);
+  await ok(endpoint,'POST',{outletId:'ro-1001',businessDate:date,shiftId:null,kind:'RECEIPT',recordId:saved.id,expectedSnapshot:entry.snapshot,reason:'Verified decantation date correction',confirm:true,action:'REOPEN'});
+  const reopened=(await ok(base+'?from='+date+'&to='+next)).records.find((r:any)=>r.id===saved.id);
+  const updated={...payload,startAt:next+'T17:25',lines:[{...payload.lines[0],allocations:[{date:next,qty:'14000'}]}]};
+  const draft=await ok(base+'/'+saved.id,'PATCH',{payload:updated,expectedRevision:reopened.revision,reason:'Actual decantation on next date'});
+  expect((await summary(date)).dailyStockReconciliation.status).toBe('PENDING');
+  expect((await summary(next)).dailyStockReconciliation.status).toBe('PENDING');
+  const reviewed=await ok(base+'/'+saved.id,'PATCH',{payload:updated,expectedRevision:draft.revision,reason:'Register date and quantity verified',review:true,confirm:true});
+  expect(reviewed.status).toBe('REVIEWED');
+  expect(reviewed.payload.arrivalAt).toBe(payload.arrivalAt);
+  expect((await summary(next)).totals.receiptsMilliunits).toBe(14000000);
+  const oldDay=await summary(date);
+  expect(oldDay.totals.receiptsMilliunits).toBe(0);
+  expect(oldDay.dailyStockReconciliation.receiptReviewKey).toMatch(/^[a-f0-9]{64}$/);
+  const closed=await ok(base+'/confirm-daily-receipts','POST',{businessDate:date,reviewKey:oldDay.dailyStockReconciliation.receiptReviewKey,reason:'Verified no other delivery on arrival date',confirm:true});
+  expect(closed.dailyStockReconciliation.status).toBe('CALCULATED');
+  expect(closed.totals.receiptsMilliunits).toBe(0);
+  expect((await summary(next)).dailyStockReconciliation.status).toBe('CALCULATED');
+  expect((await local.prepare('SELECT id FROM independent_fuel_receipts').all()).results).toHaveLength(1);
+  expect((await local.prepare('SELECT id FROM fuel_receipts').all()).results).toHaveLength(0);
  });
  it('non-CNG outlet has no workstream and no CNG pending status',async()=>{
   expect((await ok(outlet+'/cng/configuration')).applicable).toBe(false);
