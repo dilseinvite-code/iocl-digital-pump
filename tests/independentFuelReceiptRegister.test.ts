@@ -141,6 +141,39 @@ describe('Independent fuel receipt document register',()=>{
    const monthlyData=(await monthly.json() as any).data;
    expect(monthlyData.productSections.find((p:any)=>p.productId==='prod-ms').rows.find((r:any)=>r.businessDate===date).receiptsL).toBe(980);
  });
+ it('shows reviewed invoice quantities on pending DSR then closes after exact independent-only evidence confirmation',async()=>{
+   const date='2026-12-03',dayPath='/api/v1/outlets/ro-1001/fuel/daily-summary?businessDate='+date;
+   const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date});
+   expect(opened.status,await opened.clone().text()).toBe(201);
+   const shift=(await opened.json() as any).data,shiftBase='/api/v1/shifts/'+shift.id;
+   const ws=(await (await req('/api/v1/outlets/ro-1001/daily-operations?businessDate='+date)).json() as any).data.shifts[0];
+   const tanks=ws.tanks.flatMap((t:any)=>['OPENING','CLOSING'].map(readingType=>({tankId:t.tankId,readingType,source:'MANUAL',productDipMm:'1000.000',waterDipMm:'0.000'})));
+   const nozzles=ws.nozzles.map((n:any)=>({nozzleId:n.nozzleId,openingTotalizer:n.suggestedOpeningTotalizer||'0.000',closingTotalizer:(Number(n.suggestedOpeningTotalizer||'0.000')+100).toFixed(3),testingQuantity:'0.000'}));
+   expect((await req(shiftBase+'/tank-readings/batch','POST',{readings:tanks})).status).toBe(200);
+   expect((await req(shiftBase+'/readings/batch','POST',{readings:nozzles})).status).toBe(200);
+   expect((await req(shiftBase+'/close-operations','POST',{confirm:true,deferReceipts:false})).status).toBe(200);
+   const orm=getDb(db),[dip]=await orm.select().from(schema.tankStockReadings).where(eq(schema.tankStockReadings.operationalShiftId,shift.id));
+   await orm.insert(schema.tankStockReadings).values({...dip,id:'orphan-receipt-dip',readingType:'PRE_RECEIPT'});
+   const d=data();d.invoiceDate=date;d.arrivalAt=date+'T06:30';d.startAt=date+'T07:00';d.endAt=date+'T08:00';
+   Object.assign(d.lines[0],{quantityBasis:'INVOICE',missingDipReason:'Original unloading dip unavailable',preDip:'',preWater:'',preAt:'',postDip:'',postWater:'',postAt:'',receivedQty:'',allocations:[{date,qty:'1000'}]});
+   const created=await req(base,'POST',{payload:d});expect(created.status,await created.clone().text()).toBe(201);
+   const saved=(await created.json() as any).data;
+   const reviewed=await req(base+'/'+saved.id,'PATCH',{payload:d,expectedRevision:1,reason:'Invoice register verified',review:true,confirm:true});expect(reviewed.status,await reviewed.clone().text()).toBe(200);
+   const pending=(await (await req(dayPath)).json() as any).data;
+   expect(pending.dailyStockReconciliation.status,JSON.stringify(pending.missingFields)).toBe('PENDING');
+   expect(pending.dailyStockReconciliation.receiptReviewKey).toMatch(/^[a-f0-9]{64}$/);
+   expect(pending.byProduct.find((p:any)=>p.productId==='prod-ms').receiptsMilliunits).toBe(1000000);
+   expect(pending.totals.receiptsMilliunits).toBe(1000000);
+   expect(pending.independentIncoming.includedInDailyTotals).toBe(true);
+   const body={businessDate:date,reviewKey:pending.dailyStockReconciliation.receiptReviewKey,reason:'Verified original dip and independent invoice register',confirm:true};
+   expect((await req(base+'/confirm-daily-receipts','POST',{...body,reviewKey:'a'.repeat(64)})).status).toBe(409);
+   const closed=await req(base+'/confirm-daily-receipts','POST',body);expect(closed.status,await closed.clone().text()).toBe(200);
+   const result=(await closed.json() as any).data;
+   expect(result.dailyStockReconciliation.basis).toBe('CONFIRMED_INDEPENDENT_INVOICE');
+   expect(result.totals.receiptsMilliunits).toBe(1000000);
+   expect((await orm.select().from(schema.tankStockReadings).where(eq(schema.tankStockReadings.id,'orphan-receipt-dip'))).length).toBe(1);
+   expect((await orm.select().from(schema.shiftStockReconciliations)).length).toBe(0);
+ });
  it('continues December original pending receipts independently with evidence, original ID and no stock posting',async()=>{
    const date='2026-12-01';
    const opened=await req('/api/v1/outlets/ro-1001/shifts/open','POST',{shiftTemplateId:'st-ro1-1',businessDate:date});
@@ -224,5 +257,6 @@ describe('Historical invoice basis',()=>{
 describe('Provisional combined DSR',()=>{
  const day=()=>({businessDate:'2026-12-01',independentIncoming:{status:'AVAILABLE',reviewedReceiptCount:1,byProduct:[{productId:'prod-ms',productName:'Petrol',quantityMilliunits:8100000,invoiceBasisMilliunits:8100000}]},byProduct:[{productId:'prod-ms',productName:'Petrol',unit:'LITRE',status:'COMPLETE',missingFields:[],receiptsMilliunits:0,openingStockMilliunits:5000000,netSalesMilliunits:3000000,physicalClosingMilliunits:10080000,tankReadings:[{readingType:'OPENING'},{readingType:'CLOSING'}],nozzleReadings:[{openingTotalizerMilliunits:0,closingTotalizerMilliunits:3000000}]}]}) as unknown as DailyFuelSummary;
  it('computes invoice-basis daily variance from shift readings without modifying the official summary',()=>{const d=day();const rows=provisionalIndependentDsrRows([d]);expect(rows[0]).toEqual(['2026-12-01','Petrol','8100.000','8100.000','10100.000','-20.000','Includes invoice basis']);expect(d.byProduct[0].receiptsMilliunits).toBe(0);});
+ it('does not double count reviewed incoming already in provisional daily totals',()=>{const d=day();d.independentIncoming!.includedInDailyTotals=true;expect(provisionalIndependentDsrRows([d])).toEqual([]);});
  it('does not show gain/loss when a closing dip or meter is missing',()=>{let d=day();d.byProduct[0].missingFields=['No closing tank reading'];expect(provisionalIndependentDsrRows([d])[0][5]).toBe('Not recorded');d=day();d.byProduct[0].nozzleReadings[0].closingTotalizerMilliunits=null;expect(provisionalIndependentDsrRows([d])[0][5]).toBe('Not recorded');});
 });

@@ -71,8 +71,8 @@ type IncomingEvidence=NonNullable<DailyFuelSummary['independentIncoming']>&{allo
 async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,outletId:string,businessDate:string,tableAvailable:Promise<boolean>):Promise<IncomingEvidence|undefined>{
   try{
     if(!(await tableAvailable))return undefined;
-    const [rows,blocked,related]=await Promise.all([db.all<{id:string;tankId:string;productId:string;productName:string;qty:string;basis:string|null}>(sql`
-      SELECT i.id,json_extract(l.value,'$.tankId') AS tankId,json_extract(t.value,'$.productId') AS productId,json_extract(t.value,'$.productName') AS productName,json_extract(a.value,'$.qty') AS qty,json_extract(l.value,'$.quantityBasis') AS basis
+    const [rows,blocked,related]=await Promise.all([db.all<{id:string;tankId:string;productId:string;productName:string;qty:string;basis:string|null;revision:number}>(sql`
+      SELECT i.id,i.revision,json_extract(l.value,'$.tankId') AS tankId,json_extract(t.value,'$.productId') AS productId,json_extract(t.value,'$.productName') AS productName,json_extract(a.value,'$.qty') AS qty,json_extract(l.value,'$.quantityBasis') AS basis
       FROM independent_fuel_receipts i,json_each(i.payload_json,'$.lines') l,json_each(l.value,'$.allocations') a LEFT JOIN json_each(i.tanks_json) t ON json_extract(t.value,'$.id')=json_extract(l.value,'$.tankId')
       WHERE i.outlet_id=${outletId} AND i.status='REVIEWED' AND json_extract(a.value,'$.date')=${businessDate}
       AND NOT EXISTS(SELECT 1 FROM fuel_receipts r WHERE r.outlet_id=i.outlet_id AND r.status='COMPLETED' AND (i.id='ifr-legacy-'||r.id OR lower(trim(r.invoice_number))=lower(trim(i.invoice_number))))`),
@@ -81,7 +81,7 @@ async function independentIncomingForDate(db:DrizzleD1Database<typeof schema>,ou
     const by=new Map<string,{productId:string;productName:string;quantityMilliunits:number;invoiceBasisMilliunits:number}>();
     const seenAllocations=new Set<string>();
     for(const row of rows){const key=JSON.stringify([row.id,row.tankId]);if(seenAllocations.has(key)||!row.tankId||(row.basis!==null&&row.basis!=='INVOICE'&&row.basis!=='MEASURED'))throw Error('Invalid or duplicate allocation');seenAllocations.add(key);const qty=parseMilliunits(row.qty);if(!row.productId||!Number.isSafeInteger(qty)||qty<=0)throw Error('Invalid receipt quantity');const total=(by.get(row.productId)?.quantityMilliunits||0)+qty;if(!Number.isSafeInteger(total))throw Error('Quantity overflow');by.set(row.productId,{productId:row.productId,productName:row.productName,quantityMilliunits:total,invoiceBasisMilliunits:(by.get(row.productId)?.invoiceBasisMilliunits||0)+(row.basis==='INVOICE'?qty:0)});}
-    return {status:'AVAILABLE',byProduct:[...by.values()].sort((a,b)=>a.productId.localeCompare(b.productId)),reviewedReceiptCount:new Set(rows.map(r=>r.id)).size,allocations:rows.map(r=>({id:r.id,tankId:r.tankId,productId:r.productId,quantityMilliunits:parseMilliunits(r.qty),invoiceBasis:r.basis==='INVOICE'})),unresolved:Number(blocked[0]?.count||0)>0,related:Number(related[0]?.count||0)>0};
+    return {status:'AVAILABLE',byProduct:[...by.values()].sort((a,b)=>a.productId.localeCompare(b.productId)),reviewedReceiptCount:new Set(rows.map(r=>r.id)).size,allocations:rows.map(r=>({id:r.id,tankId:r.tankId,productId:r.productId,quantityMilliunits:parseMilliunits(r.qty),invoiceBasis:r.basis==='INVOICE',revision:r.revision})),unresolved:Number(blocked[0]?.count||0)>0,related:Number(related[0]?.count||0)>0};
   }catch{return {status:'UNAVAILABLE',byProduct:[],reviewedReceiptCount:0};}
 }
 
@@ -1162,7 +1162,21 @@ export class FuelDailyOperationsService {
           }
         }
         if(stockReconciliations.some(r=>r.receiptQuantityMilliunits!==0&&r.receiptQuantityMilliunits!==completedReceiptLines.filter(l=>l.operationalShiftId===r.operationalShiftId&&l.tankId===r.tankId&&l.productId===r.productId).reduce((sum,l)=>sum+(l.measuredReceivedQuantityMilliunits??0),0)))conflict=true;
-        if(tankReadingsList.some(t=>(t.readingType==='POST_RECEIPT'&&!linkedPost.has(t.id))||(t.readingType==='PRE_RECEIPT'&&!linkedPre.has(t.id))))conflict=true;
+        const orphanDips=tankReadingsList.filter(t=>(t.readingType==='POST_RECEIPT'&&!linkedPost.has(t.id))||(t.readingType==='PRE_RECEIPT'&&!linkedPre.has(t.id)));
+        // The documented invoice-only cutover period already permits reviewed invoice allocations.
+        // Orphaned legacy dip records are not extra receipts. Allow an explicit manager confirmation
+        // only when there is no active original invoice, no stale stock posting and all reviewed evidence is valid.
+        const earlyDate=businessDate>='2026-12-01'&&businessDate<='2026-12-15';
+        const invoiceBasis=independent.some(a=>a.invoiceBasis);
+        const orphanReviewEligible=earlyDate&&orphanDips.length>0&&!activeReceipts.length&&!conflict&&independent.length>0&&!independentIncoming.unresolved;
+        let reviewKey:string|undefined,reviewConfirmed=false;
+        if(orphanReviewEligible){
+          const fingerprint=JSON.stringify([shifts,tankSnapshots,tankReadingsList,nozzleSnapshots,nozzleReadings,independent].map(list=>list.map(row=>JSON.stringify(row)).sort()));
+          reviewKey=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fingerprint))),n=>n.toString(16).padStart(2,'0')).join('');
+          reviewConfirmed=(await db.all(sql`SELECT id FROM audit_logs WHERE entity_type='DAILY_STOCK' AND entity_id=${outletId+':'+businessDate} AND action='DAILY_INDEPENDENT_RECEIPTS_CONFIRMED' AND json_extract(new_value_json,'$.reviewKey')=${reviewKey} LIMIT 1`)).length===1;
+        }
+        const baseConflict=conflict;
+        if(orphanDips.length&&!reviewConfirmed)conflict=true;
         const allocations=[...legacy,...independent];
         // A no-delivery declaration is explicit manager evidence, bound to the closed shift set.
         const noDeliveryCandidate=!allocations.length&&!activeReceipts.length&&!independentIncoming.related&&!independentIncoming.unresolved&&!conflict;
@@ -1177,22 +1191,38 @@ export class FuelDailyOperationsService {
           confirmed=rows.length===1;
         }
         if(independentIncoming.unresolved||conflict||allocations.length||((!allShiftsReconciled||archivedDelivery)&&noDeliveryCandidate)||(!allShiftsReconciled&&independentIncoming.related)){
-          const result=calculateReviewedDayStock({shifts,tanks:tankSnapshots,dips:tankReadingsList,nozzles:nozzleSnapshots,meters:nozzleReadings,allocations,products:byProduct,unresolvedReceipts:!!independentIncoming.unresolved,legacyReceiptsPresent:conflict,calibrationMissing:uncalibratedTanks.size>0,noDeliveryConfirmed:noDeliveryCandidate});
+          const result=calculateReviewedDayStock({shifts,tanks:tankSnapshots,dips:tankReadingsList,nozzles:nozzleSnapshots,meters:nozzleReadings,allocations,products:byProduct,unresolvedReceipts:!!independentIncoming.unresolved,legacyReceiptsPresent:baseConflict||(!orphanReviewEligible&&orphanDips.length>0),calibrationMissing:uncalibratedTanks.size>0,noDeliveryConfirmed:noDeliveryCandidate,acceptReviewedInvoiceBasis:earlyDate});
+          // An orphan review is possible only if all other stock evidence passes validation.
+          if(result.status==='CALCULATED'&&orphanReviewEligible&&!reviewConfirmed){
+            dailyStockReconciliation={status:'PENDING',reason:'Review unlinked old receipt dips against the independent register, then confirm daily stock. No old dips will be posted as receipts.',receiptReviewKey:reviewKey};
+          } else
           if(result.status==='CALCULATED'&&(allocations.length||confirmed)){
             byProduct.splice(0,byProduct.length,...result.products);
-            dailyStockReconciliation={status:'CALCULATED',basis:!allocations.length?'CONFIRMED_NO_DELIVERY':legacy.length?(independent.length?'MIXED_MEASURED':'LEGACY_MEASURED'):'REVIEWED_MEASURED',tanks:result.tanks};
+            dailyStockReconciliation={status:'CALCULATED',basis:!allocations.length?'CONFIRMED_NO_DELIVERY':reviewConfirmed?(invoiceBasis?'CONFIRMED_INDEPENDENT_INVOICE':'CONFIRMED_INDEPENDENT'):invoiceBasis?'REVIEWED_INVOICE':legacy.length?(independent.length?'MIXED_MEASURED':'LEGACY_MEASURED'):'REVIEWED_MEASURED',tanks:result.tanks};
             // Clear only day-level stock warnings; per-shift persisted flags stay unchanged.
             for(const warnings of [globalMissingFields,separateStockReviewWarnings])for(let i=warnings.length-1;i>=0;i--)if(/^Shift #\d+ stock reconciliation pending$/.test(warnings[i]))warnings.splice(i,1);
           }else if(result.status==='CALCULATED')warning('Manager confirmation of no fuel delivery is required.',true);
           else warning(independentIncoming.unresolved?'Independent receipt or duplicate invoice review is pending.':result.reason);
         }
       }
+      if(dailyStockReconciliation?.status==='PENDING'&&independentIncoming?.status==='AVAILABLE'&&independentIncoming.byProduct.length&&independentIncoming.byProduct.every(r=>byProduct.some(p=>p.productId===r.productId&&p.unit==='LITRE'&&p.status!=='NO_ENTRY'))&&!activeReceipts.length&&!stockReconciliations.some(r=>r.receiptQuantityMilliunits!==0)){
+        // Display known reviewed receipts even when final stock cannot yet be certified.
+        // Drafts and unlinked dips are not added. Mark the day provisional, never completed.
+        for(const p of byProduct){
+          if(p.unit!=='LITRE'||p.status==='NO_ENTRY')continue;
+          const incoming=independentIncoming.byProduct.find(r=>r.productId===p.productId)?.quantityMilliunits||0;
+          const book=p.openingStockMilliunits+incoming-p.netSalesMilliunits,variance=p.physicalClosingMilliunits-book;
+          if(![incoming,book,variance].every(Number.isSafeInteger))continue;
+          Object.assign(p,{status:'PARTIAL',receiptsMilliunits:incoming,receiptsL:incoming/1000,availableStockMilliunits:p.openingStockMilliunits+incoming,availableStockL:(p.openingStockMilliunits+incoming)/1000,theoreticalClosingMilliunits:book,theoreticalClosingL:book/1000,varianceMilliunits:variance,varianceL:variance/1000});
+        }
+        independentIncoming.includedInDailyTotals=true;
+      }
       if(dailyStockReconciliation?.status==='PENDING'){
         const message='Daily stock reconciliation: '+dailyStockReconciliation.reason;
         globalMissingFields.push(message);separateStockReviewWarnings.push(message);
       }
     }
-    const dailyReconciled=dailyStockReconciliation?.status==='CALCULATED'||allShiftsReconciled;
+    const dailyReconciled=dailyStockReconciliation?.status==='CALCULATED'||(dailyStockReconciliation?.status!=='PENDING'&&allShiftsReconciled);
 
     // Aggregate day totals across products
     let totalOpeningMilli = 0;

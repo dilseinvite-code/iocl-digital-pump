@@ -54,6 +54,27 @@ routes.post(base+'/confirm-no-delivery',requirePermission(PERMISSIONS.SHIFTS_CLO
   return c.json({success:true,data:result,error:null});
  }catch{return fail(c,409,'NO_DELIVERY_REVIEW_REQUIRED','Confirmation could not be verified. Refresh DSR before retrying.');}
 });
+// Record explicit manager acceptance of reviewed independent receipt totals when
+// unused original dip evidence exists. The daily service checks the exact evidence hash on every read.
+routes.post(base+'/confirm-daily-receipts',requirePermission(PERMISSIONS.SHIFTS_CLOSE) as any,requirePermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) as any,requirePermission(PERMISSIONS.STOCK_RECONCILIATION_READ) as any,async(c:AppContext)=>{
+ if(!await allowed(c))return fail(c,403,'FORBIDDEN','No authority over this outlet.');
+ if(!await ready(c))return fail(c,503,'REGISTER_NOT_READY','Independent receipt register unavailable.');
+ const body=await c.req.json().catch(()=>({})),date=body.businessDate,outlet=c.req.param('outletId')!,key=body.reviewKey;
+ const reason=typeof body.reason==='string'?body.reason.trim():'';
+ if(typeof date!=='string'||!validReceiptDate(date)||date<INDEPENDENT_RECEIPT_CUTOVER||date>'2026-12-15'||body.confirm!==true||typeof key!=='string'||!(/^[a-f0-9]{64}$/).test(key)||reason.length<10||reason.length>500)
+   return fail(c,400,'VALIDATION_ERROR','Verify the independent register and enter a supporting reference (10–500 characters).');
+ try{
+   const summary=await FuelDailyOperationsService.getDailySummary(getDb(c.env.DB),outlet,date);
+   if(summary.dailyStockReconciliation?.status!=='PENDING'||summary.dailyStockReconciliation.receiptReviewKey!==key)
+     return fail(c,409,'DAILY_STOCK_CHANGED','Receipt or reading evidence changed or is incomplete. Refresh and review.');
+   await c.env.DB.prepare(`INSERT INTO audit_logs(id,user_id,action,entity_type,entity_id,new_value_json,ip_address,user_agent,created_at)
+     VALUES(?,?,'DAILY_INDEPENDENT_RECEIPTS_CONFIRMED','DAILY_STOCK',?,?,?,?,?)`)
+     .bind('aud-'+crypto.randomUUID(),c.var.user!.user.id,outlet+':'+date,JSON.stringify({businessDate:date,outletId:outlet,reason,reviewKey:key}),c.req.header('cf-connecting-ip')||null,c.req.header('user-agent')||null,new Date().toISOString()).run();
+   const result=await FuelDailyOperationsService.getDailySummary(getDb(c.env.DB),outlet,date);
+   if(result.dailyStockReconciliation?.status!=='CALCULATED'||!['CONFIRMED_INDEPENDENT','CONFIRMED_INDEPENDENT_INVOICE'].includes(result.dailyStockReconciliation.basis))return fail(c,409,'DAILY_STOCK_CHANGED','Evidence changed; refresh and review before confirming again.');
+   return c.json({success:true,data:result,error:null});
+ }catch{return fail(c,409,'DAILY_STOCK_CHANGED','Confirmation could not be verified. Refresh and review.');}
+});
 routes.get(base,requirePermission(PERMISSIONS.FUEL_RECEIPTS_READ) as any,async(c:AppContext)=>{
   if(!await allowed(c))return fail(c,403,'FORBIDDEN','No authority over this outlet.');
   if(!await ready(c))return fail(c,503,'REGISTER_NOT_READY','Independent register is not available on this database.');
