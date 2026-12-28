@@ -1,3 +1,4 @@
+import { AdminDeleteShiftButton } from '../components/pump/AdminDeleteShiftButton';
 import { AdminOperationCorrectionPanel } from '../components/pump/AdminOperationCorrectionPanel';
 import { HistoricalLiquidCorrectionPanel } from '../components/pump/HistoricalLiquidCorrectionPanel';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
@@ -1718,6 +1719,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                 </div>
               </nav>
               {hasPermission(PERMISSIONS.REPORTS_READ) && <button type="button" disabled={navigationBusy} onClick={()=>followTask('dsr-reports')} className="text-xs font-semibold text-[#17365D] underline disabled:opacity-50">Open DSR Reports for this business date</button>}
+              {isGlobalAdmin&&['OPEN','CLOSED','LOCKED'].includes(activeWorkspace.shift.status)&&<AdminDeleteShiftButton key={activeWorkspace.shift.id} outletId={activeWorkspace.shift.outletId} businessDate={activeWorkspace.shift.businessDate} shiftId={activeWorkspace.shift.id} disabled={navigationBusy} onSaved={async()=>{setTankDrafts({});setNozzleDrafts({});await loadBootstrap(selectedOutletId,businessDate,false);}}/>}
               {isGlobalAdmin && activeWorkspace.shift.status==='CLOSED' && <HistoricalLiquidCorrectionPanel key={activeWorkspace.shift.id+'-'+adminEditLaunch} initiallyOpen={adminEditLaunch>0} workspace={activeWorkspace} onSaved={()=>loadBootstrap(selectedOutletId,businessDate,false)}/>}
               {/* 3. TANK DIP ENTRY GRID */}
               <div id="daily-tank-readings" className="scroll-mt-24 bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">

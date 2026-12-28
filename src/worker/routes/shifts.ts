@@ -63,7 +63,7 @@ async function decorateReceiptShifts(db:ReturnType<typeof getDb>,list:Operationa
     const h=history.get(shift.id),r=receipts.get(shift.id),f=finance.get(shift.id);
     const independentReceiptWorkflow=independentAvailable&&shift.businessDate>=INDEPENDENT_RECEIPT_CUTOVER;
     return {...shift,independentReceiptWorkflow,deferredFinancialStatus:f,deferredReceiptStatus:r,historicalReceiptCorrection:h,historicalReceiptCorrectionAvailable:available,
-      cngOperations:cng.get(shift.id),overallClosureStatus:includeCngClosure(independentReceiptWorkflow?independentShiftClosure(shift.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):h?historicalOverallClosure(h.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):overallDeferredClosure(r,f),cng.get(shift.id),shift.status)};
+      cngOperations:cng.get(shift.id),overallClosureStatus:includeCngClosure(independentReceiptWorkflow?independentShiftClosure(shift.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):h&&r!=='PENDING'?historicalOverallClosure(h.status,financialShiftStatus(shift.status,evidence.has(shift.id),f)):overallDeferredClosure(r,f),cng.get(shift.id),shift.status)};
   });
 }
 
