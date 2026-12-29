@@ -368,7 +368,6 @@ export function evaluateComplianceStatus(params: {
   statusYesNo: CocoStatusYesNo;
   validityDueDate: string | null;
   paymentStatus: CocoPaymentStatus;
-  manualComplianceOverride?: CocoComplianceStatus | null;
   actionRequired?: string | null;
   reportDate: string;
 }): {
@@ -400,7 +399,7 @@ export function evaluateComplianceStatus(params: {
     };
   }
 
-  if (params.statusYesNo === 'NA' || params.manualComplianceOverride === 'NOT_APPLICABLE') {
+  if (params.statusYesNo === 'NA') {
     return {
       complianceStatus: 'NOT_APPLICABLE',
       documentValidityStatus: 'NOT_APPLICABLE',
@@ -411,8 +410,7 @@ export function evaluateComplianceStatus(params: {
   // 1. Unpaid / pending payment takes priority over document validity so unpaid tax/rent/utility never appears VALID
   if (
     params.paymentStatus === 'PENDING' ||
-    params.paymentStatus === 'OVERDUE' ||
-    params.manualComplianceOverride === 'PAYMENT_PENDING'
+    params.paymentStatus === 'OVERDUE'
   ) {
     return {
       complianceStatus: 'PAYMENT_PENDING',
@@ -423,7 +421,7 @@ export function evaluateComplianceStatus(params: {
 
   // A settled bill's due date is not a document expiry or the next billing cycle.
   if (isRecurringPaymentCategory(params.categoryCode) && params.paymentStatus === 'PAID') {
-    return {complianceStatus: params.statusYesNo === 'NO' || params.manualComplianceOverride === 'ACTION_REQUIRED' || Boolean(params.actionRequired?.trim()) ? 'ACTION_REQUIRED' : 'VALID', documentValidityStatus: 'NOT_APPLICABLE', daysUntilDue: null};
+    return {complianceStatus: params.statusYesNo === 'NO' || Boolean(params.actionRequired?.trim()) ? 'ACTION_REQUIRED' : 'VALID', documentValidityStatus: 'NOT_APPLICABLE', daysUntilDue: null};
   }
 
   // 2. Date-based expiration relative to selected reportDate
@@ -437,7 +435,6 @@ export function evaluateComplianceStatus(params: {
 
   // 3. Explicit action required or operational 'NO'
   if (
-    params.manualComplianceOverride === 'ACTION_REQUIRED' ||
     params.statusYesNo === 'NO' ||
     Boolean(params.actionRequired && params.actionRequired.trim() !== '')
   ) {
@@ -461,8 +458,7 @@ export function evaluateComplianceStatus(params: {
   if (
     (daysUntilDue !== null && daysUntilDue > 30) ||
     params.paymentStatus === 'PAID' ||
-    params.statusYesNo === 'YES' ||
-    params.manualComplianceOverride === 'VALID'
+    params.statusYesNo === 'YES'
   ) {
     return {
       complianceStatus: 'VALID',

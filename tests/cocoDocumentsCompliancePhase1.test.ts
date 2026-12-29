@@ -829,6 +829,64 @@ describe('Phase 1: COCO Documents & Compliance Management Module Suite', () => {
     expect((await save('NA')).status).toBe(400);
   });
 
+  it('recalculates legacy compliance status on reads and both edit methods without clearing genuine actions', async () => {
+    const cookie = await loginAs('admin@iocl.in');
+    const headers = { Cookie: cookie, 'Content-Type': 'application/json', Origin: 'http://localhost:3000' };
+    const db = getDb(localD1);
+    const url = '/api/v1/documents/compliance/records';
+    const save = async (body: Record<string, unknown>) => {
+      const res = await app.request(url, {method: 'POST', headers, body: JSON.stringify({outletId: OUTLET_3_ID, ...body})}, env);
+      expect([200,201]).toContain(res.status);
+      return ((await res.json()) as any).data;
+    };
+    const edit = async (id: string, body: Record<string, unknown>) => {
+      const res = await app.request(url + '/' + id, {method: 'PUT', headers, body: JSON.stringify(body)}, env);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as any).data;
+    };
+    const item = async (category: string, reportDate = '2026-12-29') => {
+      const res = await app.request('/api/v1/documents/compliance/register?outletId=' + OUTLET_3_ID + '&reportDate=' + reportDate, {headers}, env);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as any).data.items.find((r: any) => r.categoryCode === category);
+    };
+    const stamp = {categoryCode: 'WEIGHTS_MEASURES_STAMPING', statusYesNo: 'YES', paymentStatus: 'PAID',
+      issueDate: '2026-09-03', validityDueDate: '2099-09-03', amountPaise: 900000,
+      referenceNumber: 'STAMP-001', remarks: 'Verification certificate retained'};
+    // Simulate a pre-release row with a stale stored status, no supporting action.
+    const row = await save(stamp);
+    await db.update(cocoComplianceRecords).set({complianceStatus: 'ACTION_REQUIRED'}).where(eq(cocoComplianceRecords.id, row.id));
+    expect(await item(stamp.categoryCode)).toMatchObject({complianceStatus: 'VALID', actionRequired: null, amountPaise: 900000});
+    // The register is read-only: no historical record rewrite.
+    expect((await db.select().from(cocoComplianceRecords).where(eq(cocoComplianceRecords.id, row.id)).get())?.complianceStatus).toBe('ACTION_REQUIRED');
+    // Old clients sending a stale status cannot keep the row stuck.
+    expect(await save({...stamp, complianceStatus: 'ACTION_REQUIRED'})).toMatchObject({complianceStatus: 'VALID'});
+    expect(await edit(row.id, {actionRequired: 'Schedule physical inspection'})).toMatchObject({complianceStatus: 'ACTION_REQUIRED'});
+    expect(await item(stamp.categoryCode)).toMatchObject({complianceStatus: 'ACTION_REQUIRED', actionRequired: 'Schedule physical inspection'});
+    expect(await edit(row.id, {actionRequired: null})).toMatchObject({complianceStatus: 'VALID', referenceNumber: 'STAMP-001', amountPaise: 900000});
+    expect(await edit(row.id, {paymentStatus: 'PENDING', complianceStatus: 'VALID'})).toMatchObject({complianceStatus: 'PAYMENT_PENDING'});
+    expect(await edit(row.id, {paymentStatus: 'PAID', complianceStatus: 'PAYMENT_PENDING'})).toMatchObject({complianceStatus: 'VALID'});
+    expect(await edit(row.id, {statusYesNo: 'NO'})).toMatchObject({complianceStatus: 'ACTION_REQUIRED'});
+    expect(await edit(row.id, {statusYesNo: 'YES'})).toMatchObject({complianceStatus: 'VALID'});
+    expect(await item(stamp.categoryCode, '2100-01-01')).toMatchObject({complianceStatus: 'EXPIRED'});
+    expect(await item(stamp.categoryCode, '2099-08-15')).toMatchObject({complianceStatus: 'EXPIRING_SOON'});
+    expect(await edit(row.id, {statusYesNo: 'NA'})).toMatchObject({complianceStatus: 'NOT_APPLICABLE'});
+    expect(await edit(row.id, {statusYesNo: 'YES', complianceStatus: 'NOT_APPLICABLE'})).toMatchObject({complianceStatus: 'VALID'});
+
+    // A cooler with no service dates must still show a genuine evidence warning.
+    const missingWarning = 'Service dates missing; verify service evidence.';
+    const cooler = await save({categoryCode: 'WATER_COOLER_MAINTENANCE', statusYesNo: 'YES', paymentStatus: 'PAID', actionRequired: missingWarning});
+    expect(cooler.complianceStatus).toBe('ACTION_REQUIRED');
+    expect(await item(cooler.categoryCode)).toMatchObject({complianceStatus: 'ACTION_REQUIRED', actionRequired: missingWarning});
+    // Correct dates invalidate the old generated warning even if a legacy editor previously saved it.
+    expect(await edit(cooler.id, {lastServiceDate: '2025-12-01', validityDueDate: '2099-01-01'})).toMatchObject({complianceStatus: 'VALID'});
+    expect(await item(cooler.categoryCode)).toMatchObject({complianceStatus: 'VALID', actionRequired: null});
+    expect(await edit(cooler.id, {actionRequired: missingWarning + ' | Replace filter'})).toMatchObject({complianceStatus: 'ACTION_REQUIRED'});
+    expect(await item(cooler.categoryCode)).toMatchObject({complianceStatus: 'ACTION_REQUIRED', actionRequired: 'Replace filter'});
+    expect(await edit(cooler.id, {actionRequired: null})).toMatchObject({complianceStatus: 'VALID'});
+    // An as-of report before service must not falsely report it completed.
+    expect(await item(cooler.categoryCode, '2025-01-01')).toMatchObject({complianceStatus: 'ACTION_REQUIRED', actionRequired: 'Saved service date is after report date; verify source date.'});
+  });
+
   it('8. preserves all existing tanks, calibration charts, operational shifts, and R2 documents', async () => {
     const db = getDb(localD1);
 

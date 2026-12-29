@@ -251,7 +251,6 @@ export const DocumentsPage: React.FC = () => {
   const [formFrequency, setFormFrequency] = useState<string>('');
   const [formPaymentStatus, setFormPaymentStatus] = useState<CocoPaymentStatus>('NOT_RECORDED');
   const [formPaymentDate, setFormPaymentDate] = useState<string>('');
-  const [formComplianceStatus, setFormComplianceStatus] = useState<CocoComplianceStatus>('VALID');
   const [formStatusYesNo, setFormStatusYesNo] = useState<CocoStatusYesNo>('YES');
   const [formResponsiblePerson, setFormResponsiblePerson] = useState<string>('');
   const [formRemarks, setFormRemarks] = useState<string>('');
@@ -454,7 +453,6 @@ export const DocumentsPage: React.FC = () => {
     setFormFrequency(evidence ? evidence.frequency || '' : definition?.defaultFrequency || '');
     setFormPaymentStatus(evidence?.paymentStatus || (definition?.supportsAmount ? 'NOT_RECORDED' : 'NOT_APPLICABLE'));
     setFormPaymentDate(evidence?.paymentDate || '');
-    setFormComplianceStatus(evidence?.complianceStatus || 'NOT_RECORDED');
     setFormStatusYesNo(evidence?.statusYesNo || 'NOT_RECORDED');
     setFormResponsiblePerson(evidence?.responsiblePerson || '');
     setFormRemarks(evidence?.remarks || '');
@@ -550,7 +548,6 @@ export const DocumentsPage: React.FC = () => {
         frequency: formFrequency.trim() || null,
         paymentStatus: formPaymentStatus,
         paymentDate: formPaymentDate.trim() || null,
-        complianceStatus: categoryCodeToSend === BIOMETRIC_ATTENDANCE_CODE || formComplianceStatus === 'NOT_RECORDED' ? undefined : formComplianceStatus,
         statusYesNo: formStatusYesNo,
         responsiblePerson: formResponsiblePerson.trim() || null,
         remarks: formRemarks.trim() || null,
@@ -2128,8 +2125,9 @@ export const DocumentsPage: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
-                    Action Required (If Any)
+                    Pending Action (If Any)
                   </label>
+                  <p className="mb-1 text-[11px] text-[#64748B]">Clear only resolved actions. Status updates automatically from the saved evidence.</p>
                   <textarea
                     rows={2}
                     value={formActionRequired}
