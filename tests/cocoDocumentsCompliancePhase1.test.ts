@@ -673,6 +673,7 @@ describe('Phase 1: COCO Documents & Compliance Management Module Suite', () => {
           categoryCode: 'PROPERTY_TAX',
           documentTitle: 'Manual Property Tax Entry',
           referenceNumber: 'MANUAL-PT-01',
+          remarks: 'Manual tax evidence only',
           validityDueDate: '2026-12-31',
           amountPaise: 4000000, // ₹40,000 (conflicts with module ₹48,000)
           paymentStatus: 'PAID', // conflicts with module PENDING
@@ -704,10 +705,16 @@ describe('Phase 1: COCO Documents & Compliance Management Module Suite', () => {
     expect(propTax.hasDiscrepancy).toBe(true);
     expect(propTax.discrepancyNote).toContain('Payment status mismatch');
     expect(propTax.discrepancyNote).toContain('Amount mismatch');
+    expect(propTax.manualRecord).toMatchObject({
+      amountPaise: 4000000, paymentStatus: 'PAID', referenceNumber: 'MANUAL-PT-01',
+      validityDueDate: '2026-12-31', remarks: 'Manual tax evidence only', attachmentDocumentIds: [],
+    });
+    expect(propTax.remarks).toContain('Manual tax evidence only');
 
     // Verify Lease Rent: linked to NFR_LEASE_RENT_MODULE
     const leaseRent = byCode.get('LEASE_RENT');
     expect(leaseRent.authoritativeSource).toBe('NFR_LEASE_RENT_MODULE');
+    expect(leaseRent.manualRecord).toBeNull();
     expect(leaseRent.amountPaise).toBe(1800000);
     expect(leaseRent.complianceStatus).toBe('PAYMENT_PENDING');
 
