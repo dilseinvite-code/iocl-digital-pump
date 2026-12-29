@@ -244,6 +244,11 @@ export interface CocoComplianceMergedItem {
   attachments: CocoAttachmentInfo[];
   authoritativeSource: CocoAuthoritativeSource;
   linkedModuleData: LinkedModuleSummary | null;
+  // Raw evidence, never populated from the merged/source-derived display values.
+  manualRecord?: Pick<CocoComplianceMergedItem,
+    'documentTitle' | 'referenceNumber' | 'issueDate' | 'validityDueDate' | 'lastServiceDate' |
+    'amountPaise' | 'frequency' | 'paymentStatus' | 'paymentDate' | 'complianceStatus' |
+    'statusYesNo' | 'remarks' | 'actionRequired' | 'responsiblePerson' | 'attachmentDocumentIds'> | null;
   hasDiscrepancy: boolean;
   discrepancyNote: string | null;
   daysUntilDue: number | null;

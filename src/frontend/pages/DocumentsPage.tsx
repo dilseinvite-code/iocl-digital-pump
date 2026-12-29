@@ -1,5 +1,6 @@
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
+import { documentRecordSource, documentRecordGroup, assetInspectionCategory } from './documentRecordSources';
 import { WhatsAppAlertsPanel } from '../components/WhatsAppAlertsPanel';
 import { CocoDocumentationMastersPanel } from '../components/CocoDocumentationMastersPanel';
 import {DealerExcelLeaseSourcesPanel} from '../components/DealerExcelLeaseSourcesPanel';
@@ -81,7 +82,7 @@ interface SectionWisePreview {
   }>;
 }
 
-type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS' | 'WHATSAPP_ALERTS';
+type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS' | 'WHATSAPP_ALERTS' | 'FILES';
 type ExpiryHorizon = 30 | 60 | 90;
 
 const STATUS_BADGE_STYLES: Record<
@@ -160,6 +161,7 @@ export const DocumentsPage: React.FC = () => {
   const canRead = hasPermission(PERMISSIONS.DOCUMENTS_READ);
   const canWrite = hasPermission(PERMISSIONS.DOCUMENTS_WRITE);
 
+  const [recordGroup, setRecordGroup] = useState('All');
   const [activeTab, setActiveTab] = useState<ActiveTab>('REGISTER');
   const [dealerMasterSourceRows,setDealerMasterSourceRows]=useState<DealerDraftRow[]>([]);
   const [masterEditor, setMasterEditor] = useState<'agreements' | 'claims' | 'inspections'>('agreements');
@@ -387,6 +389,7 @@ export const DocumentsPage: React.FC = () => {
   // Client-side filtered items for Tab 1 Document Register
   const filteredRegisterItems = useMemo(() => {
     return registerItems.filter((item) => {
+      if (recordGroup !== 'All' && documentRecordGroup(item.categoryCode) !== recordGroup) return false;
       if (categoryFilter !== 'ALL' && item.categoryCode !== categoryFilter) {
         return false;
       }
@@ -407,117 +410,65 @@ export const DocumentsPage: React.FC = () => {
       }
       return true;
     });
-  }, [registerItems, categoryFilter, statusFilter, searchQuery]);
+  }, [registerItems, categoryFilter, statusFilter, searchQuery, recordGroup]);
 
-  // Open modal to add/edit a standard or custom category record
-  const openRecordEditor = (
-    item?: CocoComplianceMergedItem | null,
-    customMode = false
-  ) => {
+  const canOpenRecord = (item: CocoComplianceMergedItem) => {
+    const source = documentRecordSource(item);
+    return source ? (!source.permission || hasPermission(source.permission as Parameters<typeof hasPermission>[0])) : canWrite;
+  };
+
+  // Source rows always open the owning register, even if a legacy manual record exists.
+  const openRecordEditor = (item?: CocoComplianceMergedItem | null, customMode = false, manualOnly = false) => {
     setBannerError(null);
     setBannerSuccess(null);
-
-    if (item?.categoryCode === 'WAGES_INCENTIVES_MISC' && hasPermission(PERMISSIONS.PAYROLL_READ)) {
-      window.location.assign('/payroll'); return;
-    }
-
-    if (item && !item.id) {
-      const editor = item.categoryCode === 'SERVICE_PROVIDER_CONTRACT' || item.categoryCode === 'LAND_LEASE'
-        ? 'agreements' : item.categoryCode === 'WAGES_INCENTIVES_MISC' ? 'claims' : null;
-      if (editor) {
-        setMasterPreset(item.categoryCode === 'WAGES_INCENTIVES_MISC' ? 'WAGES_INCENTIVES_MISC' : item.categoryCode === 'SERVICE_PROVIDER_CONTRACT' ? 'SERVICE_PROVIDER' : 'LAND_LEASE');
-        setMasterEditor(editor); setIsEditorOpen(false); setActiveTab('MASTERS'); return;
+    if (item && !manualOnly) {
+      const source = documentRecordSource(item);
+      if (source) {
+        if (!canOpenRecord(item)) return;
+        if (source.path) { window.location.assign(source.path); return; }
+        if (source.master) {
+          setMasterPreset(source.preset ?? null); setMasterEditor(source.master);
+          setIsEditorOpen(false); setActiveTab('MASTERS'); return;
+        }
       }
     }
-
-    if (item) {
-      setEditingItem(item);
-      setIsCustomCategoryMode(item.isCustomCategory);
-      setFormCategoryCode(item.categoryCode);
-      setFormCustomCategoryName(item.isCustomCategory ? item.categoryName : '');
-      setFormDocumentTitle(item.documentTitle || '');
-      setFormReferenceNumber(item.referenceNumber || '');
-      setFormIssueDate(item.issueDate || '');
-      setFormValidityDueDate(item.validityDueDate || '');
-      setFormLastServiceDate(item.lastServiceDate || '');
-      setFormAmountRupees(
-        item.amountPaise !== null && item.amountPaise !== undefined
-          ? String(item.amountPaise / 100)
-          : ''
-      );
-      setFormFrequency(item.frequency || '');
-      setFormPaymentStatus(
-        item.paymentStatus === 'NOT_RECORDED' ? 'PAID' : item.paymentStatus
-      );
-      setFormPaymentDate(item.paymentDate || '');
-      setFormComplianceStatus(
-        item.complianceStatus === 'NOT_RECORDED' ? 'VALID' : item.complianceStatus
-      );
-      setFormStatusYesNo(
-        item.categoryCode === BIOMETRIC_ATTENDANCE_CODE ? item.statusYesNo : item.statusYesNo === 'NOT_RECORDED' ? 'YES' : item.statusYesNo
-      );
-      setFormResponsiblePerson(item.responsiblePerson || '');
-      setFormRemarks(item.remarks || '');
-      setFormActionRequired(item.actionRequired || '');
-      setFormAttachmentIds(item.attachmentDocumentIds || []);
-    } else if (customMode) {
-      setEditingItem(null);
-      setIsCustomCategoryMode(true);
-      setFormCategoryCode(`CUSTOM_${Date.now().toString(36).toUpperCase()}`);
-      setFormCustomCategoryName('');
-      setFormDocumentTitle('');
-      setFormReferenceNumber('');
-      setFormIssueDate('');
-      setFormValidityDueDate('');
-      setFormLastServiceDate('');
-      setFormAmountRupees('');
-      setFormFrequency('Yearly');
-      setFormPaymentStatus('NOT_APPLICABLE');
-      setFormPaymentDate('');
-      setFormComplianceStatus('VALID');
-      setFormStatusYesNo('YES');
-      setFormResponsiblePerson('');
-      setFormRemarks('');
-      setFormActionRequired('');
-      setFormAttachmentIds([]);
-    } else {
-      const firstUnrecorded =
-        registerItems.find((i) => !i.isCustomCategory && i.complianceStatus === 'NOT_RECORDED') ||
-        registerItems[0];
-      setEditingItem(firstUnrecorded || null);
-      setIsCustomCategoryMode(false);
-      const code = firstUnrecorded?.categoryCode || 'PESO_LICENCE';
-      const stdDef = STANDARD_COCO_CATEGORIES.find((c) => c.code === code);
-      setFormCategoryCode(code);
-      setFormCustomCategoryName('');
-      setFormDocumentTitle(firstUnrecorded?.documentTitle || '');
-      setFormReferenceNumber(firstUnrecorded?.referenceNumber || '');
-      setFormIssueDate(firstUnrecorded?.issueDate || '');
-      setFormValidityDueDate(firstUnrecorded?.validityDueDate || '');
-      setFormLastServiceDate(firstUnrecorded?.lastServiceDate || '');
-      setFormAmountRupees(
-        firstUnrecorded?.amountPaise !== null && firstUnrecorded?.amountPaise !== undefined
-          ? String(firstUnrecorded.amountPaise / 100)
-          : ''
-      );
-      setFormFrequency(firstUnrecorded?.frequency || stdDef?.defaultFrequency || 'Yearly');
-      setFormPaymentStatus(
-        firstUnrecorded?.paymentStatus && firstUnrecorded.paymentStatus !== 'NOT_RECORDED'
-          ? firstUnrecorded.paymentStatus
-          : stdDef?.supportsAmount
-          ? 'PAID'
-          : 'NOT_APPLICABLE'
-      );
-      setFormPaymentDate(firstUnrecorded?.paymentDate || '');
-      setFormComplianceStatus('VALID');
-      setFormStatusYesNo(code === BIOMETRIC_ATTENDANCE_CODE ? firstUnrecorded?.statusYesNo ?? 'NOT_RECORDED' : 'YES');
-      setFormResponsiblePerson(firstUnrecorded?.responsiblePerson || '');
-      setFormRemarks(firstUnrecorded?.remarks || '');
-      setFormActionRequired(firstUnrecorded?.actionRequired || '');
-      setFormAttachmentIds(firstUnrecorded?.attachmentDocumentIds || []);
+    if (!canWrite) return;
+    // Never round-trip source-generated values, remarks, or attachment IDs.
+    // Gracefully wait for the compatible backend if a linked legacy row has no raw projection.
+    if (item?.id && item.linkedModuleData && item.manualRecord === undefined) {
+      setBannerError('Refresh after the record editing update is available. Linked data cannot be used as manual evidence.');
+      return;
     }
-
+    const evidence = item?.manualRecord !== undefined ? item.manualRecord : (item?.id && !item.linkedModuleData ? item : null);
+    const definition = STANDARD_COCO_CATEGORIES.find(c => c.code === item?.categoryCode);
+    setEditingItem(item || null);
+    setIsCustomCategoryMode(item ? item.isCustomCategory : customMode);
+    setFormCategoryCode(item?.categoryCode || (customMode ? `CUSTOM_${Date.now().toString(36).toUpperCase()}` : 'PESO_LICENCE'));
+    setFormCustomCategoryName(item?.isCustomCategory ? item.categoryName : '');
+    setFormDocumentTitle(evidence?.documentTitle || '');
+    setFormReferenceNumber(evidence?.referenceNumber || '');
+    setFormIssueDate(evidence?.issueDate || '');
+    setFormValidityDueDate(evidence?.validityDueDate || '');
+    setFormLastServiceDate(evidence?.lastServiceDate || '');
+    setFormAmountRupees(evidence?.amountPaise == null ? '' : String(evidence.amountPaise / 100));
+    setFormFrequency(evidence ? evidence.frequency || '' : definition?.defaultFrequency || '');
+    setFormPaymentStatus(evidence?.paymentStatus || (definition?.supportsAmount ? 'NOT_RECORDED' : 'NOT_APPLICABLE'));
+    setFormPaymentDate(evidence?.paymentDate || '');
+    setFormComplianceStatus(evidence?.complianceStatus || 'NOT_RECORDED');
+    setFormStatusYesNo(evidence?.statusYesNo || 'NOT_RECORDED');
+    setFormResponsiblePerson(evidence?.responsiblePerson || '');
+    setFormRemarks(evidence?.remarks || '');
+    setFormActionRequired(evidence?.actionRequired || '');
+    setFormAttachmentIds(evidence?.attachmentDocumentIds || []);
     setIsEditorOpen(true);
+  };
+
+  const recordActionLabel = (item: CocoComplianceMergedItem) =>
+    documentRecordSource(item) ? 'Open ' + documentRecordSource(item)!.label :
+    assetInspectionCategory(item.categoryCode) ? 'Service evidence' : item.id ? 'Edit record' : 'Add record';
+
+  const openInspections = () => {
+    setMasterPreset(null); setMasterEditor('inspections'); setActiveTab('MASTERS');
   };
 
   // Upload file to R2 inside the record editor modal and automatically attach it
@@ -599,7 +550,7 @@ export const DocumentsPage: React.FC = () => {
         frequency: formFrequency.trim() || null,
         paymentStatus: formPaymentStatus,
         paymentDate: formPaymentDate.trim() || null,
-        complianceStatus: categoryCodeToSend === BIOMETRIC_ATTENDANCE_CODE ? undefined : formComplianceStatus,
+        complianceStatus: categoryCodeToSend === BIOMETRIC_ATTENDANCE_CODE || formComplianceStatus === 'NOT_RECORDED' ? undefined : formComplianceStatus,
         statusYesNo: formStatusYesNo,
         responsiblePerson: formResponsiblePerson.trim() || null,
         remarks: formRemarks.trim() || null,
@@ -825,7 +776,7 @@ export const DocumentsPage: React.FC = () => {
           <div>
             <div className="flex items-center gap-2.5">
               <ShieldCheck className="w-6 h-6 text-orange-500" />
-              <h1 className="text-2xl font-bold text-[#17365D] tracking-tight">
+              <h1 className="text-xl font-bold text-[#17365D] tracking-tight">
                 COCO Documentation
               </h1>
             </div>
@@ -956,39 +907,33 @@ export const DocumentsPage: React.FC = () => {
       )}
 
       {/* Legacy compliance summary is relevant only to its register and due-date view. */}
-      {registerReady && (activeTab === 'REGISTER' || activeTab === 'DUE_DATES') && <div className="space-y-2">
-      <p className="text-xs font-medium text-[#64748B]">Compliance register summary · includes linked agreements, claims and inspection records</p>
+      {registerReady && activeTab === 'REGISTER' && <div className="space-y-2">
+
       <div className="workspace-command-metrics grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div data-tone="valid" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
           <div className="text-xs font-medium text-[#64748B]">VALID</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">{summary.validCount}</div>
-          <div className="text-[11px] text-[#64748B] mt-0.5">Active & compliant</div>
+          <div className="text-xl font-bold text-emerald-700 mt-1">{summary.validCount}</div>
         </div>
         <div data-tone="pending" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
           <div className="text-xs font-medium text-[#64748B]">EXPIRING SOON</div>
-          <div className="text-2xl font-bold text-amber-800 mt-1">{summary.expiringSoonCount}</div>
-          <div className="text-[11px] text-[#64748B] mt-0.5">Within 30 days</div>
+          <div className="text-xl font-bold text-amber-800 mt-1">{summary.expiringSoonCount}</div>
         </div>
         <div data-tone="urgent" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
           <div className="text-xs font-medium text-[#64748B]">EXPIRED</div>
-          <div className="text-2xl font-bold text-red-700 mt-1">{summary.expiredCount}</div>
-          <div className="text-[11px] text-[#64748B] mt-0.5">Past validity date</div>
+          <div className="text-xl font-bold text-red-700 mt-1">{summary.expiredCount}</div>
         </div>
         <div data-tone="pending" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
           <div className="text-xs font-medium text-[#64748B]">PAYMENT PENDING</div>
-          <div className="text-2xl font-bold text-[#B8530D] mt-1">{summary.paymentPendingCount}</div>
-          <div className="text-[11px] text-[#64748B] mt-0.5">Tax, rent or utility due</div>
+          <div className="text-xl font-bold text-[#B8530D] mt-1">{summary.paymentPendingCount}</div>
           <div className="text-[11px] text-[#64748B] mt-1">Pending approval: {summary.pendingApprovalCount ?? 0}</div>
         </div>
         <div data-tone="urgent" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
           <div className="text-xs font-medium text-[#64748B]">ACTION REQUIRED</div>
-          <div className="text-2xl font-bold text-rose-700 mt-1">{summary.actionRequiredCount}</div>
-          <div className="text-[11px] text-[#64748B] mt-0.5">Service / inspection due</div>
+          <div className="text-xl font-bold text-rose-700 mt-1">{summary.actionRequiredCount}</div>
         </div>
         <div data-tone="unknown" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
           <div className="text-xs font-medium text-[#64748B]">NOT RECORDED</div>
           <div className="text-2xl font-bold text-[#475569] mt-1">{summary.notRecordedCount}</div>
-          <div className="text-[11px] text-[#64748B] mt-0.5">Never treated as valid</div>
         </div>
       </div>
 
@@ -998,14 +943,13 @@ export const DocumentsPage: React.FC = () => {
       <div className="workspace-command-tabs border-b border-[#E2E8F0] flex flex-wrap gap-2">
         {([
           { id: 'REGISTER', label: 'Compliance Register', Icon: ClipboardCheck },
-          { id: 'MASTERS', label: 'Masters & Evidence', Icon: ShieldCheck },
-          { id: 'DUE_DATES', label: 'Due Dates & Actions', Icon: Clock },
-          { id: 'WHATSAPP_ALERTS', label: 'WhatsApp Alerts', Icon: MessageCircle },
+          { id: 'DUE_DATES', label: 'Due dates & alerts', Icon: Clock },
+          { id: 'FILES', label: 'Supporting files', Icon: File },
           { id: 'SECTION_WISE', label: 'Reports & PDF', Icon: FileText },
         ] as const).map(({ id, label, Icon }) => {
-          const selected = activeTab === id || (id === 'SECTION_WISE' && activeTab === 'ONE_PAGER');
+          const selected = activeTab === id || (id === 'SECTION_WISE' && activeTab === 'ONE_PAGER') || (id === 'REGISTER' && activeTab === 'MASTERS') || (id === 'DUE_DATES' && activeTab === 'WHATSAPP_ALERTS');
           return <button key={id} type="button" aria-pressed={selected}
-            onClick={() => { if (id === 'MASTERS' && activeTab !== 'MASTERS') { setMasterPreset(null); setMasterEditor('agreements'); } setActiveTab(id); }}
+            onClick={() => setActiveTab(id)}
             className={'inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ' +
               (selected ? 'border-orange-500 text-[#B8530D] bg-orange-500/5' : 'border-transparent text-[#64748B] hover:text-[#334155]')}>
             <Icon className="w-4 h-4" />{label}
@@ -1016,12 +960,22 @@ export const DocumentsPage: React.FC = () => {
       {/* ===================================================================== */}
       {/* TAB 1 — DOCUMENT REGISTER                                             */}
       {/* ===================================================================== */}
-      {(activeTab==='REGISTER'||activeTab==='DUE_DATES')&&!registerReady && <div role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">{isLoading?'Loading compliance records…':'Compliance records unavailable. Refresh status to retry.'}</div>}
+      {(activeTab==='REGISTER'||activeTab==='DUE_DATES'||activeTab==='FILES')&&!registerReady && <div role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">{isLoading?'Loading compliance records…':'Compliance records unavailable. Refresh status to retry.'}</div>}
       {activeTab === 'REGISTER' && registerReady && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-[#64748B]">Statutory records and recurring compliance. Use Masters &amp; Evidence for dedicated agreements, expense claims and equipment inspections.</p>
+            <p className="text-sm text-[#64748B]">Linked records are maintained at their source. Add manual evidence only where needed.</p>
             {canWrite && selectedOutletId && <button type="button" onClick={() => openRecordEditor(null, true)} className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-[#D7E0EA] rounded-lg text-xs font-semibold text-[#17365D]"><Plus className="w-4 h-4" /> Add Custom Category</button>}
+          </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            {['All', 'Licences & safety', 'Bills & rent', 'Agreements & staff', 'Maintenance', 'Other'].map(group => (
+              <button type="button" key={group} aria-pressed={recordGroup === group}
+                onClick={() => { setRecordGroup(group); setCategoryFilter('ALL'); }}
+                className={'rounded-lg border px-3 py-2 text-xs font-semibold ' + (recordGroup === group ? 'bg-[#17365D] text-white border-[#17365D]' : 'bg-white text-[#334155] border-[#D7E0EA]')}>
+                {group} ({registerItems.filter(item => group === 'All' || documentRecordGroup(item.categoryCode) === group).length})
+              </button>
+            ))}
+            <button type="button" onClick={() => { setMasterPreset(null); setMasterEditor('agreements'); setActiveTab('MASTERS'); }} className="ml-auto rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-semibold text-[#17365D]">Agreements, claims & inspections</button>
           </div>
           {/* Search & Category Filter Bar */}
           <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 flex flex-col md:flex-row gap-3 items-center justify-between">
@@ -1076,7 +1030,7 @@ export const DocumentsPage: React.FC = () => {
           {summary.discrepancyCount > 0 && (
             <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-              <div className="text-xs text-amber-200 space-y-1">
+              <div className="text-xs text-amber-900 space-y-1">
                 <div className="font-semibold text-amber-800">
                   Authoritative Module Conflict Flagged ({summary.discrepancyCount} Category)
                 </div>
@@ -1113,13 +1067,11 @@ export const DocumentsPage: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC]/60 text-[11px] font-semibold text-[#64748B] uppercase tracking-wider">
-                      <th className="py-3 px-3.5 w-12">Sr.</th>
                       <th className="py-3 px-3.5">Category / Particular</th>
                       <th className="py-3 px-3.5">Status</th>
                       <th className="py-3 px-3.5">Validity / Due Date</th>
                       <th className="py-3 px-3.5">Amount & Payment</th>
-                      <th className="py-3 px-3.5">Remarks / Action Required</th>
-                      <th className="py-3 px-3.5">Attachments</th>
+                      <th className="py-3 px-3.5">Evidence & notes</th>
                       <th className="py-3 px-3.5 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1136,9 +1088,6 @@ export const DocumentsPage: React.FC = () => {
                             isMissing ? 'bg-[#F8FAFC]/30' : ''
                           }`}
                         >
-                          <td className="py-3.5 px-3.5 font-mono text-xs text-[#64748B]">
-                            {item.srNo}
-                          </td>
 
                           <td className="py-3.5 px-3.5">
                             <div className="font-semibold text-[#17365D] flex items-center gap-2">
@@ -1163,6 +1112,7 @@ export const DocumentsPage: React.FC = () => {
                                 </span>
                               )}
                             </div>
+                            {documentRecordSource(item) && !item.linkedModuleData && <div className="text-[11px] text-[#64748B] mt-1">Source: {documentRecordSource(item)!.label}</div>}
                             {item.authoritativeSource !== 'MANUAL' &&
                               item.authoritativeSource !== 'NONE' && (
                                 <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-800 border border-blue-500/20">
@@ -1245,8 +1195,11 @@ export const DocumentsPage: React.FC = () => {
                             )}
                           </td>
 
-                          <td className="py-3.5 px-3.5 text-xs max-w-xs">
-                            {isMissing ? (
+                          <td className="py-3.5 px-3.5 text-xs min-w-[140px] max-w-xs">
+                            <details>
+                              <summary className="cursor-pointer font-medium text-[#17365D]">{item.attachments.length} files · Notes{item.hasDiscrepancy ? ' · Conflict' : item.actionRequired ? ' · Action' : ''}</summary>
+                              <div className="mt-2 space-y-2">
+                            {isMissing && !item.remarks && !item.actionRequired ? (
                               <span className="text-amber-700/90 font-medium">
                                 Missing record — Not Recorded
                               </span>
@@ -1272,14 +1225,11 @@ export const DocumentsPage: React.FC = () => {
                             )}
 
                             {item.hasDiscrepancy && item.discrepancyNote && (
-                              <div className="mt-1.5 p-2 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-200">
+                              <div className="mt-1.5 p-2 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-900">
                                 <span className="font-semibold text-amber-800">Discrepancy: </span>
                                 {item.discrepancyNote}
                               </div>
                             )}
-                          </td>
-
-                          <td className="py-3.5 px-3.5 text-xs">
                             {item.attachments.length === 0 ? (
                               <span className="text-[#64748B]">None</span>
                             ) : (
@@ -1316,26 +1266,32 @@ export const DocumentsPage: React.FC = () => {
                                 ))}
                               </div>
                             )}
+                              </div>
+                            </details>
                           </td>
 
                           <td className="py-3.5 px-3.5 text-right whitespace-nowrap">
-                            {(item.categoryCode === 'WAGES_INCENTIVES_MISC' ? hasPermission(PERMISSIONS.PAYROLL_READ) : canWrite) && (
+                            {canOpenRecord(item) && (
                               <button
                                 type="button"
                                 onClick={() => openRecordEditor(item, item.isCustomCategory)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#334155] border border-[#D7E0EA] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5 text-[#B8530D]" />
-                                {item.categoryCode==='WAGES_INCENTIVES_MISC'?'Open Payroll':item.id ? 'Edit Record' : ['SERVICE_PROVIDER_CONTRACT','LAND_LEASE'].includes(item.categoryCode) ? 'Open Master' : 'Add Record'}
+                                {recordActionLabel(item)}
                               </button>
                             )}
+                            {item.categoryCode === 'WAGES_INCENTIVES_MISC' && hasPermission(PERMISSIONS.PAYROLL_READ) && <button type="button" className="block ml-auto mt-1 text-xs text-[#17365D] underline" onClick={() => window.location.assign('/payroll')}>Open Payroll</button>}
+                            {assetInspectionCategory(item.categoryCode) && <button type="button" className="block ml-auto mt-1 text-xs text-[#17365D] underline" onClick={openInspections}>Inspections</button>}
+                            {documentRecordSource(item) && canWrite && item.id && (!item.linkedModuleData || item.manualRecord) && <button type="button" className="block ml-auto mt-1 text-xs text-[#475569] underline" onClick={() => openRecordEditor(item, item.isCustomCategory, true)}>Legacy evidence</button>}
+                            {!canOpenRecord(item) && documentRecordSource(item) && <span className="block text-xs text-[#64748B]">Source access required</span>}
                           </td>
                         </tr>
                       );
                     })}
                     {filteredRegisterItems.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="py-8 text-center text-[#64748B] text-xs">
+                        <td colSpan={6} className="py-8 text-center text-[#64748B] text-xs">
                           {!selectedOutletId
                             ? 'Please select an accessible retail outlet to view its compliance register.'
                             : 'No compliance records match the selected filter.'}
@@ -1348,9 +1304,10 @@ export const DocumentsPage: React.FC = () => {
             )}
           </div>
 
-          {/* Outlet Cloudflare R2 Document Vault Repository (Preserves & exposes all outlet attachments) */}
-          <details className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-            <summary className="px-5 py-3.5 cursor-pointer text-sm font-semibold text-[#17365D]">Supporting files ({vaultDocs.length})</summary>
+        </div>
+      )}
+      {activeTab === 'FILES' && registerReady && (
+          <section className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
             <div className="px-5 py-3.5 border-y border-[#E2E8F0] flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-[#17365D]">
@@ -1415,8 +1372,7 @@ export const DocumentsPage: React.FC = () => {
                 </table>
               </div>
             )}
-          </details>
-        </div>
+          </section>
       )}
 
       {/* ===================================================================== */}
@@ -1556,13 +1512,20 @@ export const DocumentsPage: React.FC = () => {
 
 
       {/* Draft-backed 26-field source available for all 131 ROs, even before active registration. */}
+      {activeTab === 'MASTERS' && <div className="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" className="text-sm font-semibold text-[#17365D] underline" onClick={() => setActiveTab('REGISTER')}>← Back to compliance register</button>
+        {hasPermission(PERMISSIONS.PAYROLL_READ) && <button type="button" className="rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-semibold" onClick={() => window.location.assign('/payroll')}>Open Payroll</button>}
+      </div>}
       {activeTab === 'MASTERS' &&
+        <details className="rounded-xl border border-[#D7E0EA] bg-white p-3">
+        <summary className="cursor-pointer font-semibold text-sm text-[#17365D]">Excel lease reference & outlet lookup</summary>
         <DealerExcelLeaseSourcesPanel
           outlets={outlets}
           activeOutletId={selectedOutletId}
           onSourceLoaded={setDealerMasterSourceRows}
           onChooseOutlet={viewRegisteredAgreements}
         />
+        </details>
       }
 
       {/* TAB 5 — AGREEMENTS, EXPENSE EVIDENCE & EQUIPMENT INSPECTIONS */}
@@ -1575,7 +1538,7 @@ export const DocumentsPage: React.FC = () => {
           vaultDocs={vaultDocs}
           dealerSourceRow={dealerMasterSourceRows.find(r=>r.roCode===selectedOutlet?.roCode)||null}
           initialEditor={masterEditor}
-          initialCreate={masterPreset !== null}
+          initialCreate={false}
           initialAgreementType={masterPreset === 'SERVICE_PROVIDER' ? 'SERVICE_PROVIDER' : 'LAND_LEASE'}
           initialClaimCategory={masterPreset === 'WAGES_INCENTIVES_MISC' ? masterPreset : undefined}
           refreshRevision={refreshRevision}
@@ -1667,6 +1630,10 @@ export const DocumentsPage: React.FC = () => {
       {/* ===================================================================== */}
       {/* TAB 3 — DUE DATES & PENDING ACTIONS                                   */}
       {/* ===================================================================== */}
+      {(activeTab === 'DUE_DATES' || activeTab === 'WHATSAPP_ALERTS') && <div className="flex flex-wrap gap-2">
+        <button type="button" aria-pressed={activeTab === 'DUE_DATES'} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold" onClick={() => setActiveTab('DUE_DATES')}>Due dates & actions</button>
+        <button type="button" aria-pressed={activeTab === 'WHATSAPP_ALERTS'} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold flex items-center gap-2" onClick={() => setActiveTab('WHATSAPP_ALERTS')}><MessageCircle className="w-4 h-4" /> WhatsApp Alerts</button>
+      </div>}
       {activeTab === 'WHATSAPP_ALERTS' && canRead && <WhatsAppAlertsPanel />}
       {activeTab === 'DUE_DATES' && registerReady && (
         <div className="space-y-6">
@@ -1701,13 +1668,13 @@ export const DocumentsPage: React.FC = () => {
                               : ''}
                           </div>
                         </div>
-                        {canWrite && (
+                        {canOpenRecord(item) && (
                           <button
                             type="button"
                             onClick={() => openRecordEditor(item, item.isCustomCategory)}
                             className="px-2.5 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-xs text-[#334155] rounded border border-[#D7E0EA] cursor-pointer"
                           >
-                            Update
+                            {recordActionLabel(item)}
                           </button>
                         )}
                       </div>
@@ -1768,13 +1735,13 @@ export const DocumentsPage: React.FC = () => {
                             {item.daysUntilDue} days)
                           </div>
                         </div>
-                        {canWrite && (
+                        {canOpenRecord(item) && (
                           <button
                             type="button"
                             onClick={() => openRecordEditor(item, item.isCustomCategory)}
                             className="px-2.5 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-xs text-[#334155] rounded border border-[#D7E0EA] cursor-pointer"
                           >
-                            Update
+                            {recordActionLabel(item)}
                           </button>
                         )}
                       </div>
@@ -1818,13 +1785,13 @@ export const DocumentsPage: React.FC = () => {
                             {formatComplianceDateDisplay(item.validityDueDate)}
                           </div>
                         </div>
-                        {canWrite && (
+                        {canOpenRecord(item) && (
                           <button
                             type="button"
                             onClick={() => openRecordEditor(item, item.isCustomCategory)}
                             className="px-2.5 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-xs text-[#334155] rounded border border-[#D7E0EA] cursor-pointer"
                           >
-                            View / Edit
+                            {recordActionLabel(item)}
                           </button>
                         )}
                       </div>
@@ -1865,13 +1832,13 @@ export const DocumentsPage: React.FC = () => {
                               'Operational inspection / maintenance action required'}
                           </div>
                         </div>
-                        {canWrite && (
+                        {canOpenRecord(item) && (
                           <button
                             type="button"
                             onClick={() => openRecordEditor(item, item.isCustomCategory)}
                             className="px-2.5 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-xs text-[#334155] rounded border border-[#D7E0EA] cursor-pointer"
                           >
-                            Update
+                            {recordActionLabel(item)}
                           </button>
                         )}
                       </div>
@@ -1882,7 +1849,7 @@ export const DocumentsPage: React.FC = () => {
             </div>
           </div>
 
-          <button type="button" onClick={() => { setCategoryFilter('ALL'); setSearchQuery(''); setStatusFilter('NOT_RECORDED'); setActiveTab('REGISTER'); }}
+          <button type="button" onClick={() => { setRecordGroup('All'); setCategoryFilter('ALL'); setSearchQuery(''); setStatusFilter('NOT_RECORDED'); setActiveTab('REGISTER'); }}
             className="inline-flex items-center gap-2 text-sm font-semibold text-[#17365D] underline">
             View missing compliance records ({dueDatesAndActions.notRecorded.length})
           </button>
@@ -1925,7 +1892,7 @@ export const DocumentsPage: React.FC = () => {
               <div className="p-3.5 bg-blue-500/10 border border-blue-500/30 rounded-lg text-xs text-blue-200 space-y-1">
                 <div className="font-semibold text-blue-800 flex items-center gap-1.5">
                   <Link2 className="w-3.5 h-3.5" />
-                  Read-Only Authoritative Module Integration:{' '}
+                  Source record (read-only):{' '}
                   {editingItem.linkedModuleData.sourceLabel}
                 </div>
                 <p>
@@ -1936,7 +1903,7 @@ export const DocumentsPage: React.FC = () => {
                   </strong>
                 </p>
                 <p className="text-[11px] text-blue-800/80">
-                  Saving supplementary compliance notes or attachments below will not overwrite financial module records. Any discrepancy with module figures is automatically flagged.
+                  Only original manual evidence is editable here. Source records and their attachments remain separate.
                 </p>
               </div>
             )}
@@ -1947,25 +1914,7 @@ export const DocumentsPage: React.FC = () => {
                   <label className="block text-xs font-medium text-[#475569] mb-1">
                     Standard Compliance Category
                   </label>
-                  <select
-                    value={formCategoryCode}
-                    onChange={(e) => {
-                      const code = e.target.value;
-                      const found = registerItems.find((i) => i.categoryCode === code);
-                      if (found) {
-                        openRecordEditor(found, false);
-                      } else {
-                        setFormCategoryCode(code);
-                      }
-                    }}
-                    className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
-                  >
-                    {STANDARD_COCO_CATEGORIES.map((cat) => (
-                      <option key={cat.code} value={cat.code}>
-                        {cat.srNo}. {cat.particular}
-                      </option>
-                    ))}
-                  </select>
+                  <p className="text-sm font-semibold text-[#17365D]">{STANDARD_COCO_CATEGORIES.find(cat => cat.code === formCategoryCode)?.particular || editingItem?.categoryName || formCategoryCode}</p>
                 </div>
               ) : (
                 <div>
@@ -2026,6 +1975,7 @@ export const DocumentsPage: React.FC = () => {
                       <option value="YES">Yes (Working)</option>
                       <option value="NO">No (Absent / Not Working)</option>
                     </> : <>
+                      <option value="NOT_RECORDED">Not Recorded</option>
                       <option value="YES">Yes (Available / Functional)</option>
                       <option value="NO">No (Pending / Defective)</option>
                       <option value="NA">Not Applicable (N/A)</option>
@@ -2045,6 +1995,7 @@ export const DocumentsPage: React.FC = () => {
                   />
                 </div>
 
+                {formCategoryCode !== BIOMETRIC_ATTENDANCE_CODE && (
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
                     Validity / Due Date
@@ -2057,9 +2008,11 @@ export const DocumentsPage: React.FC = () => {
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
                   />
                 </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {formCategoryCode !== BIOMETRIC_ATTENDANCE_CODE && (isCustomCategoryMode || !!STANDARD_COCO_CATEGORIES.find(c => c.code === formCategoryCode)?.supportsServiceDate || !!formLastServiceDate) && (
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
                     Last Service Date (Optional)
@@ -2072,7 +2025,9 @@ export const DocumentsPage: React.FC = () => {
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
                   />
                 </div>
+                )}
 
+                {formCategoryCode !== BIOMETRIC_ATTENDANCE_CODE && (isCustomCategoryMode || !!STANDARD_COCO_CATEGORIES.find(c => c.code === formCategoryCode)?.supportsAmount || !!formAmountRupees) && (
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
                     Amount in INR (₹)
@@ -2088,7 +2043,9 @@ export const DocumentsPage: React.FC = () => {
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
                   />
                 </div>
+                )}
 
+                {formCategoryCode !== BIOMETRIC_ATTENDANCE_CODE && (
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
                     Frequency
@@ -2102,9 +2059,11 @@ export const DocumentsPage: React.FC = () => {
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
                   />
                 </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {formCategoryCode !== BIOMETRIC_ATTENDANCE_CODE && (isCustomCategoryMode || !!STANDARD_COCO_CATEGORIES.find(c => c.code === formCategoryCode)?.supportsAmount || !['NOT_RECORDED','NOT_APPLICABLE'].includes(formPaymentStatus)) && (
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
                     Payment Status
@@ -2122,7 +2081,9 @@ export const DocumentsPage: React.FC = () => {
                     <option value="NOT_RECORDED">NOT RECORDED</option>
                   </select>
                 </div>
+                )}
 
+                {formCategoryCode !== BIOMETRIC_ATTENDANCE_CODE && (isCustomCategoryMode || !!STANDARD_COCO_CATEGORIES.find(c => c.code === formCategoryCode)?.supportsAmount || !!formPaymentDate) && (
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
                     Payment Date
@@ -2135,6 +2096,7 @@ export const DocumentsPage: React.FC = () => {
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
                   />
                 </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
