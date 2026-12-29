@@ -153,6 +153,7 @@ async function main(){
       const path=url.pathname;
       if(path==='/api/v1/auth/me')return signedOut?route.fulfill({status:401,json:fail('Signed out fixture')}):route.fulfill({json:ok(auth)});
       if(path==='/api/v1/outlets')return route.fulfill({json:ok(outlets)});
+      if(path==='/api/v1/outlet-shift-modes')return route.fulfill({json:ok({settings:{},defaultMode:'ADVANCE_SHIFTS'})});
       if(path==='/api/v1/users'||path==='/api/v1/hierarchy/states')return route.fulfill({json:ok([])});
       // Additional workspaces use explicit empty list fixtures where applicable;
       // unknown record/summary endpoints return a controlled unavailable response.
