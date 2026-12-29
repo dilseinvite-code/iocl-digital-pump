@@ -42,6 +42,8 @@ describe('Per-outlet shift reading modes (Easy 24h vs Advance Shift-Wise)', () =
     expect(isFullDay24hTemplate(fullDaySixAm)).toBe(true);
     expect(isFullDay24hTemplate(makeTemplate('x', 'DAY', 'Day Shift', '00:00', '23:59'))).toBe(true);
     expect(isFullDay24hTemplate(morning)).toBe(false);
+    expect(isFullDay24hTemplate(makeTemplate('bad', 'FULL_DAY_24H', 'Full Day', '06:00', '14:00'))).toBe(false);
+    expect(findBestFullDayTemplate([morning, fullDay], morning.id)?.id).toBe(fullDay.id);
     expect(isFullDay24hTemplate(evening)).toBe(false);
     expect(isFullDay24hTemplate(night)).toBe(false);
   });

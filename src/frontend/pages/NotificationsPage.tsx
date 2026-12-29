@@ -21,7 +21,7 @@ import {
 import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { useAuth } from '../context/AuthContext';
 import { useShiftWorkbench } from '../context/ShiftWorkbenchContext';
-import { apiFetch, fetchDailyFuelSummary } from '../services/api';
+import { apiFetch } from '../services/api';
 import { PERMISSIONS } from '../../shared/constants';
 import type { DailyFuelSummary, EquipmentHealthSummary } from '../../shared/types';
 import {
@@ -129,28 +129,18 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
       let equipment: EquipmentHealthSummary | null = null;
       let errorMsg: string | null = null;
 
+      if (scanRunRef.current !== runId) return buildOutletSnapshot(outlet, businessDate, null, null, 'Scan superseded', perms);
       try {
-        const [summaryRes, equipRes] = await Promise.all([
-          perms.canReadShifts ? fetchDailyFuelSummary(outlet.id, businessDate) : Promise.resolve(null),
-          perms.canReadEquipment
-            ? apiFetch<EquipmentHealthSummary>(`/api/v1/outlets/${outlet.id}/equipment/health-summary`, {
-                cache: 'no-store',
-                timeoutMs: 25000,
-              })
-            : Promise.resolve(null),
-        ]);
-
-        if (summaryRes) {
-          if (summaryRes.success && summaryRes.data) {
-            summary = summaryRes.data;
-          } else {
-            errorMsg = summaryRes.error?.message || 'Unable to load shift summary';
-          }
-        }
-        if (equipRes && equipRes.success && equipRes.data) {
-          equipment = equipRes.data;
-        } else if (equipRes && !equipRes.success && !errorMsg && !perms.canReadShifts) {
-          errorMsg = equipRes.error?.message || 'Unable to load equipment status';
+        const res = await apiFetch<{ summary: DailyFuelSummary | null; equipment: EquipmentHealthSummary | null; errors: string[] }>(
+          `/api/v1/outlets/${encodeURIComponent(outlet.id)}/notification-status?businessDate=${encodeURIComponent(businessDate)}`,
+          { cache: 'no-store', dedupeFreshRead: true }
+        );
+        if (res.success && res.data) {
+          summary = res.data.summary;
+          equipment = res.data.equipment;
+          errorMsg = res.data.errors.join('; ') || null;
+        } else {
+          errorMsg = res.error?.message || 'Unable to load outlet status';
         }
       } catch (err: any) {
         errorMsg = err?.message || 'Connection issue while checking this pump';
@@ -183,7 +173,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
   useEffect(() => {
     setSnapshots([]);
     void runScan();
-  }, [businessDate, refreshTick, accessibleOutlets, outletsLoading, canScanAnything]);
+    return () => { ++scanRunRef.current; };
+  }, [runScan, refreshTick]);
 
   const totals = useMemo(() => computeFleetTotals(snapshots), [snapshots]);
 

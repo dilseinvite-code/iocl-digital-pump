@@ -127,9 +127,7 @@ export const OutletsPage: React.FC = () => {
     hasPermission(PERMISSIONS.OUTLETS_UPDATE));
 
   const canManageShiftModes = Boolean(
-    userCtx?.isGlobalScope ||
-      hasPermission(PERMISSIONS.OUTLETS_UPDATE) ||
-      hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE)
+    hasPermission(PERMISSIONS.OUTLETS_UPDATE)
   );
 
   // Existing D1 draft APIs restrict these records to the creator/global admin.
@@ -1602,7 +1600,7 @@ export const OutletsPage: React.FC = () => {
         open={shiftModeModalOpen}
         onClose={() => setShiftModeModalOpen(false)}
         outlets={outlets}
-        canCreateTemplate={Boolean(userCtx?.isGlobalScope || hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE))}
+        canCreateTemplate={hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE)}
         initialSettings={shiftModes}
         onSettingsChanged={setShiftModes}
       />

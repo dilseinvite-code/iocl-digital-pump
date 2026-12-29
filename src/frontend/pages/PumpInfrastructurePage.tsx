@@ -2109,7 +2109,7 @@ export const PumpInfrastructurePage: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {(userCtx?.isGlobalScope || hasPermission(PERMISSIONS.OUTLETS_UPDATE) || canWriteShifts) && (
+              {(hasPermission(PERMISSIONS.OUTLETS_UPDATE)) && (
                 <button
                   type="button"
                   onClick={() => setShiftModeModalOpen(true)}
