@@ -1,0 +1,54 @@
+name: Dealer 0038 production read-only preflight
+on:
+  push:
+    branches: [qa/dealer-0038-production-preflight-20261229]
+    paths: ['.github/workflows/dealer-0038-production-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Validate production identity, recovery facility and draft metadata without writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          const account=process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          const uuid='305f76c6-c940-443f-86a9-33c309a55578';
+          if(account!=='93888554ef9d9e0b8c18b322683a9652'||!token)throw Error('Target or credential missing');
+          const root='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+uuid;
+          async function request(path,sql){
+            const r=await fetch(root+path,{method:sql?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(sql?{body:JSON.stringify({sql})}:{}),signal:AbortSignal.timeout(30000)});
+            if(!r.ok)throw Error('Read-only Cloudflare request failed: '+r.status);
+            const j=await r.json();
+            if(!j.success)throw Error('Read-only Cloudflare request not confirmed');
+            return j.result;
+          }
+          const db=await request('');
+          if(db.uuid!==uuid||db.name!=='iocl-pump-manager-d1'||db.version!=='production')throw Error('Wrong database');
+          console.log('Production identity verified');
+          const bookmark=await request('/time_travel/bookmark');
+          if(typeof bookmark.bookmark!=='string'||bookmark.bookmark.length<20)throw Error('Time Travel bookmark unavailable');
+          console.log('Recovery facility verified; bookmark withheld. Fresh backup still required before writes.');
+          async function select(sql){
+            if(!sql.startsWith('SELECT '))throw Error('Read only');
+            const result=await request('/query',sql);
+            if(!Array.isArray(result)||!result[0]?.success)throw Error('Read-only SQL check failed');
+            return result[0].results;
+          }
+          const tables=await select("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('retail_outlets','coco_agreement_details','dealer_master_draft_uploads','dealer_ro_master_details','dealer_land_master_details','dealer_lease_source_records')");
+          const names=new Set(tables.map(t=>t.name));
+          console.log('Core outlet and agreement tables present: '+(names.has('retail_outlets')&&names.has('coco_agreement_details')));
+          console.log('0038 extension tables present: '+['dealer_ro_master_details','dealer_land_master_details','dealer_lease_source_records'].filter(t=>names.has(t)).length+' of 3');
+          if(names.has('dealer_master_draft_uploads')){
+            const rows=await select("SELECT COUNT(*) AS n FROM dealer_master_draft_uploads WHERE source_row_count=131 AND business_field_count=26 AND status='DRAFT' AND source_file_name='IOCL Dealer Master RO A Site.xlsx'");
+            console.log('Complete 131-row/26-column source drafts by filename present: '+(Number(rows[0]?.n)>0));
+          }else console.log('Draft storage missing');
+          console.log('No production data or schema changed. Hosted staging and actual import remain gated.');
+          JS
