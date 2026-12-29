@@ -50,24 +50,17 @@ export function isFullDay24hTemplate(
   template: Pick<ShiftTemplate, 'code' | 'name' | 'startTime' | 'endTime'>
 ): boolean {
   const duration = getTemplateDurationMinutes(template);
-  if (duration !== null && duration >= 1435) return true;
-  const text = `${template.code || ''} ${template.name || ''}`.toUpperCase();
-  return (
-    /\b24\s*-?\s*H(R|RS|OUR|OURS)?\b/.test(text) ||
-    /\bFULL[_\s-]?DAY\b/.test(text) ||
-    /\bSINGLE[_\s-]?DAY\b/.test(text) ||
-    /\bONE[_\s-]?DAY\b/.test(text)
-  );
+  return duration !== null && duration >= 1439;
 }
 
 export function findBestFullDayTemplate(
   templates: ShiftTemplate[],
   preferredTemplateId?: string | null
 ): ShiftTemplate | null {
-  const active = templates.filter((t) => t.status !== 'INACTIVE');
+  const active = templates.filter((t) => t.status === 'ACTIVE');
   if (preferredTemplateId) {
     const preferred = active.find((t) => t.id === preferredTemplateId);
-    if (preferred) return preferred;
+    if (preferred && isFullDay24hTemplate(preferred)) return preferred;
   }
   return active.find((t) => isFullDay24hTemplate(t)) || null;
 }

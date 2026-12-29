@@ -326,9 +326,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const canWriteShiftTemplates = hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE);
   const isGlobalAdmin = Boolean(userCtx?.roles?.includes('ADMIN') && userCtx?.isGlobalScope);
   const canManageShiftModes = Boolean(
-    userCtx?.isGlobalScope ||
-      hasPermission(PERMISSIONS.OUTLETS_UPDATE) ||
-      canWriteShiftTemplates
+    hasPermission(PERMISSIONS.OUTLETS_UPDATE)
   );
   const {
     accessibleOutlets: outlets,

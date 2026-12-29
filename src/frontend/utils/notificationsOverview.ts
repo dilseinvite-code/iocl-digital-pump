@@ -107,7 +107,7 @@ export function buildOutletSnapshot(
   let firstOpenShiftId: string | null = null;
   let firstShiftId: string | null = null;
 
-  if (errorMessage && !summary && !equipment) {
+  if (errorMessage) {
     issues.push({
       id: `${outlet.id}:load-error`,
       severity: 'critical',
@@ -380,7 +380,7 @@ export function buildOutletSnapshot(
   issues.sort((a, b) => sevRank[a.severity] - sevRank[b.severity]);
 
   let status: OutletHealthSnapshot['status'] = 'CLEAR';
-  if (errorMessage && !summary && !equipment) {
+  if (errorMessage) {
     status = 'ERROR';
   } else if (issues.some((i) => i.severity === 'critical')) {
     status = 'CRITICAL';
