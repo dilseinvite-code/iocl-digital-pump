@@ -70,6 +70,8 @@ describe('Persistent outlet mode and consolidated notification API', () => {
       await expect(insert('blocked-off','ro-1001',templateId,'2026-12-04','OPEN')).rejects.toThrow('SHIFT_WISE_TEMPLATE_REQUIRED');
       expect((await local.prepare('SELECT COUNT(*) AS n FROM outlet_24h_shift_records').first('n'))).toBe(2);
       expect((await call('/outlet-shift-modes')).json.data.settings['ro-1002']).toBeUndefined();
+      expect((await call('/outlets/ro-1002/shifts/open','POST',{businessDate:'2026-12-04',shiftTemplateId:templateId})).json.error.code).toBe('SHIFT_WISE_TEMPLATE_REQUIRED');
+      await expect(insert('blocked-other','ro-1002',templateId,'2026-12-04','OPEN')).rejects.toThrow('SHIFT_WISE_TEMPLATE_REQUIRED');
     } finally {
       local.close();
     }

@@ -617,8 +617,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const configuredFullDay = modeSelection.fullDayChoice?.template.id === preferredFullDayTemplateId ? modeSelection.fullDayChoice : null;
   const visibleOpeningChoices = (activeOutletShiftMode === 'EASY_24H'
     ? (configuredFullDay ? [configuredFullDay] : [])
-    : (selectedOutletId && outletShiftModes[selectedOutletId]?.mode === 'ADVANCE_SHIFTS'
-      ? openingChoices.filter(choice => !isFullDay24hTemplate(choice.template)) : openingChoices))
+    : openingChoices.filter(choice => !isFullDay24hTemplate(choice.template)))
     .map(choice => dayAlreadyRecorded ? {...choice, canOpen:false} : choice);
   const effectiveSelectedTemplateId = selectedTemplateId || (activeOutletShiftMode === 'EASY_24H' ? configuredFullDay?.template.id : '');
   const selectedOpeningChoice = visibleOpeningChoices.find(c => c.template.id === effectiveSelectedTemplateId && c.canOpen);

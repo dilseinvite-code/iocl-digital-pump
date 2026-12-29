@@ -181,7 +181,7 @@ shifts.post('/outlets/:outletId/shifts/open', requirePermission(PERMISSIONS.SHIF
     return c.json({success:false,data:null,error:{code:'FULL_DAY_TEMPLATE_REQUIRED',message:'Easy Mode requires the configured 24-hour template. Ask your administrator to change mode or select an active full-day template.'}},409);
   }
 
-  if (dayPolicy?.mode === 'ADVANCE_SHIFTS' && isFullDay24hTemplate(template)) {
+  if (dayPolicy?.mode !== 'EASY_24H' && isFullDay24hTemplate(template)) {
     return c.json({success:false,data:null,error:{code:'SHIFT_WISE_TEMPLATE_REQUIRED',message:'Advance Mode requires a shift-wise template. Ask your administrator to enable Easy Mode for full-day readings.'}},409);
   }
 

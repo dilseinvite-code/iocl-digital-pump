@@ -34,8 +34,8 @@ BEGIN
           AND (t.start_time=t.end_time OR ((CAST(substr(t.end_time,1,2) AS INTEGER)*60+CAST(substr(t.end_time,4,2) AS INTEGER)
             -CAST(substr(t.start_time,1,2) AS INTEGER)*60-CAST(substr(t.start_time,4,2) AS INTEGER)+1440)%1440)=1439)))
   ) THEN RAISE(ABORT,'FULL_DAY_TEMPLATE_REQUIRED') END;
-  SELECT CASE WHEN EXISTS (
-    SELECT 1 FROM outlet_shift_modes m WHERE m.outlet_id=NEW.outlet_id AND m.mode='ADVANCE_SHIFTS'
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM outlet_shift_modes m WHERE m.outlet_id=NEW.outlet_id AND m.mode='EASY_24H'
   ) AND EXISTS (
     SELECT 1 FROM global_shift_templates t WHERE t.id=NEW.shift_template_id
       AND (t.start_time=t.end_time OR ((CAST(substr(t.end_time,1,2) AS INTEGER)*60+CAST(substr(t.end_time,4,2) AS INTEGER)
