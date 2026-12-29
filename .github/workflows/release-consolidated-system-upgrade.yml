@@ -38,10 +38,16 @@ jobs:
           [ -n "$CLOUDFLARE_API_TOKEN" ]
           [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]
           jq -e '.name=="iocl-digital-pump-manager" and .vars.ENVIRONMENT=="production" and (.d1_databases|length)==1 and .d1_databases[0].database_id=="305f76c6-c940-443f-86a9-33c309a55578"' wrangler.jsonc >/dev/null
+          echo 'Verifying existing tables'
           for table in operational_shifts retail_outlets global_shift_templates audit_logs independent_fuel_receipts; do
             ./node_modules/.bin/wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "SELECT * FROM $table LIMIT 0" --yes --json | jq -e '.[0].success==true' >/dev/null
           done
-          ./node_modules/.bin/wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --file migrations/additive/0061_outlet_shift_modes.sql --yes --json | jq -e 'all(.[]; .success == true)' >/dev/null
+          # Wrangler file imports may include progress messages in stdout even with --json.
+          # The migration is one idempotent CREATE TABLE; use command mode and verify schema separately.
+          echo 'Applying additive outlet settings schema'
+          sql=$(sed '/^--/d' migrations/additive/0061_outlet_shift_modes.sql)
+          ./node_modules/.bin/wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "$sql" --yes --json | jq -e '.[0].success==true' >/dev/null
+          echo 'Verifying outlet settings schema'
           ./node_modules/.bin/wrangler d1 execute iocl-pump-manager-d1 --remote --config wrangler.jsonc --command "SELECT outlet_id,mode,full_day_template_id,updated_at,updated_by FROM outlet_shift_modes LIMIT 0" --yes --json | jq -e '.[0].success==true' >/dev/null
           [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]
           ./node_modules/.bin/wrangler deploy --config wrangler.jsonc
