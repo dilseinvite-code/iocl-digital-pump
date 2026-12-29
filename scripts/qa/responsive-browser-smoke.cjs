@@ -603,7 +603,7 @@ async function main(){
       assert.equal(openRequests.length,0,'Dismissing overlap warning submitted a shift');
       await openingGroup.getByRole('button',{name:/EVENING/}).click();
       await openShiftButton.click();
-      await page.getByText('Evening Shift (EVENING) opened with active tank and nozzle snapshots.',{exact:true}).waitFor();
+      await page.getByText('Evening Shift (EVENING) opened! You can now enter tank dips and nozzle meters.',{exact:true}).waitFor();
       assert.equal(openRequests.length,1);
       assert.equal(openRequests[0].shiftTemplateId,'fixture-evening');
       await page.unroute(openFixture);
