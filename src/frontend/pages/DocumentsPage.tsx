@@ -5,6 +5,9 @@ import { WhatsAppAlertsPanel } from '../components/WhatsAppAlertsPanel';
 import { CocoDocumentationMastersPanel } from '../components/CocoDocumentationMastersPanel';
 import {DealerExcelLeaseSourcesPanel} from '../components/DealerExcelLeaseSourcesPanel';
 import type {DealerDraftRow} from '../../shared/dealerMasterDraft';
+import {DealerLeaseSourceReviewPanel} from '../components/DealerLeaseSourceReviewPanel';
+import {buildDealerExcelSourceTables} from '../../shared/dealerExcelReportSource';
+import type {DealerExcelReportSource} from '../../shared/dealerExcelReportSource';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
@@ -82,8 +85,13 @@ interface SectionWisePreview {
   }>;
 }
 
-type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS' | 'WHATSAPP_ALERTS' | 'FILES';
+type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS' | 'WHATSAPP_ALERTS' | 'FILES' | 'DEALER_MASTER';
 type ExpiryHorizon = 30 | 60 | 90;
+interface DealerComplianceReference {
+  roCode:string;storageReady:boolean;draft:DealerExcelReportSource|null;
+  land:{landStatus:string|null;landOwner:string|null;sourceArea:string|null;sourceAreaUnit:string|null}|null;
+  leases:{id:string;orderNumber:string|null;startDate:string|null;endDate:string|null;rentMonthlySource:string|null;gstChargesSource:string|null;linked:boolean}[];
+}
 
 const STATUS_BADGE_STYLES: Record<
   CocoComplianceStatus,
@@ -157,7 +165,9 @@ const SOURCE_LABELS: Record<CocoAuthoritativeSource, string> = {
 };
 
 export const DocumentsPage: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, userCtx } = useAuth();
+  const canReadDealerReference = hasPermission(PERMISSIONS.OUTLETS_READ) && hasPermission(PERMISSIONS.DOCUMENTS_READ);
+  const canManageDealerMaster = canReadDealerReference && !!userCtx?.isGlobalScope && userCtx.roles.includes('ADMIN');
   const canRead = hasPermission(PERMISSIONS.DOCUMENTS_READ);
   const canWrite = hasPermission(PERMISSIONS.DOCUMENTS_WRITE);
 
@@ -171,6 +181,25 @@ export const DocumentsPage: React.FC = () => {
   const [masterPreset, setMasterPreset] = useState<'LAND_LEASE' | 'SERVICE_PROVIDER' | 'WAGES_INCENTIVES_MISC' | null>(null);
   const { activeOutletId, activeOutlet: selectedOutlet, accessibleOutlets: outlets, setActiveOutletId: setSelectedOutletId } = useActiveOutlet();
   const selectedOutletId = activeOutletId || '';
+  const [dealerReference,setDealerReference]=useState<{outletId:string;data:DealerComplianceReference}|null>(null);
+  const [dealerReferenceError,setDealerReferenceError]=useState('');
+  const [showStructuredReview,setShowStructuredReview]=useState(false);
+  const reference = dealerReference?.outletId===selectedOutletId ? dealerReference.data : null;
+  const needsDealerReference=activeTab==='REGISTER'||activeTab==='MASTERS'||activeTab==='DEALER_MASTER';
+  useEffect(()=>{
+    let cancelled=false;
+    setDealerReference(null);setDealerReferenceError('');
+    if(!selectedOutletId||!canReadDealerReference||!needsDealerReference)return;
+    void apiFetch<DealerComplianceReference>('/api/v1/outlets/'+encodeURIComponent(selectedOutletId)+'/dealer-compliance-reference')
+      .then(result=>{
+        if(cancelled)return;
+        if(result.success&&result.data)setDealerReference({outletId:selectedOutletId,data:result.data});
+        else setDealerReferenceError('Excel reference unavailable. Refresh to retry.');
+      }).catch(()=>{if(!cancelled)setDealerReferenceError('Excel reference unavailable. Refresh to retry.');});
+    return ()=>{cancelled=true;};
+  },[selectedOutletId,canReadDealerReference,needsDealerReference,refreshRevision]);
+  useEffect(()=>{setShowStructuredReview(false);},[selectedOutletId,activeTab]);
+  useEffect(()=>{if(!canManageDealerMaster&&activeTab==='DEALER_MASTER')setActiveTab('REGISTER');},[canManageDealerMaster,activeTab]);
   const [showCocoOnly, setShowCocoOnly] = useState<boolean>(true);
   const viewRegisteredAgreements = (outletId: string) => {
     if (!outlets.some(outlet => outlet.id === outletId)) {
@@ -940,9 +969,10 @@ export const DocumentsPage: React.FC = () => {
       <div className="workspace-command-tabs border-b border-[#E2E8F0] flex flex-wrap gap-2">
         {([
           { id: 'REGISTER', label: 'Compliance Register', Icon: ClipboardCheck },
-          { id: 'DUE_DATES', label: 'Due dates & alerts', Icon: Clock },
-          { id: 'FILES', label: 'Supporting files', Icon: File },
+          { id: 'DUE_DATES', label: 'Pending Actions', Icon: Clock },
+          { id: 'FILES', label: 'Documents', Icon: File },
           { id: 'SECTION_WISE', label: 'Reports & PDF', Icon: FileText },
+          ...(canManageDealerMaster ? [{id:'DEALER_MASTER',label:'Dealer Master (Admin)',Icon:Building2}] as const : []),
         ] as const).map(({ id, label, Icon }) => {
           const selected = activeTab === id || (id === 'SECTION_WISE' && activeTab === 'ONE_PAGER') || (id === 'REGISTER' && activeTab === 'MASTERS') || (id === 'DUE_DATES' && activeTab === 'WHATSAPP_ALERTS');
           return <button key={id} type="button" aria-pressed={selected}
@@ -1038,6 +1068,22 @@ export const DocumentsPage: React.FC = () => {
             </div>
           )}
 
+          {reference && (reference.draft || reference.land || reference.leases.length>0) && (
+            <details className="rounded-xl border border-slate-200 bg-white p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-[#17365D]">Land &amp; lease · Excel reference</summary>
+              <p className="mt-2 text-xs text-slate-600">Source evidence only. Validity, signed contracts and payments remain in their verified records.</p>
+              {reference.land && <p className="mt-2 text-sm">{[reference.land.landStatus,reference.land.landOwner,reference.land.sourceArea,reference.land.sourceAreaUnit].filter(Boolean).join(' · ')}</p>}
+              {reference.leases.map(lease=><p key={lease.id} className="mt-2 text-xs">
+                {lease.orderNumber||'Lease reference'} · {lease.startDate||'—'} to {lease.endDate||'—'} · Monthly rent (source): {lease.rentMonthlySource||'—'} · {lease.linked?'Linked evidence':'Unverified source'}
+              </p>)}
+              {buildDealerExcelSourceTables(reference.draft,reference.roCode).filter(table=>table.title==='Excel Land Details'||table.title==='Excel Lease Terms').map(table=><div key={table.title} className="mt-3">
+                <h4 className="text-xs font-semibold">{table.title}</h4>
+                <dl className="grid grid-cols-[minmax(120px,1fr)_2fr] gap-1 text-xs mt-2">{table.rows.map(([field,value])=><React.Fragment key={field}><dt className="text-slate-500">{field}</dt><dd>{value}</dd></React.Fragment>)}</dl>
+              </div>)}
+              {canManageDealerMaster&&<button type="button" onClick={()=>setActiveTab('DEALER_MASTER')} className="mt-3 text-xs font-semibold underline text-[#17365D]">Open Dealer Master</button>}
+            </details>
+          )}
+          {dealerReferenceError&&canManageDealerMaster&&<p role="status" className="text-xs text-slate-500">{dealerReferenceError}</p>}
           {/* Main Compliance Register Table */}
           <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
@@ -1511,19 +1557,28 @@ export const DocumentsPage: React.FC = () => {
       {/* Draft-backed 26-field source available for all 131 ROs, even before active registration. */}
       {activeTab === 'MASTERS' && <div className="flex flex-wrap items-center justify-between gap-2">
         <button type="button" className="text-sm font-semibold text-[#17365D] underline" onClick={() => setActiveTab('REGISTER')}>← Back to compliance register</button>
+        {canManageDealerMaster && <button type="button" onClick={()=>setActiveTab('DEALER_MASTER')} className="text-xs font-semibold underline text-[#17365D]">Open Dealer Master</button>}
         {hasPermission(PERMISSIONS.PAYROLL_READ) && <button type="button" className="rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-semibold" onClick={() => window.location.assign('/payroll')}>Open Payroll</button>}
       </div>}
-      {activeTab === 'MASTERS' &&
-        <details className="rounded-xl border border-[#D7E0EA] bg-white p-3">
-        <summary className="cursor-pointer font-semibold text-sm text-[#17365D]">Excel lease reference & outlet lookup</summary>
-        <DealerExcelLeaseSourcesPanel
-          outlets={outlets}
-          activeOutletId={selectedOutletId}
-          onSourceLoaded={setDealerMasterSourceRows}
-          onChooseOutlet={viewRegisteredAgreements}
-        />
-        </details>
-      }
+      {activeTab === 'DEALER_MASTER' && canManageDealerMaster && (
+        <div className="space-y-4">
+          <section className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div><h3 className="font-bold text-[#17365D]">Dealer Master · Excel source &amp; verified setup</h3>
+                <p className="text-xs text-slate-600 mt-1">Maintain the original source once. Review outlet matches, missing setup and lease evidence before applying changes.</p></div>
+              {hasPermission(PERMISSIONS.OUTLETS_CREATE)&&<a href="/outlets?dealerImport=1" className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white">Excel Import &amp; review</a>}
+            </div>
+            {reference&&<p className="mt-3 text-xs text-slate-600">Structured source storage: {reference.storageReady?'Available':'Not activated — original Excel remains accessible; import approval required.'}</p>}
+            {dealerReferenceError&&<p role="status" className="mt-2 text-xs text-amber-800">{dealerReferenceError}</p>}
+          </section>
+          <DealerExcelLeaseSourcesPanel outlets={outlets} activeOutletId={selectedOutletId}
+            onSourceLoaded={setDealerMasterSourceRows} onChooseOutlet={viewRegisteredAgreements}/>
+          {selectedOutletId&&reference?.storageReady&&<section className="rounded-xl border bg-white p-3">
+            <button type="button" aria-expanded={showStructuredReview} onClick={()=>setShowStructuredReview(v=>!v)} className="text-sm font-semibold text-[#17365D]">Verify structured lease evidence for selected outlet</button>
+            {showStructuredReview&&<DealerLeaseSourceReviewPanel key={selectedOutletId} outletId={selectedOutletId} revision={refreshRevision}/>}
+          </section>}
+        </div>
+      )}
 
       {/* TAB 5 — AGREEMENTS, EXPENSE EVIDENCE & EQUIPMENT INSPECTIONS */}
       {activeTab === 'MASTERS' && selectedOutletId && (
@@ -1533,7 +1588,7 @@ export const DocumentsPage: React.FC = () => {
           selectedRoCode={selectedOutlet?.roCode||''}
           registeredAgreementNavigation={registeredAgreementNavigation}
           vaultDocs={vaultDocs}
-          dealerSourceRow={dealerMasterSourceRows.find(r=>r.roCode===selectedOutlet?.roCode)||null}
+          dealerSourceRow={canManageDealerMaster?(dealerMasterSourceRows.find(r=>r.roCode===selectedOutlet?.roCode)||reference?.draft||null):null}
           initialEditor={masterEditor}
           initialCreate={false}
           initialAgreementType={masterPreset === 'SERVICE_PROVIDER' ? 'SERVICE_PROVIDER' : 'LAND_LEASE'}

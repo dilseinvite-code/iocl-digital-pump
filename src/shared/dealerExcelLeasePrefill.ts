@@ -4,7 +4,7 @@ import type {LeaseTerms} from './leaseTerms';
 /** The Excel workbook is SOURCE EVIDENCE, never an executed legal agreement.
  * Prefill a review form only; do not infer a counterparty, sign-off, or ledger entry.
  */
-export function dealerLeaseFormSuggestions(row:DealerDraftRow){
+export function dealerLeaseFormSuggestions(row:Pick<DealerDraftRow,'roCode'|'fields'>){
   const f=row.fields;
   const date=(value:string)=>{
     const raw=value.trim();

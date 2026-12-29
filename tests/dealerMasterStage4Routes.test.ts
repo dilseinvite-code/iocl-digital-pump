@@ -51,6 +51,18 @@ describe('Stage 4 authenticated route integration — disposable local D1 only',
     expect(denied.status).toBe(403);
   });
 
+  it('returns imported source evidence only for the authorized outlet',async()=>{
+    const id='ro-1001';
+    const saved=await request('PATCH',`/api/v1/outlets/${id}/dealer-master-extension/land`,{landStatus:'Leased Land',sourceArea:'1400',sourceAreaUnit:'SQMT'});
+    expect(saved.status).toBe(200);
+    const selected=await request('GET',`/api/v1/outlets/${id}/dealer-compliance-reference`);
+    expect(selected.status).toBe(200);
+    expect(selected.data.data.storageReady).toBe(true);
+    expect(selected.data.data.land.sourceArea).toBe('1400');
+    expect(selected.data.data.draft).toBeNull();
+    expect((await request('GET','/api/v1/outlets/ro-1002/dealer-compliance-reference')).data.data.land).toBeNull();
+    expect((await request('GET','/api/v1/outlets/ro-1002/dealer-compliance-reference',undefined,dealerCookie)).status).toBe(403);
+  });
   it('fill-only RO/land APIs retain original values and reject changes to nonempty fields',async()=>{
     const id='ro-1001';
     const ro=await request('PATCH',`/api/v1/outlets/${id}/dealer-master-extension/ro`,{

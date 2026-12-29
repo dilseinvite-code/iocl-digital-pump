@@ -34,7 +34,7 @@ export function DealerLeaseSourceReviewPanel({outletId,revision=0}:{outletId:str
   const [selected,setSelected]=useState<Record<string,string>>({});
   const [confirmed,setConfirmed]=useState<Record<string,boolean>>({});
   const [busy,setBusy]=useState(false);
-  const canLink=Boolean(userCtx?.isGlobalScope&&hasPermission(PERMISSIONS.DOCUMENTS_WRITE));
+  const canLink=Boolean(userCtx?.isGlobalScope&&userCtx.roles.includes('ADMIN')&&hasPermission(PERMISSIONS.DOCUMENTS_WRITE));
   const refresh=useCallback(async()=>{
     if(!outletId)return;
     setLoading(true);setError('');
@@ -48,7 +48,7 @@ export function DealerLeaseSourceReviewPanel({outletId,revision=0}:{outletId:str
       // Excel draft. Keep the error visible, but do not imply source is lost.
       const message=e instanceof Error?e.message:'Could not retrieve lease source records';
       setError(/migration 0038|SCHEMA_MIGRATION_REQUIRED/i.test(message)
-        ?'Optional Dealer Master extension (migration 0038) is not active. Your 26 Excel fields remain available in the imported source above, and Use Excel Details can prefill an agreement review without migration 0038.'
+        ?'Structured source storage is not activated. The original Excel source remains available. Complete the approved import review before linking records.'
         :message);
     }
     finally{setLoading(false);}

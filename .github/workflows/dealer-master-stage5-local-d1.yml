@@ -4,10 +4,14 @@ on:
   pull_request:
     branches:
       - feature/dealer-master-stage4-controlled-sync
+      - main
     paths:
       - '.github/workflows/dealer-master-stage5-local-d1.yml'
       - 'scripts/dealer-master-stage5/**'
       - 'tests/dealerMasterStage5ReleaseSafety.test.ts'
+      - 'src/worker/routes/dealerMasterRoutes.ts'
+      - 'tests/dealerMasterDraftRoutes.test.ts'
+      - 'tests/dealerMasterStage4Routes.test.ts'
       - 'docs/dealer-master-stage5-release-gate.md'
       - 'docs/dealer-master-migration-0038/**'
       - 'docs/lease-migration-0037/**'

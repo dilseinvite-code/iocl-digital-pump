@@ -1,11 +1,12 @@
 import { Hono } from 'hono';
 import { and, desc, eq } from 'drizzle-orm';
 import { getDb } from '../../db';
-import {auditLogs,cocoAgreementDetails,dealerLandMasterDetails,dealerLeaseSourceRecords,dealerRoMasterDetails} from '../../db/schema';
+import {auditLogs,cocoAgreementDetails,dealerLandMasterDetails,dealerLeaseSourceRecords,dealerRoMasterDetails,dealerMasterDraftUploads,retailOutlets} from '../../db/schema';
 import {requireAuth, type AppContext, type EnvBindings} from '../middleware/auth';
 import {requirePermission} from '../middleware/permission';
 import {requireOutletAccess} from '../middleware/scope';
 import {PERMISSIONS} from '../../shared/constants';
+import {findDealerExcelReportSource,type DealerExcelReportSource} from '../../shared/dealerExcelReportSource';
 import {
   dealerAgreementLinkInputSchema,dealerLandMasterInputSchema,dealerLeaseSourceInputSchema,
   dealerRoMasterInputSchema,dealerLeaseSourcePatchSchema,fillOnlyMissing,matchesVerifiedLeaseSource,
@@ -54,6 +55,42 @@ dealerMasterRoutes.get('/:id/dealer-master-extension',
       ]);
       return ok(c,{ro:ro||null,land:land||null,leaseSources,existingLandLeaseAgreements:agreements});
     }catch(e){return safeFailure(c,e);}
+  }
+);
+
+// Reference only: never promotes an Excel value into compliance status or rent.
+dealerMasterRoutes.get('/:id/dealer-compliance-reference',
+  requirePermission(PERMISSIONS.DOCUMENTS_READ) as any,
+  requirePermission(PERMISSIONS.OUTLETS_READ) as any,requireOutletAccess('id') as any,
+  async(c:AppContext)=>{
+    const id=c.req.param('id')||'';const db=getDb(c.env.DB);
+    try {
+      const outlet=await db.select({roCode:retailOutlets.roCode}).from(retailOutlets).where(eq(retailOutlets.id,id)).get();
+      if(!outlet)return denied(c,'NOT_FOUND','Outlet not found.',404);
+      let storageReady=true;
+      let land:null|typeof dealerLandMasterDetails.$inferSelect=null;
+      let leases:(typeof dealerLeaseSourceRecords.$inferSelect)[]=[];
+      try {
+        [land,leases]=await Promise.all([
+          db.select().from(dealerLandMasterDetails).where(eq(dealerLandMasterDetails.outletId,id)).get().then(row=>row||null),
+          db.select().from(dealerLeaseSourceRecords).where(eq(dealerLeaseSourceRecords.outletId,id)).orderBy(desc(dealerLeaseSourceRecords.createdAt)).all(),
+        ]);
+      } catch(e) { if(!isMissingTable(e))throw e; storageReady=false; }
+      // Immutable 0039 drafts are private to their original global admin.
+      let draft:DealerExcelReportSource|null=null;
+      if(c.var.user.isGlobalScope&&c.var.user.roles.includes('ADMIN')){
+        try {
+          const drafts=await db.select({sourceDataJson:dealerMasterDraftUploads.sourceDataJson})
+            .from(dealerMasterDraftUploads).where(eq(dealerMasterDraftUploads.createdBy,c.var.user.user.id))
+            .orderBy(desc(dealerMasterDraftUploads.createdAt)).limit(25).all();
+          draft=findDealerExcelReportSource(drafts.map(row=>row.sourceDataJson),outlet.roCode);
+        }catch(e){if(!isMissingTable(e))throw e;}
+      }
+      return ok(c,{roCode:outlet.roCode,storageReady,draft,
+        land:land?{landStatus:land.landStatus,landOwner:land.landOwner,sourceArea:land.sourceArea,sourceAreaUnit:land.sourceAreaUnit}:null,
+        leases:leases.map(row=>({id:row.id,orderNumber:row.orderNumber,startDate:row.startDate,endDate:row.endDate,
+          rentMonthlySource:row.rentMonthlySource,gstChargesSource:row.gstChargesSource,linked:!!row.linkedAgreementId}))});
+    }catch(e){return denied(c,'REFERENCE_UNAVAILABLE','Could not retrieve the outlet source reference.',500);}
   }
 );
 

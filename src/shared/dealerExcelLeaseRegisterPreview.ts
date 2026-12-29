@@ -6,7 +6,7 @@ import {dealerLeaseFormSuggestions} from './dealerExcelLeasePrefill';
  * Operational agreement writes occur only through the existing explicit Save API.
  */
 export function getExcelLandLeaseRegisterPreview(
-  row:DealerDraftRow|null|undefined,
+  row:Pick<DealerDraftRow,'roCode'|'fields'>|null|undefined,
   selectedRoCode:string,
   hasRegisteredLandLease:boolean,
 ){

@@ -2,7 +2,7 @@ import { desc,eq,sql } from 'drizzle-orm';
 import {buildDealerExcelSourceTables,findDealerExcelReportSource,type DealerExcelReportSource} from '../../shared/dealerExcelReportSource';
 import { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
-import { equipmentAssets, nfrLeases, nfrVendors, users, cocoAgreementDetails, cocoExpenseClaims, cocoClaimSettlements, cocoAssetInspections, documents, dealerMasterDraftUploads } from '../../db/schema';
+import { equipmentAssets, nfrLeases, nfrVendors, users, cocoAgreementDetails, cocoExpenseClaims, cocoClaimSettlements, cocoAssetInspections, documents, dealerMasterDraftUploads, dealerLandMasterDetails, dealerLeaseSourceRecords } from '../../db/schema';
 import {
   CocoComplianceMergedItem,
   formatComplianceDateDisplay,
@@ -145,6 +145,7 @@ export function buildSectionWiseSections(args: {
   outletType: string;
   reportDate?: string;
   dealerExcelSource?: DealerExcelReportSource | null;
+  dealerStructuredSourceTables?: SectionWiseTable[];
 }): SectionWiseSection[] {
   const { items, leases, assets, outletType } = args;
   const agreementMasters = args.agreements || [];
@@ -385,6 +386,7 @@ export function buildSectionWiseSections(args: {
           headers:['Sr.','Agreement / Lease Type','Dimensions','Lease Value','Basis','Contract / Evidence'],
           widths:[25,133,104,97,53,97],rows:leaseTermsRows },
         ...buildDealerExcelSourceTables(args.dealerExcelSource, args.dealerExcelSource?.roCode||''),
+        ...(args.dealerStructuredSourceTables||[]),
       ],
       noteTitle: 'Source / Missing Data',
       note: 'NFR dates and monthly rent come from NFR Management. Saved agreement entries and supporting document names come from the Agreement Register and Document Vault. Imported Excel details, when available, are shown separately. Missing fields are left unchanged.',
@@ -511,6 +513,20 @@ export class CocoSectionWiseReportService {
         register.outlet.roCode,
       );
     }
+    // Structured imported evidence is outlet-scoped, unlike private upload drafts.
+    // It remains outside agreement validity and all financial totals.
+    const [sourceLand,sourceLeases]=await Promise.all([
+      legacySafe(this.db.select().from(dealerLandMasterDetails).where(eq(dealerLandMasterDetails.outletId,args.outletId)).get(),undefined),
+      legacySafe(this.db.select().from(dealerLeaseSourceRecords).where(eq(dealerLeaseSourceRecords.outletId,args.outletId)).all(),[]),
+    ]);
+    const dealerStructuredSourceTables:SectionWiseTable[]=[];
+    if(sourceLand){
+      const rows=[['Land status',sourceLand.landStatus],['Owner (source)',sourceLand.landOwner],['Area',[sourceLand.sourceArea,sourceLand.sourceAreaUnit].filter(Boolean).join(' ')]]
+        .filter((row):row is string[]=>!!row[1]);
+      if(rows.length)dealerStructuredSourceTables.push({title:'Imported land evidence',source:'Dealer Master · source only',headers:['Field','Details'],widths:[200,309],rows});
+    }
+    if(sourceLeases.length)dealerStructuredSourceTables.push({title:'Imported lease evidence',source:'Dealer Master · source only',headers:['Order','From','To','Monthly rent (source)','GST','Evidence'],widths:[95,72,72,100,70,100],
+      rows:sourceLeases.map(row=>[row.orderNumber||'—',row.startDate||'—',row.endDate||'—',row.rentMonthlySource||'—',row.gstChargesSource||'—',row.linkedAgreementId?'Linked source':'Unverified source'])});
     const cutoff=register.reportDate+'T18:29:59.999Z';
     const providerRows=register.outlet.outletType==='COCO'?await legacySafe(this.db.all<any>(sql`
       SELECT r.id,r.month,r.subject_name,e.stage,e.snapshot_json,
@@ -576,6 +592,7 @@ export class CocoSectionWiseReportService {
         })),
         outletType: register.outlet.outletType,
         dealerExcelSource,
+        dealerStructuredSourceTables,
         reportDate: register.reportDate,
       }),
     };
