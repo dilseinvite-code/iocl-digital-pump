@@ -1,3 +1,4 @@
+import { shiftRecordDisplayName } from '../../shared/shiftReadingMode';
 import { getCngConfigRow, cngWorkstreamsAvailable } from '../services/cngWorkstreamService';
 import { receiptWritable, receiptEntryAllowed } from '../services/deferredReceiptAccess';
 import { AppDatabase } from '../../db';
@@ -1142,11 +1143,13 @@ export class PumpRepository {
         shift: schema.operationalShifts,
         template: schema.shiftTemplates,
         globalTemplate: schema.globalShiftTemplates,
+        fullDayRecordSource: schema.outlet24hShiftRecords.source,
         openedBy: schema.users,
       })
       .from(schema.operationalShifts)
       .leftJoin(schema.globalShiftTemplates, eq(schema.operationalShifts.shiftTemplateId, schema.globalShiftTemplates.id))
       .leftJoin(schema.shiftTemplates, eq(schema.operationalShifts.shiftTemplateId, schema.shiftTemplates.id))
+      .leftJoin(schema.outlet24hShiftRecords, eq(schema.operationalShifts.id, schema.outlet24hShiftRecords.shiftId))
       .innerJoin(schema.users, eq(schema.operationalShifts.openedByUserId, schema.users.id))
       .where(eq(schema.operationalShifts.outletId, outletId))
       .orderBy(desc(schema.operationalShifts.businessDate), desc(schema.operationalShifts.startedAt))
@@ -1155,7 +1158,8 @@ export class PumpRepository {
     return rows.map(r => ({
       ...r.shift,
       status: r.shift.status as any,
-      shiftTemplateName: r.globalTemplate?.name || r.template?.name || 'Unknown',
+      shiftTemplateName: shiftRecordDisplayName(r.globalTemplate?.name || r.template?.name, r.fullDayRecordSource),
+      fullDayRecordSource: r.fullDayRecordSource,
       shiftTemplateCode: r.globalTemplate?.code || r.template?.code || 'UNKNOWN',
       openedByName: r.openedBy.name,
     }));
@@ -1167,11 +1171,13 @@ export class PumpRepository {
         shift: schema.operationalShifts,
         template: schema.shiftTemplates,
         globalTemplate: schema.globalShiftTemplates,
+        fullDayRecordSource: schema.outlet24hShiftRecords.source,
         openedBy: schema.users,
       })
       .from(schema.operationalShifts)
       .leftJoin(schema.globalShiftTemplates, eq(schema.operationalShifts.shiftTemplateId, schema.globalShiftTemplates.id))
       .leftJoin(schema.shiftTemplates, eq(schema.operationalShifts.shiftTemplateId, schema.shiftTemplates.id))
+      .leftJoin(schema.outlet24hShiftRecords, eq(schema.operationalShifts.id, schema.outlet24hShiftRecords.shiftId))
       .innerJoin(schema.users, eq(schema.operationalShifts.openedByUserId, schema.users.id))
       .where(
         and(
@@ -1184,7 +1190,8 @@ export class PumpRepository {
     return rows.map(r => ({
       ...r.shift,
       status: r.shift.status as any,
-      shiftTemplateName: r.globalTemplate?.name || r.template?.name || 'Unknown',
+      shiftTemplateName: shiftRecordDisplayName(r.globalTemplate?.name || r.template?.name, r.fullDayRecordSource),
+      fullDayRecordSource: r.fullDayRecordSource,
       shiftTemplateCode: r.globalTemplate?.code || r.template?.code || 'UNKNOWN',
       openedByName: r.openedBy.name,
     }));
@@ -1196,12 +1203,14 @@ export class PumpRepository {
         shift: schema.operationalShifts,
         template: schema.shiftTemplates,
         globalTemplate: schema.globalShiftTemplates,
+        fullDayRecordSource: schema.outlet24hShiftRecords.source,
         openedBy: schema.users,
         outlet: schema.retailOutlets,
       })
       .from(schema.operationalShifts)
       .leftJoin(schema.globalShiftTemplates, eq(schema.operationalShifts.shiftTemplateId, schema.globalShiftTemplates.id))
       .leftJoin(schema.shiftTemplates, eq(schema.operationalShifts.shiftTemplateId, schema.shiftTemplates.id))
+      .leftJoin(schema.outlet24hShiftRecords, eq(schema.operationalShifts.id, schema.outlet24hShiftRecords.shiftId))
       .innerJoin(schema.users, eq(schema.operationalShifts.openedByUserId, schema.users.id))
       .innerJoin(schema.retailOutlets, eq(schema.operationalShifts.outletId, schema.retailOutlets.id))
       .where(eq(schema.operationalShifts.id, id));
@@ -1217,7 +1226,8 @@ export class PumpRepository {
     return {
       ...row.shift,
       status: row.shift.status as any,
-      shiftTemplateName: row.globalTemplate?.name || row.template?.name || 'Unknown',
+      shiftTemplateName: shiftRecordDisplayName(row.globalTemplate?.name || row.template?.name, row.fullDayRecordSource),
+      fullDayRecordSource: row.fullDayRecordSource,
       shiftTemplateCode: row.globalTemplate?.code || row.template?.code || 'UNKNOWN',
       openedByName: row.openedBy.name,
       closedByName,
@@ -1573,6 +1583,10 @@ export class PumpRepository {
     try {
       await (this.db as any).batch(batch);
     } catch (err) {
+      const detail = String(err) + ' ' + String((err as any)?.cause || '');
+      if (detail.includes('FULL_DAY_ALREADY_RECORDED')) return { success: false, shift: null, snapshotsCount: 0, error: 'FULL_DAY_ALREADY_RECORDED', message: 'A full-day record already exists for this business date.' };
+      if (detail.includes('SHIFT_WISE_TEMPLATE_REQUIRED')) return { success: false, shift: null, snapshotsCount: 0, error: 'SHIFT_WISE_TEMPLATE_REQUIRED', message: 'Advance Mode requires a shift-wise template.' };
+      if (detail.includes('FULL_DAY_TEMPLATE_REQUIRED')) return { success: false, shift: null, snapshotsCount: 0, error: 'FULL_DAY_TEMPLATE_REQUIRED', message: 'Easy Mode requires the configured active 24-hour template.' };
       console.error(
         '[SHIFT_OPEN_BATCH_ERROR]',
         JSON.stringify({

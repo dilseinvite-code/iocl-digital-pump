@@ -341,6 +341,13 @@ export const operationalShifts = sqliteTable('operational_shifts', {
   index('idx_op_shifts_status').on(table.status),
 ]);
 
+// Label the operational day without rewriting the original shift or its evidence.
+export const outlet24hShiftRecords = sqliteTable('outlet_24h_shift_records', {
+  shiftId: text('shift_id').primaryKey().notNull().references(() => operationalShifts.id, { onDelete: 'cascade' }),
+  source: text('source', { enum: ['LEGACY_GENERAL', 'FULL_DAY'] }).notNull(),
+  classifiedAt: text('classified_at').notNull(),
+});
+
 // Phase 2A Hardening: Historical Shift Nozzles Snapshot
 export const operationalShiftNozzles = sqliteTable('operational_shift_nozzles', {
   id: text('id').primaryKey(),

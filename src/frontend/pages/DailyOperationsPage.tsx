@@ -39,13 +39,13 @@ import { dsrStatusLabel, getDsrWorkflowStatus, shiftCompletionWarnings } from '.
 import { ReceiptConfirmDialog, type ReceiptConfirmConfig } from '../components/pump/ReceiptConfirmDialog';
 import { ShiftModeAdminModal } from '../components/outlets/ShiftModeAdminModal';
 import {
-  createFullDay24hTemplate,
   fetchOutletShiftModes,
 } from '../services/outletShiftModes';
 import {
   getEffectiveOutletMode,
   getShiftModeShortLabel,
   selectChoicesForMode,
+  isFullDay24hTemplate,
   type OutletShiftModeSetting,
 } from '../../shared/shiftReadingMode';
 import {
@@ -326,7 +326,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const canWriteShiftTemplates = hasPermission(PERMISSIONS.SHIFT_TEMPLATES_WRITE);
   const isGlobalAdmin = Boolean(userCtx?.roles?.includes('ADMIN') && userCtx?.isGlobalScope);
   const canManageShiftModes = Boolean(
-    hasPermission(PERMISSIONS.OUTLETS_UPDATE)
+    hasPermission(PERMISSIONS.OUTLETS_SHIFT_MODE_MANAGE)
   );
   const {
     accessibleOutlets: outlets,
@@ -369,9 +369,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
 
   // Per-outlet Easy (24h single slot) vs Advance (shift-wise slots) reading mode
   const [outletShiftModes, setOutletShiftModes] = useState<Record<string, OutletShiftModeSetting>>({});
-  const [showAllShiftSlots, setShowAllShiftSlots] = useState(false);
   const [shiftModeModalOpen, setShiftModeModalOpen] = useState(false);
-  const [creating24hTemplate, setCreating24hTemplate] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -385,9 +383,6 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
     };
   }, [selectedOutletId]);
 
-  useEffect(() => {
-    setShowAllShiftSlots(false);
-  }, [selectedOutletId, businessDate]);
 
   // Bulk save states
   const [savingAllTanks, setSavingAllTanks] = useState<boolean>(false);
@@ -616,37 +611,17 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
   const openingChoices = verifiedOpeningWorkspace ? shiftOpeningChoices(verifiedOpeningWorkspace.shiftTemplates, verifiedOpeningWorkspace.shifts) : [];
   const activeOutletShiftMode = getEffectiveOutletMode(outletShiftModes, selectedOutletId);
   const preferredFullDayTemplateId = selectedOutletId ? (outletShiftModes[selectedOutletId]?.fullDayTemplateId ?? null) : null;
-  const modeSelection = selectChoicesForMode(
-    openingChoices,
-    activeOutletShiftMode,
-    preferredFullDayTemplateId,
-    showAllShiftSlots
-  );
-  const visibleOpeningChoices = modeSelection.visibleChoices;
-  const effectiveSelectedTemplateId =
-    selectedTemplateId ||
-    (activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice?.canOpen
-      ? modeSelection.fullDayChoice.template.id
-      : '');
-  const selectedOpeningChoice = openingChoices.find(c => c.template.id === effectiveSelectedTemplateId && c.canOpen);
+  const recordedFullDay = Boolean(verifiedOpeningWorkspace?.shifts.some(ws => ws.shift.fullDayRecordSource));
+  const dayAlreadyRecorded = recordedFullDay || (activeOutletShiftMode === 'EASY_24H' && Boolean(verifiedOpeningWorkspace?.shifts.length));
+  const modeSelection = selectChoicesForMode(openingChoices, activeOutletShiftMode, preferredFullDayTemplateId);
+  const configuredFullDay = modeSelection.fullDayChoice?.template.id === preferredFullDayTemplateId ? modeSelection.fullDayChoice : null;
+  const visibleOpeningChoices = (activeOutletShiftMode === 'EASY_24H'
+    ? (configuredFullDay ? [configuredFullDay] : [])
+    : openingChoices.filter(choice => !isFullDay24hTemplate(choice.template)))
+    .map(choice => dayAlreadyRecorded ? {...choice, canOpen:false} : choice);
+  const effectiveSelectedTemplateId = selectedTemplateId || (activeOutletShiftMode === 'EASY_24H' ? configuredFullDay?.template.id : '');
+  const selectedOpeningChoice = visibleOpeningChoices.find(c => c.template.id === effectiveSelectedTemplateId && c.canOpen);
   const activeReadingShift = verifiedOpeningWorkspace?.shifts.find(ws => ws.shift.status === 'OPEN' || ws.shift.status === 'CLOSING');
-
-  const handleQuickCreate24hTemplate = async () => {
-    if (creating24hTemplate || !canWriteShiftTemplates) return;
-    setCreating24hTemplate(true);
-    setPageError(null);
-    setActionSuccess(null);
-    try {
-      const created = await createFullDay24hTemplate();
-      setActionSuccess(`Created "${created.name}" (${created.startTime}–${created.endTime}). Ready for 24-hour daily readings.`);
-      showQuickToast('24-hour template ready');
-      await loadBootstrap(selectedOutletId, businessDate, false);
-    } catch (err: any) {
-      setPageError(err?.message || 'Could not create 24-hour shift template.');
-    } finally {
-      setCreating24hTemplate(false);
-    }
-  };
 
   const executeOpenShift = async (template: { id: string; code: string; name: string }) => {
     if (openingShiftRef.current) return;
@@ -1721,7 +1696,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="dc-hero-tag"><CalendarDays size={14} aria-hidden="true"/> {businessDate} · {summary.shiftsCount} recorded shift{summary.shiftsCount!==1?'s':''}</div>
                   <div className="dc-hero-tag" data-testid="outlet-shift-mode-label">
-                    <Clock size={13} aria-hidden="true"/> {getShiftModeShortLabel(activeOutletShiftMode)}
+                    <Clock size={13} aria-hidden="true"/> {getShiftModeShortLabel(activeOutletShiftMode)}{recordedFullDay ? ' · 24h recorded date' : ''}
                   </div>
                   {canManageShiftModes && (
                     <button
@@ -1745,46 +1720,27 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                   <div className="dc-shift-form">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="dc-shift-choice-title">
-                        {activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice
+                        {activeOutletShiftMode === 'EASY_24H' && configuredFullDay
                           ? (verifiedOpeningWorkspace.shifts.length ? 'Full-Day 24-Hour Reading' : 'Open today’s 24-hour reading')
                           : (verifiedOpeningWorkspace.shifts.length ? 'Open a different shift' : 'Open a new shift')}
                       </h3>
-                      {activeOutletShiftMode === 'EASY_24H' && modeSelection.fullDayChoice && openingChoices.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowAllShiftSlots((prev) => !prev)}
-                          className="text-[11px] font-semibold text-amber-200 underline underline-offset-2 hover:text-white"
-                        >
-                          {showAllShiftSlots ? 'Back to Easy 24-hour slot' : 'Need shift-wise slots? Show all shifts'}
-                        </button>
-                      )}
                     </div>
                     <p className="dc-shift-choice-guidance">{activeReadingShift
-                      ? 'Step 1: Finish and close the open shift below before starting the next reading.'
-                      : activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice
+                      ? 'Finish and close the open shift below.'
+                      : activeOutletShiftMode === 'EASY_24H' && configuredFullDay
                         ? 'Easy Mode is active: enter all tank dips and nozzle totalizers once for the full 24-hour day. Press the orange button to start.'
                         : 'Tap a shift card below (e.g. Morning), then press the orange Open Shift button.'}</p>
 
-                    {activeOutletShiftMode === 'EASY_24H' && modeSelection.missingFullDayTemplate && (
+                    {activeOutletShiftMode === 'EASY_24H' && !configuredFullDay && (
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
                         <span className="flex items-center gap-2 font-medium">
                           <AlertTriangle size={15} className="shrink-0 text-amber-700" aria-hidden="true"/>
-                          Easy Mode (24-Hour Slot) is enabled for this pump, but no 24-hour template exists yet. Showing all available shifts below.
+                          Easy Mode requires a configured 24-hour template. Ask an administrator to reapply Easy Mode.
                         </span>
-                        {canWriteShiftTemplates && (
-                          <button
-                            type="button"
-                            disabled={creating24hTemplate}
-                            onClick={handleQuickCreate24hTemplate}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#C45E15] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#A64E11] disabled:opacity-60"
-                          >
-                            <Plus size={13} aria-hidden="true"/>
-                            {creating24hTemplate ? 'Creating…' : 'Create 24-Hour Template'}
-                          </button>
-                        )}
                       </div>
                     )}
 
+                    {dayAlreadyRecorded && <p className="dc-shift-choice-guidance">This date already has recorded readings. Select the saved shift below; no additional shift can be opened.</p>}
                     <div role="group" aria-label="Choose shift to open" className="dc-shift-choice-grid">
                       {visibleOpeningChoices.map(({template, existing, overlaps, canOpen}) => (
                         <button type="button" key={template.id}
@@ -1807,7 +1763,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
                     <div className="dc-shift-open-action">
                       <span>{selectedOpeningChoice ? `Ready to open: ${selectedOpeningChoice.template.name} (${selectedOpeningChoice.template.code})` : 'Tap one of the shift boxes above first.'}</span>
                       <button type="button" onClick={handleOpenShift} disabled={navigationBusy || !selectedOpeningChoice} className="dc-primary-action">
-                        <Plus size={17} aria-hidden="true"/>{openingShift ? 'Opening...' : (activeOutletShiftMode === 'EASY_24H' && !showAllShiftSlots && modeSelection.fullDayChoice ? 'Open Full-Day Reading' : 'Open Shift')}
+                        <Plus size={17} aria-hidden="true"/>{openingShift ? 'Opening...' : (activeOutletShiftMode === 'EASY_24H' && configuredFullDay ? 'Open Full-Day Reading' : 'Open Shift')}
                       </button>
                     </div>
                     <details className="dc-shift-notes">
@@ -3512,6 +3468,7 @@ export const DailyOperationsPage: React.FC<{onNavigate?: (tab:string)=>void}> = 
         canCreateTemplate={canWriteShiftTemplates}
         initialSettings={outletShiftModes}
         onSettingsChanged={setOutletShiftModes}
+        onModeSaved={() => { void loadBootstrap(selectedOutletId, businessDate, true); }}
         onTemplateCreated={() => {
           void loadBootstrap(selectedOutletId, businessDate, true);
         }}

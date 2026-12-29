@@ -33,6 +33,7 @@ interface ShiftModeAdminModalProps {
   outlets: RetailOutlet[];
   canCreateTemplate: boolean;
   initialSettings?: Record<string, OutletShiftModeSetting>;
+  onModeSaved?: () => void;
   onSettingsChanged?: (settings: Record<string, OutletShiftModeSetting>) => void;
   onTemplateCreated?: (template: ShiftTemplate) => void;
 }
@@ -43,6 +44,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
   outlets,
   canCreateTemplate,
   initialSettings,
+  onModeSaved,
   onSettingsChanged,
   onTemplateCreated,
 }) => {
@@ -52,6 +54,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
   const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [selectedFullDayId, setSelectedFullDayId] = useState<string>('');
   const [newStartTime, setNewStartTime] = useState<string>(RECOMMENDED_FULL_DAY_TEMPLATE.startTime);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<'ALL' | ShiftReadingMode>('ALL');
   const [loading, setLoading] = useState(false);
@@ -80,6 +83,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
     if (!open) return;
     let cancelled = false;
     setLoading(true);
+    setSelectedIds([]);
     setError(null);
     setNotice(null);
 
@@ -93,8 +97,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
         onSettingsChanged?.(modeRes.settings);
         if (tplRes.success && Array.isArray(tplRes.data)) {
           setTemplates(tplRes.data);
-          const best = findBestFullDayTemplate(tplRes.data);
-          setSelectedFullDayId(best?.id || '');
+          setSelectedFullDayId('');
         }
       })
       .catch((err: any) => {
@@ -139,11 +142,14 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
       const saved = await saveOutletShiftMode(
         outlet.id,
         nextMode,
-        nextMode === 'EASY_24H' ? (activeFullDayTemplate?.id ?? null) : null
+        nextMode === 'EASY_24H' ? (selectedFullDayId || null) : null
       );
       const nextSettings = { ...settings, [outlet.id]: saved };
       setSettings(nextSettings);
       onSettingsChanged?.(nextSettings);
+      onModeSaved?.();
+      const refreshed = await apiFetch<ShiftTemplate[]>('/api/v1/shift-templates?status=ACTIVE', { cache: 'no-store' }).catch(() => null);
+      if (refreshed?.success && Array.isArray(refreshed.data)) setTemplates(refreshed.data);
       setNotice(
         `${outlet.name} (${outlet.roCode}) set to ${
           nextMode === 'EASY_24H' ? 'Easy Mode (24-Hour Slot)' : 'Advance Mode (Shift-Wise Slots)'
@@ -157,20 +163,23 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
   };
 
   const handleBulkSwitch = async (nextMode: ShiftReadingMode) => {
-    if (!filteredOutlets.length) return;
+    if (!selectedIds.length) return;
     setError(null);
     setNotice(null);
     setBulkBusy(nextMode);
     try {
-      const ids = filteredOutlets.map((o) => o.id);
+      const ids = activeOutlets.filter(o => selectedIds.includes(o.id)).map(o=>o.id);
       const updated = await saveOutletShiftModesBulk(
         ids,
         nextMode,
-        nextMode === 'EASY_24H' ? (activeFullDayTemplate?.id ?? null) : null
+        nextMode === 'EASY_24H' ? (selectedFullDayId || null) : null
       );
       const nextSettings = { ...settings, ...updated };
       setSettings(nextSettings);
       onSettingsChanged?.(nextSettings);
+      onModeSaved?.();
+      const refreshed = await apiFetch<ShiftTemplate[]>('/api/v1/shift-templates?status=ACTIVE', { cache: 'no-store' }).catch(() => null);
+      if (refreshed?.success && Array.isArray(refreshed.data)) setTemplates(refreshed.data);
       setNotice(
         `Updated ${ids.length} pump${ids.length === 1 ? '' : 's'} to ${
           nextMode === 'EASY_24H' ? 'Easy Mode (24-Hour Slot)' : 'Advance Mode (Shift-Wise Slots)'
@@ -263,7 +272,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-600">
-                Keeps the full multi-shift system (Morning / Evening / Night slots) for pumps that run separate shift handovers.
+                Enables Morning / Evening / Night slots on new business dates. Existing 24-hour records remain unchanged.
               </p>
             </div>
           </div>
@@ -292,10 +301,11 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
                   <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
                     Use template:
                     <select
-                      value={activeFullDayTemplate.id}
+                      value={selectedFullDayId}
                       onChange={(e) => setSelectedFullDayId(e.target.value)}
                       className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
                     >
+                      <option value="">Keep pump template / automatic default</option>
                       {fullDayTemplates.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name} ({t.startTime}–{t.endTime})
@@ -314,7 +324,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
                       No 24-Hour Full-Day template exists yet
                     </p>
                     <p className="text-amber-800">
-                      Create one global 24-hour slot template so Easy Mode pumps can open a single daily reading in one click.
+                      Turning Easy Mode on automatically provisions a midnight-to-midnight template if none exists. You may also create a different full-day template.
                     </p>
                   </div>
                 </div>
@@ -397,19 +407,19 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={bulkBusy !== null || filteredOutlets.length === 0}
+                disabled={bulkBusy !== null || savingId !== null || selectedIds.length === 0}
                 onClick={() => handleBulkSwitch('EASY_24H')}
                 className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
               >
-                {bulkBusy === 'EASY_24H' ? 'Updating…' : `All Shown → Easy (${filteredOutlets.length})`}
+                {bulkBusy === 'EASY_24H' ? 'Updating…' : `Selected → Easy (${selectedIds.length})`}
               </button>
               <button
                 type="button"
-                disabled={bulkBusy !== null || filteredOutlets.length === 0}
+                disabled={bulkBusy !== null || savingId !== null || selectedIds.length === 0}
                 onClick={() => handleBulkSwitch('ADVANCE_SHIFTS')}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-[#17365D] hover:bg-slate-50 disabled:opacity-50"
               >
-                {bulkBusy === 'ADVANCE_SHIFTS' ? 'Updating…' : `All Shown → Advance`}
+                {bulkBusy === 'ADVANCE_SHIFTS' ? 'Updating…' : `Selected → Advance (${selectedIds.length})`}
               </button>
             </div>
           </div>
@@ -424,12 +434,13 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
               <div className="divide-y divide-[#E2E8F0]">
                 {filteredOutlets.map((outlet) => {
                   const mode = getEffectiveOutletMode(settings, outlet.id);
-                  const busy = savingId === outlet.id || bulkBusy !== null;
+                  const busy = savingId !== null || bulkBusy !== null;
                   return (
                     <div
                       key={outlet.id}
                       className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 hover:bg-slate-50"
                     >
+                      <input type="checkbox" aria-label={`Select ${outlet.name}`} checked={selectedIds.includes(outlet.id)} disabled={busy || loading} onChange={e=>setSelectedIds(prev=>e.target.checked?[...prev,outlet.id]:prev.filter(id=>id!==outlet.id))}/>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold text-[#17365D]">
                           {outlet.name}
@@ -438,6 +449,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
                           RO {outlet.roCode}
                           {outlet.city ? ` · ${outlet.city}` : ''}
                           {outlet.salesAreaName ? ` · ${outlet.salesAreaName}` : ''}
+                          {settings[outlet.id]?.historicalFullDayCount ? ` · ${settings[outlet.id].historicalFullDayCount} General Shift dates classified as 24h` : ''}
                         </p>
                       </div>
                       <div
@@ -447,7 +459,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
                       >
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || loading}
                           aria-pressed={mode === 'EASY_24H'}
                           onClick={() => handleToggleOutlet(outlet, 'EASY_24H')}
                           className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-60 ${
@@ -460,7 +472,7 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || loading}
                           aria-pressed={mode === 'ADVANCE_SHIFTS'}
                           onClick={() => handleToggleOutlet(outlet, 'ADVANCE_SHIFTS')}
                           className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-60 ${

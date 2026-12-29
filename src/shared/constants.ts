@@ -56,6 +56,7 @@ export const PERMISSIONS = {
   OUTLETS_READ: 'outlets.read',
   OUTLETS_CREATE: 'outlets.create',
   OUTLETS_UPDATE: 'outlets.update',
+  OUTLETS_SHIFT_MODE_MANAGE: 'outlets.shift_mode.manage',
 
   SCOPES_READ: 'scopes.read',
   SCOPES_ASSIGN: 'scopes.assign',
