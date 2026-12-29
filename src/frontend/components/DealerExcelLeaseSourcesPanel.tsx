@@ -15,7 +15,7 @@ type Props={
 /** Read-only link by immutable RO Code. Does not create legal agreements or rent transactions. */
 export function DealerExcelLeaseSourcesPanel({outlets,activeOutletId,onChooseOutlet,onSourceLoaded}:Props){
   const {userCtx,hasPermission}=useAuth();
-  const allowed=Boolean(userCtx?.isGlobalScope&&hasPermission(PERMISSIONS.OUTLETS_READ)&&
+  const allowed=Boolean(userCtx?.isGlobalScope&&userCtx.roles.includes('ADMIN')&&hasPermission(PERMISSIONS.OUTLETS_READ)&&
     hasPermission(PERMISSIONS.DOCUMENTS_READ));
   const [history,setHistory]=useState<DealerDraftMeta[]>([]);
   const [draftId,setDraftId]=useState('');

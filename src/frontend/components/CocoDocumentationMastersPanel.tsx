@@ -3,7 +3,6 @@ import { apiFetch, apiFetchBlob } from '../services/api';
 import { type LeaseTerms, formatLeaseDimension, displayMeasure, parseLeaseMeasure, parseMonthlyLeaseValue, isLeaseAgreement } from '../../shared/leaseTerms';
 import { useAuth } from '../context/AuthContext';
 import { PERMISSIONS } from '../../shared/constants';
-import { DealerLeaseSourceReviewPanel } from './DealerLeaseSourceReviewPanel';
 import type {DealerDraftRow} from '../../shared/dealerMasterDraft';
 import {dealerLeaseFormSuggestions} from '../../shared/dealerExcelLeasePrefill';
 import {getExcelLandLeaseRegisterPreview} from '../../shared/dealerExcelLeaseRegisterPreview';
@@ -70,7 +69,7 @@ export const CocoDocumentationMastersPanel: React.FC<{
   selectedRoCode?: string;
   registeredAgreementNavigation?: number;
   vaultDocs: VaultDocument[];
-  dealerSourceRow?: DealerDraftRow | null;
+  dealerSourceRow?: Pick<DealerDraftRow,'roCode'|'fields'> | null;
   onSaved?: () => void;
   initialEditor?: 'agreements' | 'claims' | 'inspections';
   initialAgreementType?: 'LAND_LEASE' | 'SERVICE_PROVIDER';
@@ -509,7 +508,6 @@ export const CocoDocumentationMastersPanel: React.FC<{
               </p>}
             </div>
           </div>
-          <DealerLeaseSourceReviewPanel outletId={outletId} revision={rev}/>
         </div>
       )}
 

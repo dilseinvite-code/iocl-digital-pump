@@ -81,6 +81,27 @@ describe('Draft-only RO Master import — independent 0039 storage',()=>{
     const audit=await getDb(localD1).select().from(auditLogs).all();
     expect(audit.some(a=>a.action==='DEALER_MASTER_DRAFT_SAVED'&&a.entityId===draft[0].id)).toBe(true);
   });
+  it('reads only the selected outlet draft even before optional structured migration',async()=>{
+    await localD1.exec("UPDATE retail_outlets SET ro_code='369460' WHERE id='ro-1001'");
+    const outlets=await getDb(localD1).select().from(retailOutlets).all();
+    const first=outlets.find(row=>row.id==='ro-1001')!;
+    const other=outlets.find(row=>row.id==='ro-1002')!;
+    const saved=await req('POST','/api/v1/outlets/dealer-master/drafts',payload([first.roCode]));
+    expect(saved.status).toBe(201);
+    const selected=await req('GET','/api/v1/outlets/'+first.id+'/dealer-compliance-reference');
+    expect(selected.status).toBe(200);
+    expect(selected.data.data.storageReady).toBe(false);
+    expect(selected.data.data.draft.roCode).toBe(first.roCode);
+    expect(selected.data.data.draft.fields['RENT (monthly)']).toBe('78000');
+    const unmatched=await req('GET','/api/v1/outlets/'+other.id+'/dealer-compliance-reference');
+    expect(unmatched.status).toBe(200);
+    expect(unmatched.data.data.draft).toBeNull();
+    const scoped=await req('GET','/api/v1/outlets/'+other.id+'/dealer-compliance-reference',undefined,dealer);
+    expect(scoped.status).toBe(403);
+    const nonAdmin=await req('GET','/api/v1/outlets/'+first.id+'/dealer-compliance-reference',undefined,dealer);
+    if(nonAdmin.status===200)expect(nonAdmin.data.data.draft).toBeNull();
+    else expect(nonAdmin.status).toBe(403);
+  });
   it('same Excel payload is idempotent and a new verified PIN produces a new immutable version',async()=>{
     const first=await req('POST','/api/v1/outlets/dealer-master/drafts',payload());
     const duplicate=await req('POST','/api/v1/outlets/dealer-master/drafts',payload());

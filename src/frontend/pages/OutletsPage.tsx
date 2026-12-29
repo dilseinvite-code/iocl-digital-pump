@@ -50,7 +50,7 @@ export const OutletsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [directoryError,setDirectoryError]=useState<string|null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [showExcelImporter, setShowExcelImporter] = useState(false);
+  const [showExcelImporter, setShowExcelImporter] = useState(()=>Boolean(userCtx?.isGlobalScope&&userCtx.roles.includes('ADMIN')&&hasPermission(PERMISSIONS.OUTLETS_CREATE)&&new URLSearchParams(window.location.search).get('dealerImport')==='1'));
   const [pendingHistory,setPendingHistory]=useState<DealerDraftMeta[]>([]);
   const [pendingDraft,setPendingDraft]=useState<{draftId:string;contents:DealerDraftContents}|null>(null);
   const [pendingLoading,setPendingLoading]=useState(false);
@@ -616,7 +616,7 @@ export const OutletsPage: React.FC = () => {
       </div>
       <WorkspaceCommandContext module="outlets" />
 
-      {showExcelImporter && <DealerMasterExcelImporter onCompleted={() => void fetchOutlets()} />}
+      {showExcelImporter && hasPermission(PERMISSIONS.OUTLETS_CREATE) && <DealerMasterExcelImporter onCompleted={() => void fetchOutlets()} />}
 
       {canBrowsePending&&!loading&&!directoryError&&(
         <section data-testid="dealer-pending-setup" aria-label="Pending Setup retail outlets"
