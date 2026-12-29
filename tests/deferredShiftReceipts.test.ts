@@ -17,6 +17,8 @@ describe('Independent fuel receipt and decantation approval',()=>{
   beforeEach(async()=>{
     testDbPath='./.sqlite/test_deferred_receipts_'+crypto.randomUUID()+'.db';
     localD1=createLocalD1Database(testDbPath,{throughMigration:'additive/0050_deferred_shift_receipts.sql'});
+    // Current shift APIs require the independent additive mode-policy schema, even in this historical fixture.
+    for (const migration of ['0061_outlet_shift_modes.sql','0062_outlet_24h_conversion.sql']) await localD1.exec(fs.readFileSync('migrations/additive/'+migration,'utf8'));
     const db=getDb(localD1);
     await seedDatabase(db);
     const email='receipt-test-'+crypto.randomUUID()+'@example.invalid';

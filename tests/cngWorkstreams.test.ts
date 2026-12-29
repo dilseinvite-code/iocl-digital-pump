@@ -184,6 +184,8 @@ describe('Independent CNG workstream',()=>{
  });
  it('migrates populated immutable correction archives without changing records',async()=>{
   local.close();local=createLocalD1Database(':memory:',{throughMigration:'additive/0059_admin_operation_archives.sql'});
+    // Current shift APIs require the independent additive mode-policy schema, even in this historical fixture.
+    for (const migration of ['0061_outlet_shift_modes.sql','0062_outlet_24h_conversion.sql']) await local.exec(fs.readFileSync('migrations/additive/'+migration,'utf8'));
   const db=getDb(local);await seedDatabase(db);
   const password=crypto.randomUUID()+'Aa!9',email='migration-'+crypto.randomUUID()+'@example.invalid';
   await db.update(schema.users).set({email,passwordHash:bcrypt.hashSync(password,4)}).where(eq(schema.users.id,'user-admin'));

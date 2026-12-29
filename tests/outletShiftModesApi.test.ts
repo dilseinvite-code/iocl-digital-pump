@@ -53,6 +53,9 @@ describe('Persistent outlet mode and consolidated notification API', () => {
       await expect(insert('blocked','ro-1001','st-ro1-1','2026-12-03','OPEN')).rejects.toThrow('FULL_DAY_TEMPLATE_REQUIRED');
       await insert('new-full-day','ro-1001',templateId,'2026-12-03','OPEN');
       expect(await local.prepare("SELECT source FROM outlet_24h_shift_records WHERE shift_id='new-full-day'").first('source')).toBe('FULL_DAY');
+      // This synthetic shift has no operational evidence; close the fixture row so subsequent
+      // API assertions exercise day protection, not the existing one-active-shift guard.
+      await local.prepare("UPDATE operational_shifts SET status='CLOSED',closed_at=?,closed_by_user_id='user-admin' WHERE id='new-full-day'").bind(t).run();
       expect((await call('/outlet-shift-modes')).json.data.settings['ro-1001'].mode).toBe('EASY_24H');
       expect((await call('/outlet-shift-modes/bulk', 'PUT', { mode: 'ADVANCE_SHIFTS', outletIds: ['ro-1001', 'not-an-outlet'] })).status).toBe(403);
       expect((await call('/outlet-shift-modes')).json.data.settings['ro-1001'].mode).toBe('EASY_24H');

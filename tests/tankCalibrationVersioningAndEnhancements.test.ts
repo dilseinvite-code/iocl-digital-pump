@@ -1600,6 +1600,11 @@ describe('Tank Calibration Chart Versioning, Non-Linear Tables, CSV Preview, Dry
       }
 
       // Verify backup DB was NOT modified (still at 0032, no tank_calibration_charts table)
+      // The current Worker also expects the additive shift mode schema. Install only
+      // that independent dependency on the staging copy, not on the untouched backup.
+      for (const migration of ['0061_outlet_shift_modes.sql','0062_outlet_24h_conversion.sql']) {
+        stagingRaw.exec(fs.readFileSync(path.resolve(ROOT_DIR,'migrations/additive',migration),'utf8'));
+      }
       const backupCheckD1 = createLocalD1Database(backupDbPath, {
         throughMigration: '0032_global_designation_and_shift_masters.sql',
       });

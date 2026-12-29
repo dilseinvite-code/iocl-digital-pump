@@ -23,6 +23,8 @@ describe('Independent fuel receipt document register',()=>{
  beforeEach(async()=>{
    file='./.sqlite/independent_receipt_'+crypto.randomUUID()+'.db';
    db=createLocalD1Database(file,{throughMigration:'additive/0055_independent_fuel_receipts.sql'});
+    // Current shift APIs require the independent additive mode-policy schema, even in this historical fixture.
+    for (const migration of ['0061_outlet_shift_modes.sql','0062_outlet_24h_conversion.sql']) await db.exec(fs.readFileSync('migrations/additive/'+migration,'utf8'));
    const orm=getDb(db);await seedDatabase(orm);
    const email='independent-'+crypto.randomUUID()+'@example.invalid',password=crypto.randomUUID()+'Aa!9';
    await orm.update(schema.users).set({email,passwordHash:bcrypt.hashSync(password,4)}).where(eq(schema.users.id,'user-admin'));
