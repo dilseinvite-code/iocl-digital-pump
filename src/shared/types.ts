@@ -361,6 +361,8 @@ export interface ShiftTemplate {
 }
 
 export interface OperationalShift {
+  /** Explicit full-day classification; historical timestamps remain unchanged. */
+  fullDayRecordSource?: 'LEGACY_GENERAL' | 'FULL_DAY' | null;
   /** Shift close is independent of receipt documentation and DSR stock approval. */
   independentReceiptWorkflow?: boolean;
   cngOperations?: CngShiftSummary;

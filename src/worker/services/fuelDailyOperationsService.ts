@@ -1,3 +1,4 @@
+import { shiftRecordDisplayName } from '../../shared/shiftReadingMode';
 import { cngWorkstreamStatusByShift, includeCngClosure } from './cngWorkstreamService';
 import { checkedMoneyAdd } from '../../shared/financialUtils';
 import { historicalReceiptStates,historicalOverallClosure } from './historicalReceiptAccess';
@@ -154,13 +155,14 @@ function dailyCoreForShifts(core:DailyCoreReads,shiftIds:string[]):DailyCoreRead
 
 async function loadDailyShiftRows(db:DrizzleD1Database<typeof schema>,outletId:string,dates:readonly string[]) {
   const rows=await db.select({
-    shift:operationalShifts,globalName:schema.globalShiftTemplates.name,localName:schema.shiftTemplates.name,
+    shift:operationalShifts,globalName:schema.globalShiftTemplates.name,localName:schema.shiftTemplates.name,fullDayRecordSource:schema.outlet24hShiftRecords.source,
   }).from(operationalShifts)
     .leftJoin(schema.globalShiftTemplates,eq(operationalShifts.shiftTemplateId,schema.globalShiftTemplates.id))
     .leftJoin(schema.shiftTemplates,eq(operationalShifts.shiftTemplateId,schema.shiftTemplates.id))
+    .leftJoin(schema.outlet24hShiftRecords,eq(operationalShifts.id,schema.outlet24hShiftRecords.shiftId))
     .where(and(eq(operationalShifts.outletId,outletId),inArray(operationalShifts.businessDate,[...dates])))
     .orderBy(asc(operationalShifts.startedAt),asc(operationalShifts.id));
-  return rows.map(row=>({...row.shift,shiftTemplateName:row.globalName||row.localName||undefined}));
+  return rows.map(row=>({...row.shift,shiftTemplateName:shiftRecordDisplayName(row.globalName||row.localName||undefined,row.fullDayRecordSource)}));
 }
 type DailyShiftRows=Awaited<ReturnType<typeof loadDailyShiftRows>>;
 async function loadDailyEvidence(db:DrizzleD1Database<typeof schema>,outletId:string,shiftIds:string[]) {

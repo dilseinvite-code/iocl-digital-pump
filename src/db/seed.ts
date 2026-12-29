@@ -57,6 +57,7 @@ export async function seedDatabase(db: AppDatabase) {
     { id: 'perm-o-r', code: PERMISSIONS.OUTLETS_READ, name: 'Read Outlets', description: 'View retail outlet records and master data' },
     { id: 'perm-o-c', code: PERMISSIONS.OUTLETS_CREATE, name: 'Create Outlets', description: 'Register new retail outlets' },
     { id: 'perm-o-u', code: PERMISSIONS.OUTLETS_UPDATE, name: 'Update Outlets', description: 'Modify outlet master details' },
+    { id: 'perm-outlet-shift-mode-manage', code: PERMISSIONS.OUTLETS_SHIFT_MODE_MANAGE, name: 'Manage Pump Shift Modes', description: 'Enable or disable 24-hour operations for authorized retail outlets' },
 
     { id: 'perm-s-r', code: PERMISSIONS.SCOPES_READ, name: 'Read Scopes', description: 'View user scope assignments' },
     { id: 'perm-s-a', code: PERMISSIONS.SCOPES_ASSIGN, name: 'Assign Scopes', description: 'Modify user organizational scopes' },

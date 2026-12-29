@@ -127,7 +127,7 @@ export const OutletsPage: React.FC = () => {
     hasPermission(PERMISSIONS.OUTLETS_UPDATE));
 
   const canManageShiftModes = Boolean(
-    hasPermission(PERMISSIONS.OUTLETS_UPDATE)
+    hasPermission(PERMISSIONS.OUTLETS_SHIFT_MODE_MANAGE)
   );
 
   // Existing D1 draft APIs restrict these records to the creator/global admin.
@@ -450,7 +450,7 @@ export const OutletsPage: React.FC = () => {
       });
 
       if (res.success) {
-        if (canManageShiftModes) {
+        if (canManageShiftModes && editShiftMode !== getEffectiveOutletMode(shiftModes, editingOutlet.id)) {
           try {
             const savedMode = await saveOutletShiftMode(editingOutlet.id, editShiftMode);
             setShiftModes((prev) => ({ ...prev, [editingOutlet.id]: savedMode }));

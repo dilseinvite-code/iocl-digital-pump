@@ -8,6 +8,7 @@ export interface OutletShiftModeSetting {
   fullDayTemplateId: string | null;
   updatedAt: string;
   updatedBy: string | null;
+  historicalFullDayCount?: number;
 }
 
 export interface OutletShiftModeResponse {
@@ -128,4 +129,9 @@ export function selectChoicesForMode<T extends ShiftChoiceLike>(
     fullDayChoice: null,
     missingFullDayTemplate: true,
   };
+}
+
+/** Only an explicit recorded classification may relabel a historical General Shift. */
+export function shiftRecordDisplayName(name: string | undefined, source?: 'LEGACY_GENERAL' | 'FULL_DAY' | null): string {
+  return source === 'LEGACY_GENERAL' ? (name || 'General Shift') + ' (24-hour record)' : (name || 'Unknown');
 }

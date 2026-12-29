@@ -1,3 +1,4 @@
+import { isFullDay24hTemplate } from '../../shared/shiftReadingMode';
 import { liquidCorrectionInput, deriveLiquidCorrection, applyLiquidCorrection, LiquidCorrectionError } from '../services/historicalLiquidCorrections';
 import { cngWorkstreamStatusByShift,cngPendingShiftIds,includeCngClosure } from '../services/cngWorkstreamService';
 import { sql } from 'drizzle-orm';
@@ -164,6 +165,24 @@ shifts.post('/outlets/:outletId/shifts/open', requirePermission(PERMISSIONS.SHIF
       data: null,
       error: { code: 'INACTIVE_TEMPLATE', message: 'Shift template is inactive' },
     }, 400);
+  }
+
+  // Preflight for clear feedback; the database trigger is the atomic authority.
+  const dayPolicy = await c.env.DB.prepare(`SELECT
+    (SELECT mode FROM outlet_shift_modes WHERE outlet_id=?) AS mode,
+    (SELECT full_day_template_id FROM outlet_shift_modes WHERE outlet_id=?) AS templateId,
+    EXISTS(SELECT 1 FROM operational_shifts s WHERE s.outlet_id=? AND s.business_date=?) AS hasShift,
+    EXISTS(SELECT 1 FROM operational_shifts s JOIN outlet_24h_shift_records h ON h.shift_id=s.id
+      WHERE s.outlet_id=? AND s.business_date=?) AS fullDayRecorded`).bind(outletId,outletId,outletId,businessDate,outletId,businessDate).first<{mode:string|null;templateId:string|null;hasShift:number;fullDayRecorded:number}>();
+  if (dayPolicy?.fullDayRecorded || (dayPolicy?.mode === 'EASY_24H' && dayPolicy.hasShift)) {
+    return c.json({success:false,data:null,error:{code:'FULL_DAY_ALREADY_RECORDED',message:'A daily record already exists for this business date. Open its saved readings instead.'}},409);
+  }
+  if (dayPolicy?.mode === 'EASY_24H' && (dayPolicy.templateId !== shiftTemplateId || !isFullDay24hTemplate(template))) {
+    return c.json({success:false,data:null,error:{code:'FULL_DAY_TEMPLATE_REQUIRED',message:'Easy Mode requires the configured 24-hour template. Ask your administrator to change mode or select an active full-day template.'}},409);
+  }
+
+  if (dayPolicy?.mode === 'ADVANCE_SHIFTS' && isFullDay24hTemplate(template)) {
+    return c.json({success:false,data:null,error:{code:'SHIFT_WISE_TEMPLATE_REQUIRED',message:'Advance Mode requires a shift-wise template. Ask your administrator to enable Easy Mode for full-day readings.'}},409);
   }
 
   // Unique protection: Prevent duplicate operational shifts for the same outlet + shift template + business date
