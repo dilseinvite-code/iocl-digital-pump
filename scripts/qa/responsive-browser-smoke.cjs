@@ -594,8 +594,12 @@ async function main(){
       });
       await openingGroup.getByRole('button',{name:/SHIFT_4/}).click();
       await page.getByRole('alert').filter({hasText:'This schedule overlaps'}).waitFor();
-      page.once('dialog',async dialog=>{assert.match(dialog.message(),/Warning: SHIFT_4/);await dialog.dismiss()});
       await openShiftButton.click();
+      const overlapDialog=page.getByRole('dialog',{name:'Open overlapping shift?'});
+      await overlapDialog.getByText(/SHIFT_4.*overlaps recorded shift/).waitFor();
+      assert.equal(openRequests.length,0,'Opening overlap confirmation submitted a shift before approval');
+      await overlapDialog.getByRole('button',{name:'Close dialog'}).click();
+      await overlapDialog.waitFor({state:'hidden'});
       assert.equal(openRequests.length,0,'Dismissing overlap warning submitted a shift');
       await openingGroup.getByRole('button',{name:/EVENING/}).click();
       await openShiftButton.click();
