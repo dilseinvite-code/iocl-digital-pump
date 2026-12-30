@@ -47,6 +47,8 @@ import {
   FileSpreadsheet,
   FlaskConical,
   SlidersHorizontal,
+  Search,
+  Info,
 } from 'lucide-react';
 import { ShiftModeAdminModal } from '../components/outlets/ShiftModeAdminModal';
 import {
@@ -158,6 +160,7 @@ export const PumpInfrastructurePage: React.FC = () => {
   const [forecourtLoadedOutlet, setForecourtLoadedOutlet] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [nozzleSearch, setNozzleSearch] = useState('');
 
   // Modals
   const [shiftModeModalOpen, setShiftModeModalOpen] = useState(false);
@@ -1517,30 +1520,59 @@ export const PumpInfrastructurePage: React.FC = () => {
     );
   }
 
+  const activeTanksCount = tanks.filter(t => t.status === 'ACTIVE').length;
+  const visibleTanks = tanks.filter(t => showRemovedTanks || t.status !== 'DECOMMISSIONED');
+  const removedTanksCount = tanks.filter(t => t.status === 'DECOMMISSIONED').length;
+  const missingCalCount = canReadTankCalibration
+    ? tanks.filter(t => t.status !== 'DECOMMISSIONED' && tankChartStatusByTankId[t.id] && !getTankCardCalibrationStatus(tankChartStatusByTankId[t.id], false, true).isConfigured).length
+    : 0;
+  const filteredNozzles = nozzles.filter(n => {
+    const q = nozzleSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      `mpd ${n.dispenserNumber}`.includes(q) ||
+      `du ${n.dispenserNumber}`.includes(q) ||
+      `nozzle ${n.nozzleNumber}`.includes(q) ||
+      (n.dispenserName || '').toLowerCase().includes(q) ||
+      (n.productCode || '').toLowerCase().includes(q) ||
+      (n.productName || '').toLowerCase().includes(q) ||
+      `tank ${n.tankNumber}`.includes(q) ||
+      (n.tankName || '').toLowerCase().includes(q) ||
+      (n.status || '').toLowerCase().includes(q)
+    );
+  });
+
+  const getEntityStatusClass = (status?: string) => {
+    if (status === 'ACTIVE') return 'text-emerald-800 bg-emerald-50 border-emerald-200';
+    if (status === 'MAINTENANCE' || status === 'INACTIVE') return 'text-amber-800 bg-amber-50 border-amber-200';
+    if (status === 'DECOMMISSIONED') return 'text-rose-800 bg-rose-50 border-rose-200';
+    return 'text-slate-700 bg-slate-100 border-slate-200';
+  };
+
   return (
-    <div className="admin-modern daily-command workspace-command pb-10">
+    <div className="admin-modern daily-command workspace-command pb-10 space-y-5">
       {/* Top Header & Outlet Selector */}
-      <div className="workspace-command-heading bg-white border border-[#E2E8F0]/80 rounded-2xl p-5 shadow-sm shadow-black/20">
+      <div className="workspace-command-heading bg-white border border-[#E2E8F0] rounded-xl p-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-orange-500" />
-              <h1 className="text-xl font-black text-[#17365D] tracking-tight">
-                Pump Operations Infrastructure
-              </h1>
-            </div>
-            <p className="text-xs text-[#64748B] mt-1">
-              Configure Tanks, Multi-Product Dispensers, Nozzles, and Shift Timing for your outlet
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-[#17365D] tracking-tight">
+              Pump Infrastructure
+            </h1>
+            <p className="text-sm text-[#64748B] mt-1">
+              Set up mapped products, underground tanks, dispensers, nozzles, and shift templates for your outlet.
             </p>
           </div>
 
-          <div className="iocl-mobile-stack flex items-center gap-3 min-w-0">
-            <span className="text-xs font-mono font-semibold text-[#64748B]">Select Outlet:</span>
+          <div className="iocl-mobile-stack flex flex-col sm:flex-row sm:items-center gap-2 shrink-0 min-w-0">
+            <label htmlFor="pump-infra-outlet-select" className="text-xs font-medium text-[#475569] whitespace-nowrap">
+              Retail outlet
+            </label>
             <select
+              id="pump-infra-outlet-select"
               aria-label="Pump infrastructure retail outlet"
               value={selectedOutletId}
               onChange={(e) => setSelectedOutletId(e.target.value)}
-              className="bg-[#F1F5F9] border border-[#D7E0EA] text-[#17365D] rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold focus:outline-none focus:border-orange-500"
+              className="h-10 bg-white border border-[#CBD5E1] text-[#17365D] rounded-lg px-3 text-sm font-semibold focus:outline-none focus:border-[#17365D] max-w-full"
             >
               {outlets.map(o => (
                 <option key={o.id} value={o.id}>
@@ -1548,50 +1580,124 @@ export const PumpInfrastructurePage: React.FC = () => {
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              onClick={loadOutletData}
+              disabled={loadingData}
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-3 bg-white hover:bg-[#F1F5F9] text-[#334155] border border-[#CBD5E1] rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+              title="Reload outlet infrastructure"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Reload</span>
+            </button>
           </div>
         </div>
 
-        {/* Selected Outlet Summary Strip */}
+        {/* Selected Outlet Metadata Strip */}
         {selectedOutlet && (
-          <div className="mt-4 pt-4 border-t border-[#E2E8F0]/80 flex flex-wrap items-center gap-4 text-xs font-mono">
-            <div className="flex items-center gap-1.5 text-[#475569]">
-              <span className="text-[#64748B]">TYPE:</span>
-              <span className="font-bold text-[#B8530D]">{outletTypeDisplay(selectedOutlet.outletType)}</span>
-            </div>
-            <div className="flex items-center gap-1.5 text-[#475569]">
+          <div className="mt-4 pt-3.5 border-t border-[#E9EEF5] flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B]">
+            <span className="font-semibold text-[#17365D]">{outletTypeDisplay(selectedOutlet.outletType)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1 text-[#475569]">
               <MapPin className="w-3.5 h-3.5 text-[#64748B]" />
-              <span>{selectedOutlet.city}, {selectedOutlet.district}</span>
-            </div>
-            <div className="flex items-center gap-1.5 text-[#475569]">
-              <span className="text-[#64748B]">PIN:</span>
-              <span>{selectedOutlet.pincode}</span>
-            </div>
-            <div className="ml-auto flex items-center gap-2">
-              <button
-                onClick={loadOutletData}
-                disabled={loadingData}
-                className="flex items-center gap-1 text-[11px] text-[#64748B] hover:text-[#17365D] px-2 py-1 rounded bg-[#F1F5F9] border border-[#D7E0EA]"
-              >
-                <RefreshCw className={`w-3 h-3 ${loadingData ? 'animate-spin text-orange-500' : ''}`} />
-                <span>Reload</span>
-              </button>
-            </div>
+              {selectedOutlet.city}, {selectedOutlet.district}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">PIN {selectedOutlet.pincode}</span>
           </div>
         )}
       </div>
+
+      {/* Quick Infrastructure Summary Bar (Clickable jumps) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('products')}
+          className={`text-left bg-white rounded-xl p-4 border transition-colors ${
+            activeTab === 'products' ? 'border-[#17365D] bg-[#F8FAFC]' : 'border-[#E2E8F0] hover:border-[#CBD5E1]'
+          }`}
+        >
+          <span className="text-xs font-medium text-[#64748B] block">Mapped products</span>
+          <span className="text-2xl font-bold text-[#17365D] tabular-nums mt-1 block">
+            {loadingData ? '—' : outletProducts.length}
+          </span>
+          <span className="text-xs text-[#64748B] mt-0.5 block">Assigned fuel grades</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('tanks')}
+          className={`text-left bg-white rounded-xl p-4 border transition-colors ${
+            activeTab === 'tanks' ? 'border-[#17365D] bg-[#F8FAFC]' : 'border-[#E2E8F0] hover:border-[#CBD5E1]'
+          }`}
+        >
+          <span className="text-xs font-medium text-[#64748B] block">Underground tanks</span>
+          <span className="text-2xl font-bold text-[#17365D] tabular-nums mt-1 block">
+            {loadingData ? '—' : activeTanksCount}
+          </span>
+          <span className={`text-xs mt-0.5 block ${missingCalCount > 0 ? 'text-amber-800 font-medium' : 'text-[#64748B]'}`}>
+            {missingCalCount > 0
+              ? `${missingCalCount} need calibration`
+              : `${visibleTanks.length} total visible`}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('dispensers')}
+          className={`text-left bg-white rounded-xl p-4 border transition-colors ${
+            activeTab === 'dispensers' ? 'border-[#17365D] bg-[#F8FAFC]' : 'border-[#E2E8F0] hover:border-[#CBD5E1]'
+          }`}
+        >
+          <span className="text-xs font-medium text-[#64748B] block">Dispensers (MPDs)</span>
+          <span className="text-2xl font-bold text-[#17365D] tabular-nums mt-1 block">
+            {loadingData ? '—' : dispensers.length}
+          </span>
+          <span className="text-xs text-[#64748B] mt-0.5 block">Dispensing units</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('nozzles')}
+          className={`text-left bg-white rounded-xl p-4 border transition-colors ${
+            activeTab === 'nozzles' ? 'border-[#17365D] bg-[#F8FAFC]' : 'border-[#E2E8F0] hover:border-[#CBD5E1]'
+          }`}
+        >
+          <span className="text-xs font-medium text-[#64748B] block">Configured nozzles</span>
+          <span className="text-2xl font-bold text-[#17365D] tabular-nums mt-1 block">
+            {loadingData ? '—' : nozzles.length}
+          </span>
+          <span className={`text-xs mt-0.5 block ${nozzleDiagnostics && nozzleDiagnostics.orphanNozzlesCount > 0 ? 'text-amber-800 font-medium' : 'text-[#64748B]'}`}>
+            {nozzleDiagnostics && nozzleDiagnostics.orphanNozzlesCount > 0
+              ? `${nozzleDiagnostics.orphanNozzlesCount} need attention`
+              : `${shiftTemplates.length} shift templates`}
+          </span>
+        </button>
+      </div>
+
       <WorkspaceCommandContext module="pump" />
 
       {/* Notifications */}
       {successMsg && (
-        <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-700 text-xs sm:text-sm flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{successMsg}</span>
+        <div role="status" className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+            <span>{successMsg}</span>
+          </div>
+          <button type="button" onClick={() => setSuccessMsg(null)} className="text-emerald-700 hover:text-emerald-900 p-1 rounded" aria-label="Dismiss message">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
       {error && (
-        <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-700 text-xs sm:text-sm flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+        <div role="alert" className="px-4 py-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 text-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
+            <span>{error}</span>
+          </div>
+          <button type="button" onClick={() => setError(null)} className="text-rose-700 hover:text-rose-900 p-1 rounded" aria-label="Dismiss error">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -1628,18 +1734,24 @@ export const PumpInfrastructurePage: React.FC = () => {
       {/* 1. MAPPED PRODUCTS */}
       {activeTab === 'products' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#17365D] uppercase tracking-wider font-mono">
-              Retail Outlet Fuel Products
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#17365D]">
+                Mapped Fuel Products
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Fuel and gas grades enabled for this retail outlet.
+              </p>
+            </div>
             {canWriteProducts && (
               <button
+                type="button"
                 onClick={() => {
                   setSelectedProductId(catalogProducts[0]?.id || '');
                   setModalError(null);
                   setModalType('mapProduct');
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 text-[#17365D] rounded-lg text-xs font-bold shadow-md shadow-orange-500/20"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-[#17365D] hover:bg-[#0f2744] text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Map New Product</span>
@@ -1647,28 +1759,41 @@ export const PumpInfrastructurePage: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {outletProducts.map(op => (
-              <div key={op.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-4 flex items-center justify-between">
-                <div>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#F1F5F9] text-[#B8530D] border border-[#D7E0EA]">
-                    {op.product?.code || 'FUEL'}
-                  </span>
-                  <div className="text-sm font-bold text-[#17365D] mt-2">
-                    {op.product?.name || 'Product'}
+          {outletProducts.length === 0 ? (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center">
+              <Fuel className="w-9 h-9 text-[#94A3B8] mx-auto mb-2.5" />
+              <h3 className="text-sm font-semibold text-[#17365D]">No products mapped yet</h3>
+              <p className="text-xs text-[#64748B] mt-1">
+                Map fuel grades from the Product Catalog before adding tanks or nozzles.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {outletProducts.map(op => (
+                <div key={op.id} className="bg-white border border-[#E2E8F0] hover:border-[#CBD5E1] rounded-xl p-4 flex items-start justify-between gap-3 transition-colors">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                      <span className="font-mono font-semibold text-[#17365D]">
+                        {op.product?.code || 'FUEL'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{op.product?.unit === 'KG' ? 'Kilogram (kg)' : 'Litre (L)'}</span>
+                    </div>
+                    <div className="text-sm font-bold text-[#17365D] mt-1.5">
+                      {op.product?.name || 'Product'}
+                    </div>
+                    <div className="text-xs text-[#64748B] mt-0.5">
+                      Category: {op.product?.category || '—'}
+                    </div>
                   </div>
-                  <div className="text-xs text-[#64748B] font-mono mt-0.5">
-                    Unit: {op.product?.unit} • Category: {op.product?.category}
-                  </div>
-                </div>
-                <div className="flex flex-col items-end">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-500/10 text-emerald-700 border-emerald-500/20">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
                     Active
                   </span>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1691,30 +1816,36 @@ export const PumpInfrastructurePage: React.FC = () => {
       {/* 2. UNDERGROUND TANKS */}
       {activeTab === 'tanks' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-[#17365D] uppercase tracking-wider font-mono">
-              Underground Storage Tanks (UST)
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#17365D]">
+                Underground Storage Tanks
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Track capacities, safe fill limits, and linked dip-calibration charts.
+              </p>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               {canReadTankCalibration && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('globalCalibration')}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-orange-800 border border-orange-500/30 rounded-lg text-xs font-mono font-bold transition-colors"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 bg-white hover:bg-[#F1F5F9] text-[#17365D] border border-[#CBD5E1] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Layers className="w-3.5 h-3.5 text-[#B8530D]" />
+                  <Layers className="w-3.5 h-3.5 text-[#17365D]" />
                   <span>Tank Calibration</span>
                 </button>
               )}
               {canWriteTanks && (
                 <button
+                  type="button"
                   onClick={() => {
                     setTankName(`Tank ${tanks.length + pendingQuickTanks.length + 1}`);
                     setTankCapacity(20000);
                     setModalError(null);
                     setModalType('addTank');
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 text-[#17365D] rounded-lg text-xs font-bold shadow-md shadow-orange-500/20"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-[#17365D] hover:bg-[#0f2744] text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Tank</span>
@@ -1723,13 +1854,28 @@ export const PumpInfrastructurePage: React.FC = () => {
             </div>
           </div>
 
+          {visibleTanks.length === 0 && pendingQuickTanks.length === 0 && (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center">
+              <Gauge className="w-9 h-9 text-[#94A3B8] mx-auto mb-2.5" />
+              <h3 className="text-sm font-semibold text-[#17365D]">No underground tanks added yet</h3>
+              <p className="text-xs text-[#64748B] mt-1">
+                Add storage tanks and link their calibration charts to enable dip stock tracking.
+              </p>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {tanks.some(t=>t.status==='DECOMMISSIONED')&&<div className="md:col-span-2">
-              <button type="button" onClick={()=>setShowRemovedTanks(v=>!v)}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#17365D]">
-                {showRemovedTanks?'Hide removed tanks':'Show removed tanks ('+tanks.filter(t=>t.status==='DECOMMISSIONED').length+')'}
-              </button>
-            </div>}
+            {removedTanksCount > 0 && (
+              <div className="md:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRemovedTanks(v => !v)}
+                  className="rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#17365D]"
+                >
+                  {showRemovedTanks ? 'Hide removed tanks' : `Show removed tanks (${removedTanksCount})`}
+                </button>
+              </div>
+            )}
             {pendingQuickTanks.map(pending => (
               <div key={pending.id} className="rounded-2xl border border-amber-200 bg-amber-50/60 p-5 space-y-3">
                 <div className="flex justify-between items-start gap-3">
@@ -1764,46 +1910,47 @@ export const PumpInfrastructurePage: React.FC = () => {
               const calStatus = getTankCardCalibrationStatus(summary, loadingData || calibrationSummaryLoading, canReadTankCalibration);
 
               return (
-                <div key={t.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-[#F1F5F9] text-[#B8530D] font-mono text-xs font-bold border border-[#D7E0EA]">
+                <div key={t.id} className="bg-white border border-[#E2E8F0] hover:border-[#CBD5E1] rounded-xl p-5 space-y-3.5 transition-colors">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                        <span className="font-mono font-semibold text-[#17365D]">
                           Tank #{t.tankNumber}
                         </span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-700 border border-amber-500/20">
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-amber-800">
                           {t.productCode || t.productName}
                         </span>
                       </div>
-                      <h3 className="text-base font-bold text-[#17365D] mt-1.5">{t.name}</h3>
+                      <h3 className="text-base font-bold text-[#17365D] mt-1">{t.name}</h3>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-500/10 text-emerald-700 border-emerald-500/20">
-                      {t.status}
+                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border shrink-0 ${getEntityStatusClass(t.status)}`}>
+                      {t.status === 'ACTIVE' ? 'Active' : t.status === 'INACTIVE' ? 'Inactive' : t.status === 'DECOMMISSIONED' ? 'Removed' : t.status}
                     </span>
                   </div>
 
                   {/* Visual Safe Fill Capacity Meter */}
                   <div>
-                    <div className="flex justify-between text-xs text-[#64748B] font-mono mb-1">
-                      <span>Safe Fill Limit: {t.safeFillCapacityLitres.toLocaleString()} L{t.id.startsWith('tank-pgt-') && t.status === 'INACTIVE' ? ' (provisional)' : ''}</span>
-                      <span>Total: {t.capacityLitres.toLocaleString()} L</span>
+                    <div className="flex justify-between text-xs text-[#475569] tabular-nums mb-1.5">
+                      <span>Safe fill: {t.safeFillCapacityLitres.toLocaleString()} L{t.id.startsWith('tank-pgt-') && t.status === 'INACTIVE' ? ' (provisional)' : ''}</span>
+                      <span className="text-[#64748B]">Total: {t.capacityLitres.toLocaleString()} L</span>
                     </div>
-                    <div className="w-full bg-[#F1F5F9] rounded-full h-3 overflow-hidden border border-[#D7E0EA]/80">
+                    <div className="w-full bg-[#F1F5F9] rounded-full h-2.5 overflow-hidden border border-[#E2E8F0]">
                       <div
-                        className="bg-gradient-to-r from-blue-500 to-amber-500 h-full rounded-full"
+                        className="bg-[#17365D] h-full rounded-full"
                         style={{ width: `${safeFillPercent}%` }}
                       />
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-[#E2E8F0] grid grid-cols-2 gap-2 text-xs font-mono">
+                  <div className="pt-2.5 border-t border-[#E9EEF5] grid grid-cols-2 gap-3 text-xs">
                     <div>
-                      <span className="text-[#64748B] block text-[10px]">MIN OPERATING LEVEL</span>
-                      <span className="text-[#334155]">{t.minimumOperatingLevelLitres.toLocaleString()} Litres</span>
+                      <span className="text-[#64748B] block">Min operating level</span>
+                      <span className="text-[#172B4D] font-medium tabular-nums mt-0.5 block">{t.minimumOperatingLevelLitres.toLocaleString()} L</span>
                     </div>
                     <div>
-                      <span className="text-[#64748B] block text-[10px]">COMMISSIONED</span>
-                      <span className="text-[#334155]">{t.commissionedAt ? new Date(t.commissionedAt).toLocaleDateString() : 'N/A'}</span>
+                      <span className="text-[#64748B] block">Commissioned</span>
+                      <span className="text-[#172B4D] font-medium tabular-nums mt-0.5 block">{t.commissionedAt ? new Date(t.commissionedAt).toLocaleDateString('en-IN') : 'Not set'}</span>
                     </div>
                   </div>
 
@@ -1883,12 +2030,18 @@ export const PumpInfrastructurePage: React.FC = () => {
       {/* 3. DISPENSERS */}
       {activeTab === 'dispensers' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#17365D] uppercase tracking-wider font-mono">
-              Multi-Product Dispenser Units (MPD)
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#17365D]">
+                Multi-Product Dispensers (MPD)
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Configure dispensing units, serial numbers, and nozzle capacity.
+              </p>
+            </div>
             {canWriteDispensers && (
               <button
+                type="button"
                 onClick={() => {
                   setDispNumber(dispensers.length + 1);
                   setDispName(`MPD Unit ${dispensers.length + 1}`);
@@ -1898,7 +2051,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                   setModalError(null);
                   setModalType('addDispenser');
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 text-[#17365D] rounded-lg text-xs font-bold shadow-md shadow-orange-500/20"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-[#17365D] hover:bg-[#0f2744] text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Dispenser</span>
@@ -1906,71 +2059,89 @@ export const PumpInfrastructurePage: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {dispensers.map(d => (
-              <div key={d.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded bg-[#F1F5F9] text-[#B8530D] font-mono text-xs font-bold border border-[#D7E0EA]">
-                      MPD #{d.dispenserNumber}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 font-mono text-[10px] font-bold border border-blue-500/20">
-                      {d.nozzleCapacity || 6}-Nozzle DU
+          {dispensers.length === 0 ? (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center">
+              <Sliders className="w-9 h-9 text-[#94A3B8] mx-auto mb-2.5" />
+              <h3 className="text-sm font-semibold text-[#17365D]">No dispensers registered yet</h3>
+              <p className="text-xs text-[#64748B] mt-1">
+                Register your dispensing units before assigning fuel nozzles.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {dispensers.map(d => (
+                <div key={d.id} className="bg-white border border-[#E2E8F0] hover:border-[#CBD5E1] rounded-xl p-5 space-y-3 transition-colors">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                      <span className="font-mono font-semibold text-[#17365D]">
+                        MPD #{d.dispenserNumber}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-medium text-[#17365D]">
+                        {d.nozzleCapacity || 6}-nozzle DU
+                      </span>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border shrink-0 ${getEntityStatusClass(d.status)}`}>
+                      {d.status === 'ACTIVE' ? 'Active' : d.status === 'MAINTENANCE' ? 'Maintenance' : d.status === 'INACTIVE' ? 'Inactive' : d.status}
                     </span>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-500/10 text-emerald-700 border-emerald-500/20">
-                    {d.status}
-                  </span>
-                </div>
 
-                <div>
-                  <h3 className="text-sm font-bold text-[#17365D]">{d.name}</h3>
-                  <div className="text-xs text-[#64748B] mt-0.5">
-                    {d.manufacturer || 'Standard'} {d.model && `• ${d.model}`}
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-[#E2E8F0] grid grid-cols-2 gap-2 text-xs font-mono">
                   <div>
-                    <span className="text-[#64748B] block text-[10px]">SERIAL NO.</span>
-                    <span className="text-[#475569] font-bold truncate block">{d.serialNumber || 'N/A'}</span>
+                    <h3 className="text-base font-bold text-[#17365D]">{d.name}</h3>
+                    <div className="text-xs text-[#64748B] mt-0.5">
+                      {d.manufacturer || 'Standard'}{d.model ? ` · ${d.model}` : ''}
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[#64748B] block text-[10px]">CONNECTED NOZZLES</span>
-                    <span className="text-[#B8530D] font-bold">
-                      {d.nozzlesCount || 0} / {d.nozzleCapacity || 6}
-                    </span>
-                  </div>
-                </div>
 
-                {canWriteDispensers && (
-                  <div className="pt-2 border-t border-[#E2E8F0]/80">
-                    <button
-                      onClick={() => openEditDispenser(d)}
-                      className="w-full flex items-center justify-center gap-1.5 py-1.5 bg-[#F1F5F9]/80 hover:bg-[#E8EEF5]/80 text-[#475569] hover:text-[#17365D] rounded-xl text-xs font-semibold transition-colors"
-                    >
-                      <Edit2 className="w-3.5 h-3.5 text-[#B8530D]" />
-                      <span>Configure DU</span>
-                    </button>
+                  <div className="pt-2.5 border-t border-[#E9EEF5] grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-[#64748B] block">Serial number</span>
+                      <span className="text-[#172B4D] font-mono font-medium truncate block mt-0.5">{d.serialNumber || 'Not set'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[#64748B] block">Connected nozzles</span>
+                      <span className="text-[#17365D] font-semibold tabular-nums mt-0.5 block">
+                        {d.nozzlesCount || 0} / {d.nozzleCapacity || 6}
+                      </span>
+                    </div>
                   </div>
-                )}
-              </div>
-            ))}
-          </div>
+
+                  {canWriteDispensers && (
+                    <div className="pt-2.5 border-t border-[#E9EEF5]">
+                      <button
+                        type="button"
+                        onClick={() => openEditDispenser(d)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 h-9 bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#17365D] rounded-lg text-xs font-semibold transition-colors"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Configure DU</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
       {/* 4. NOZZLES */}
       {activeTab === 'nozzles' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#17365D] uppercase tracking-wider font-mono">
-              Fuel Delivery Nozzles
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#17365D]">
+                Fuel Delivery Nozzles
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Link each dispenser nozzle position to its fuel product and storage tank.
+              </p>
+            </div>
             {canWriteNozzles && (
               <button
+                type="button"
                 onClick={() => openAddNozzleModal()}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 text-[#17365D] rounded-lg text-xs font-bold shadow-md shadow-orange-500/20"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-[#17365D] hover:bg-[#0f2744] text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Configure Nozzle</span>
@@ -1979,30 +2150,31 @@ export const PumpInfrastructurePage: React.FC = () => {
           </div>
 
           {nozzleDiagnostics && nozzleDiagnostics.orphanNozzlesCount > 0 && (
-            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-2">
-              <div className="flex items-center gap-2 text-amber-700 text-xs font-bold font-mono">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-2.5">
+              <div className="flex items-center gap-2 text-amber-900 text-xs font-semibold">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
                 <span>
-                  HIDDEN / ORPHAN NOZZLE TOPOLOGY DETECTED ({nozzleDiagnostics.orphanNozzlesCount})
+                  {nozzleDiagnostics.orphanNozzlesCount} nozzle{nozzleDiagnostics.orphanNozzlesCount === 1 ? '' : 's'} need attention
                 </span>
               </div>
               <div className="space-y-2">
                 {nozzleDiagnostics.orphanNozzles.map((orp: NozzleDiagnosticItem) => (
                   <div
                     key={orp.id}
-                    className="flex flex-wrap items-center justify-between gap-2 bg-white/80 border border-[#E2E8F0] rounded-xl px-3 py-2 text-xs font-mono"
+                    className="flex flex-wrap items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-2 text-xs"
                   >
                     <div className="text-[#475569]">
-                      <span className="font-bold text-amber-700">
-                        MPD #{orp.dispenserNumber || '?'} / Nozzle {orp.nozzleNumber}
+                      <span className="font-semibold text-[#17365D]">
+                        MPD #{orp.dispenserNumber || '?'} · Nozzle {orp.nozzleNumber}
                       </span>{' '}
-                      • Status: <span className="text-rose-700">{orp.integrityStatus}</span>{' '}
+                      · Status: <span className="text-rose-700 font-medium">{orp.integrityStatus}</span>{' '}
                       {orp.brokenRelations?.length > 0 && `(${orp.brokenRelations.join(', ')})`}
                     </div>
                     {canWriteNozzles && (
                       <button
+                        type="button"
                         onClick={() => openAddNozzleModal(orp.dispenserId, orp.nozzleNumber)}
-                        className="px-2.5 py-1 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-[11px] font-bold"
+                        className="px-3 py-1 bg-[#17365D] hover:bg-[#0f2744] text-white rounded-md text-xs font-semibold"
                       >
                         Repair Nozzle #{orp.nozzleNumber}
                       </button>
@@ -2017,96 +2189,138 @@ export const PumpInfrastructurePage: React.FC = () => {
             const duNozzles = nozzles.filter(n => n.dispenserId === d.id);
             return getAvailableNozzleNumbers(d.nozzleCapacity, duNozzles).length > 0;
           }) && (
-            <div className="p-3.5 bg-white/90 border border-[#E2E8F0] rounded-2xl flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-[#64748B] font-mono text-[11px] mr-1">Unconfigured DU Positions:</span>
+            <div className="p-3.5 bg-white border border-[#E2E8F0] rounded-xl flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[#475569] font-medium mr-1">Open DU positions:</span>
               {dispensers.map(d => {
                 const duNozzles = nozzles.filter(n => n.dispenserId === d.id);
                 const missingNums = getAvailableNozzleNumbers(d.nozzleCapacity, duNozzles);
                 return missingNums.map(num => (
                   <button
                     key={`${d.id}-${num}`}
+                    type="button"
                     onClick={() => openAddNozzleModal(d.id, num)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#B8530D] border border-[#D7E0EA] font-mono text-[11px] font-bold transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F8FAFC] hover:bg-[#F1F5F9] text-[#17365D] border border-[#CBD5E1] text-xs font-medium transition-colors"
                   >
                     <Plus className="w-3 h-3" />
-                    <span>MPD #{d.dispenserNumber} / Nozzle {num}</span>
+                    <span>MPD #{d.dispenserNumber} / N{num}</span>
                   </button>
                 ));
               })}
             </div>
           )}
 
-          <div className="overflow-x-auto bg-white border border-[#E2E8F0] rounded-2xl">
-            <table className="admin-data-table w-full text-left text-xs">
-              <thead className="bg-[#F1F5F9]/60 text-[#64748B] font-mono uppercase text-[10px] border-b border-[#E2E8F0]">
-                <tr>
-                  <th className="py-3 px-4">DU / MPD</th>
-                  <th className="py-3 px-4">Nozzle #</th>
-                  <th className="py-3 px-4">Fuel Product</th>
-                  <th className="py-3 px-4">Connected Tank</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {nozzles.map(n => (
-                  <tr key={n.id} className="hover:bg-[#F1F5F9]/30 transition-colors">
-                    <td className="py-3 px-4 font-medium text-[#17365D]">
-                      MPD #{n.dispenserNumber} ({n.dispenserName || `DU #${n.dispenserNumber}`})
-                    </td>
-                    <td className="py-3 px-4 font-mono font-bold text-[#B8530D]">
-                      Nozzle {n.nozzleNumber}
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded font-mono font-bold bg-amber-500/10 text-amber-700 border border-amber-500/20">
-                        {n.productCode || n.productName}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-[#475569] font-mono">
-                      Tank #{n.tankNumber} ({n.tankName || `Tank #${n.tankNumber}`})
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        n.status === 'ACTIVE'
-                          ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20'
-                          : n.status === 'MAINTENANCE'
-                          ? 'bg-amber-500/10 text-amber-700 border-amber-500/20'
-                          : 'bg-[#F1F5F9] text-[#64748B] border-[#D7E0EA]'
-                      }`}>
-                        {n.status}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      {canWriteNozzles ? (
-                        <button
-                          onClick={() => openEditNozzle(n)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#B8530D] hover:text-orange-800 border border-[#D7E0EA] rounded-lg text-xs font-semibold transition-colors"
-                        >
-                          <Edit2 className="w-3 h-3" />
-                          <span>Edit Mapping</span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-[#64748B] italic">Read-only</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {nozzles.length > 0 && (
+            <div className="relative max-w-md">
+              <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={nozzleSearch}
+                onChange={(e) => setNozzleSearch(e.target.value)}
+                placeholder="Filter by DU, nozzle #, product, tank, or status..."
+                aria-label="Filter nozzles"
+                className="w-full h-10 bg-white border border-[#CBD5E1] rounded-lg pl-9 pr-9 text-sm text-[#172B4D] placeholder:text-[#64748B] focus:outline-none focus:border-[#17365D]"
+              />
+              {nozzleSearch && (
+                <button
+                  type="button"
+                  onClick={() => setNozzleSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#172B4D] p-1 rounded"
+                  aria-label="Clear nozzle filter"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {nozzles.length === 0 ? (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center">
+              <Flame className="w-9 h-9 text-[#94A3B8] mx-auto mb-2.5" />
+              <h3 className="text-sm font-semibold text-[#17365D]">No fuel nozzles configured yet</h3>
+              <p className="text-xs text-[#64748B] mt-1">
+                Configure nozzles to connect your dispensers and tanks for shift meter readings.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+              <div className="admin-table-scroll" tabIndex={0} role="region" aria-label="Fuel delivery nozzles table">
+                <table className="admin-data-table w-full text-left text-sm">
+                  <thead>
+                    <tr className="text-xs text-[#475569]">
+                      <th className="py-3 px-4">Dispenser (MPD)</th>
+                      <th className="py-3 px-4">Nozzle</th>
+                      <th className="py-3 px-4">Fuel product</th>
+                      <th className="py-3 px-4">Connected tank</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredNozzles.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 px-4 text-center text-sm text-[#64748B]">
+                          No nozzles match &ldquo;{nozzleSearch}&rdquo;.
+                        </td>
+                      </tr>
+                    ) : filteredNozzles.map(n => (
+                      <tr key={n.id}>
+                        <td className="py-3 px-4 font-medium text-[#17365D] whitespace-nowrap">
+                          MPD #{n.dispenserNumber}{' '}
+                          <span className="text-xs font-normal text-[#64748B]">
+                            ({n.dispenserName || `DU #${n.dispenserNumber}`})
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono font-semibold text-[#17365D] tabular-nums whitespace-nowrap">
+                          Nozzle {n.nozzleNumber}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-amber-800 whitespace-nowrap">
+                          {n.productCode || n.productName}
+                        </td>
+                        <td className="py-3 px-4 text-[#475569] whitespace-nowrap">
+                          Tank #{n.tankNumber}{' '}
+                          <span className="text-xs text-[#64748B]">
+                            ({n.tankName || `Tank #${n.tankNumber}`})
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getEntityStatusClass(n.status)}`}>
+                            {n.status === 'ACTIVE' ? 'Active' : n.status === 'MAINTENANCE' ? 'Maintenance' : n.status === 'INACTIVE' ? 'Inactive' : n.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          {canWriteNozzles ? (
+                            <button
+                              type="button"
+                              onClick={() => openEditNozzle(n)}
+                              className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-white hover:bg-[#F1F5F9] text-[#17365D] border border-[#CBD5E1] rounded-md text-xs font-medium transition-colors"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Edit Mapping</span>
+                            </button>
+                          ) : (
+                            <span className="text-xs text-[#64748B]">Read-only</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* 5. GLOBAL SHIFT MASTER */}
       {activeTab === 'shifts' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-[#17365D] uppercase tracking-wider font-mono">
-                Global Shift Master
+              <h2 className="text-base font-bold text-[#17365D]">
+                Shift Templates
               </h2>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                Centrally defined shift definitions shared across all retail outlets ({shiftTemplates.length} templates)
+              <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                Shared shift timings used across retail outlets ({shiftTemplates.length} templates).
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2114,14 +2328,15 @@ export const PumpInfrastructurePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShiftModeModalOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#D7E0EA] hover:bg-[#F1F5F9] text-[#17365D] rounded-lg text-xs font-bold"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] text-[#17365D] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#C45E15]" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#17365D]" />
                   <span>Pump Shift Modes (Easy / Advance)</span>
                 </button>
               )}
               {canWriteShifts && (
                 <button
+                  type="button"
                   onClick={() => {
                     setShiftCode(`SHIFT_${shiftTemplates.length + 1}`);
                     setShiftName(`Shift ${shiftTemplates.length + 1}`);
@@ -2131,7 +2346,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                     setModalError(null);
                     setModalType('addShift');
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 text-[#17365D] rounded-lg text-xs font-bold shadow-md shadow-orange-500/20"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-[#17365D] hover:bg-[#0f2744] text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Shift Template</span>
@@ -2140,67 +2355,74 @@ export const PumpInfrastructurePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {shiftTemplates.map(s => {
-              const isOvernight = s.startTime > s.endTime;
-              const isActive = s.status === 'ACTIVE';
-              return (
-                <div key={s.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded font-mono font-bold text-[#B8530D] bg-[#F1F5F9] border border-[#D7E0EA] text-xs">
-                        {s.code}
-                      </span>
-                      {isOvernight && (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                          Overnight
+          {shiftTemplates.length === 0 ? (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center">
+              <Clock className="w-9 h-9 text-[#94A3B8] mx-auto mb-2.5" />
+              <h3 className="text-sm font-semibold text-[#17365D]">No shift templates found</h3>
+              <p className="text-xs text-[#64748B] mt-1">
+                Create shift templates so outlets can open and close daily shifts.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {shiftTemplates.map(s => {
+                const isOvernight = s.startTime > s.endTime;
+                const isActive = s.status === 'ACTIVE';
+                return (
+                  <div key={s.id} className="bg-white border border-[#E2E8F0] hover:border-[#CBD5E1] rounded-xl p-5 space-y-3 transition-colors">
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#64748B]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-[#17365D]">
+                          {s.code}
                         </span>
-                      )}
+                        {isOvernight && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-indigo-800">Overnight</span>
+                          </>
+                        )}
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border shrink-0 ${getEntityStatusClass(s.status || 'ACTIVE')}`}>
+                        {isActive ? 'Active' : 'Inactive'}
+                      </span>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        isActive
-                          ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20'
-                          : 'bg-rose-500/10 text-rose-700 border-rose-500/20'
-                      }`}
-                    >
-                      {s.status || 'ACTIVE'}
-                    </span>
-                  </div>
-                  <h3 className="text-base font-bold text-[#17365D]">{s.name}</h3>
-                  <div className="pt-2 border-t border-[#E2E8F0] flex items-center justify-between text-xs font-mono text-[#475569]">
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#B8530D]" />
-                      <span>{s.startTime} → {s.endTime}</span>
+                    <h3 className="text-base font-bold text-[#17365D]">{s.name}</h3>
+                    <div className="pt-2.5 border-t border-[#E9EEF5] flex items-center justify-between text-xs text-[#475569] tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Clock className="w-3.5 h-3.5 text-[#64748B]" />
+                        {s.startTime} → {s.endTime}
+                      </span>
+                      <span className="text-[#64748B]">Order #{s.sequence}</span>
                     </div>
-                    <span className="text-[#64748B]">Seq #{s.sequence}</span>
-                  </div>
 
-                  {canWriteShifts && (
-                    <div className="pt-2 border-t border-[#E2E8F0]/80 flex items-center gap-2">
-                      <button
-                        onClick={() => openEditShift(s)}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#475569] hover:text-[#17365D] rounded-xl text-xs font-semibold transition"
-                      >
-                        <Edit2 className="w-3.5 h-3.5 text-[#B8530D]" />
-                        <span>Edit Shift</span>
-                      </button>
-                      <button
-                        onClick={() => handleToggleShiftStatus(s)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
-                          isActive
-                            ? 'bg-rose-500/10 text-rose-700 border-rose-500/20 hover:bg-rose-500/20'
-                            : 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20 hover:bg-emerald-500/20'
-                        }`}
-                      >
-                        {isActive ? 'Deactivate' : 'Activate'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    {canWriteShifts && (
+                      <div className="pt-2.5 border-t border-[#E9EEF5] flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditShift(s)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#17365D] rounded-lg text-xs font-semibold transition-colors"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span>Edit Shift</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleShiftStatus(s)}
+                          className={`h-8 px-3 rounded-lg text-xs font-medium border transition-colors ${
+                            isActive
+                              ? 'text-rose-800 border-rose-200 hover:bg-rose-50'
+                              : 'text-emerald-800 border-emerald-200 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {isActive ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -2209,27 +2431,25 @@ export const PumpInfrastructurePage: React.FC = () => {
         const mappingTree = buildFuelMappingTree(catalogProducts, outletProducts, tanks, dispensers, nozzles);
 
         return (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-bold text-[#17365D] uppercase tracking-wider font-mono flex items-center gap-2">
-                  <Network className="w-4 h-4 text-[#B8530D]" />
-                  <span>Physical Fuel Topology Tree (PRODUCT → TANK → DU → NOZZLE)</span>
-                </h2>
-                <p className="text-xs text-[#64748B] mt-1">
-                  Hierarchical physical mapping derived from active tanks, DUs, and configured nozzles.
-                </p>
-              </div>
+          <div className="space-y-5">
+            <div>
+              <h2 className="text-base font-bold text-[#17365D] flex items-center gap-2">
+                <Network className="w-4 h-4 text-[#17365D]" />
+                <span>Fuel Mapping Topology</span>
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                How products connect to underground tanks, dispensers, and nozzles.
+              </p>
             </div>
 
             {/* Warnings Summary Panel */}
             {mappingTree.warningsSummary.length > 0 && (
-              <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 space-y-2">
-                <div className="flex items-center gap-2 text-amber-700 text-xs font-bold font-mono">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>TOPOLOGY AUDIT WARNINGS ({mappingTree.warningsSummary.length})</span>
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
+                <div className="flex items-center gap-2 text-amber-900 text-xs font-semibold">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
+                  <span>{mappingTree.warningsSummary.length} mapping warning{mappingTree.warningsSummary.length === 1 ? '' : 's'}</span>
                 </div>
-                <ul className="list-disc list-inside space-y-1 text-xs text-amber-800/80 font-mono">
+                <ul className="list-disc list-inside space-y-1 text-xs text-amber-900/90">
                   {mappingTree.warningsSummary.map((warn, idx) => (
                     <li key={idx}>{warn}</li>
                   ))}
@@ -2238,92 +2458,93 @@ export const PumpInfrastructurePage: React.FC = () => {
             )}
 
             {/* Product Mapping Nodes */}
-            <div className="space-y-6">
+            <div className="space-y-4">
               {mappingTree.products.map(pNode => (
-                <div key={pNode.product.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
+                <div key={pNode.product.id} className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4">
                   {/* Product Header */}
-                  <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-                    <div className="flex items-center gap-3">
-                      <span className={`px-2.5 py-1 rounded font-mono text-xs font-bold border ${getProductCategoryBadgeClass(pNode.product.category)}`}>
-                        {pNode.product.code}
-                      </span>
-                      <div>
-                        <h3 className="text-sm font-bold text-[#17365D]">{pNode.product.name}</h3>
-                        <span className="text-[10px] text-[#64748B] font-mono">Category: {pNode.product.category} • Unit: {pNode.product.unit}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E9EEF5]">
+                    <div>
+                      <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                        <span className="font-mono font-semibold text-[#17365D]">{pNode.product.code}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{pNode.product.category}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{pNode.product.unit === 'KG' ? 'kg' : 'Litre'}</span>
                       </div>
+                      <h3 className="text-base font-bold text-[#17365D] mt-0.5">{pNode.product.name}</h3>
                     </div>
-                    <div className="flex items-center gap-3 font-mono text-xs">
-                      <span className="text-[#64748B]">Tanks: <strong className="text-[#334155]">{pNode.totalTanksCount}</strong></span>
-                      <span className="text-[#64748B]">Nozzles: <strong className="text-[#B8530D]">{pNode.totalNozzlesCount}</strong></span>
+                    <div className="flex items-center gap-4 text-xs text-[#64748B] tabular-nums">
+                      <span>Tanks: <strong className="text-[#17365D]">{pNode.totalTanksCount}</strong></span>
+                      <span>Nozzles: <strong className="text-[#17365D]">{pNode.totalNozzlesCount}</strong></span>
                     </div>
                   </div>
 
                   {/* Product Node Warnings */}
                   {pNode.warnings.map((w, idx) => (
-                    <div key={idx} className="p-3 bg-amber-500/10 border border-amber-500/20 text-amber-700 text-xs rounded-xl font-mono flex items-center gap-2">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <div key={idx} className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg flex items-center gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-700" />
                       <span>{w}</span>
                     </div>
                   ))}
 
                   {/* Tanks under Product */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pl-2 border-l-2 border-[#E2E8F0]">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {pNode.tanks.map(tNode => (
-                      <div key={tNode.tank.id} className="bg-[#F8FAFC]/60 border border-[#E2E8F0]/80 rounded-xl p-4 space-y-3">
-                        <div className="flex items-start justify-between">
+                      <div key={tNode.tank.id} className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
                           <div>
-                            <span className="px-2 py-0.5 rounded bg-[#F1F5F9] text-[#B8530D] font-mono text-[10px] font-bold border border-[#D7E0EA]">
+                            <span className="text-xs font-mono font-semibold text-[#17365D]">
                               Tank #{tNode.tank.tankNumber}
                             </span>
-                            <h4 className="text-xs font-bold text-[#17365D] mt-1">{tNode.tank.name}</h4>
+                            <h4 className="text-sm font-bold text-[#17365D] mt-0.5">{tNode.tank.name}</h4>
                           </div>
-                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold border bg-emerald-500/10 text-emerald-700 border-emerald-500/20">
-                            {tNode.tank.status}
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${getEntityStatusClass(tNode.tank.status)}`}>
+                            {tNode.tank.status === 'ACTIVE' ? 'Active' : tNode.tank.status}
                           </span>
                         </div>
 
-                        <div className="text-[10px] font-mono text-[#64748B] flex justify-between">
-                          <span>Safe Fill: {tNode.tank.safeFillCapacityLitres.toLocaleString()} L</span>
-                          <span>Cap: {tNode.tank.capacityLitres.toLocaleString()} L</span>
+                        <div className="text-xs text-[#64748B] tabular-nums flex justify-between">
+                          <span>Safe fill: {tNode.tank.safeFillCapacityLitres.toLocaleString()} L</span>
+                          <span>Total: {tNode.tank.capacityLitres.toLocaleString()} L</span>
                         </div>
 
                         {/* Tank Warnings */}
                         {tNode.warnings.map((w, idx) => (
-                          <div key={idx} className="p-2 bg-amber-500/10 border border-amber-500/20 text-amber-700 text-[10px] font-mono rounded-lg">
-                            ⚠️ {w}
+                          <div key={idx} className="p-2 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-700 mt-0.5" />
+                            <span>{w}</span>
                           </div>
                         ))}
 
                         {/* DUs connected to Tank */}
                         {tNode.connectedDus.length > 0 && (
-                          <div className="space-y-2 pt-2 border-t border-[#E2E8F0]/60">
-                            <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider font-mono">Connected Dispensing Units</span>
+                          <div className="space-y-2 pt-2.5 border-t border-[#E2E8F0]">
+                            <span className="text-xs font-medium text-[#475569] block">Connected dispensing units</span>
                             {tNode.connectedDus.map(duNode => (
-                              <div key={duNode.dispenser.id} className="bg-white border border-[#E2E8F0] rounded-lg p-3 space-y-2">
-                                <div className="flex items-center justify-between text-xs">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="font-mono font-bold text-[#334155]">DU #{duNode.dispenser.dispenserNumber}</span>
-                                    <span className="text-[10px] font-mono text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
-                                      {duNode.duTypeLabel}
-                                    </span>
+                              <div key={duNode.dispenser.id} className="bg-white border border-[#E2E8F0] rounded-lg p-3 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-semibold text-[#17365D]">DU #{duNode.dispenser.dispenserNumber}</span>
+                                    <span className="text-[#475569]">· {duNode.duTypeLabel}</span>
                                   </div>
-                                  <span className="text-[10px] font-mono text-[#64748B]">
+                                  <span className="text-[#64748B] tabular-nums">
                                     {duNode.utilization.ratioText}
                                   </span>
                                 </div>
 
                                 {/* DU Warnings */}
                                 {duNode.warnings.map((w, idx) => (
-                                  <div key={idx} className="text-[9px] font-mono text-amber-700/80">
-                                    ℹ️ {w}
+                                  <div key={idx} className="text-xs text-amber-800 flex items-start gap-1.5">
+                                    <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                    <span>{w}</span>
                                   </div>
                                 ))}
 
                                 {/* Nozzles List */}
-                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-xs text-[#475569]">
                                   {duNode.nozzles.map(nNode => (
-                                    <span key={nNode.id} className="px-2 py-0.5 bg-[#F1F5F9] text-[#B8530D] border border-[#D7E0EA] text-[10px] font-bold font-mono rounded">
-                                      Nozzle #{nNode.nozzleNumber} ({nNode.status})
+                                    <span key={nNode.id} className="font-mono">
+                                      N{nNode.nozzleNumber} <span className="text-[#64748B]">({nNode.status})</span>
                                     </span>
                                   ))}
                                 </div>
@@ -2340,20 +2561,20 @@ export const PumpInfrastructurePage: React.FC = () => {
 
             {/* Unassigned DUs */}
             {mappingTree.unassignedDispensers.length > 0 && (
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
-                <h3 className="text-xs font-bold text-[#475569] uppercase tracking-wider font-mono flex items-center gap-2">
+              <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-[#17365D] flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-700" />
-                  <span>Unassigned Dispensing Units (0 Configured Nozzles)</span>
+                  <span>Unassigned Dispensing Units (0 configured nozzles)</span>
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   {mappingTree.unassignedDispensers.map(duNode => (
-                    <div key={duNode.dispenser.id} className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 text-xs space-y-1">
-                      <div className="flex justify-between font-mono font-bold text-[#17365D]">
-                        <span>DU #{duNode.dispenser.dispenserNumber}</span>
-                        <span className="text-blue-400">{duNode.duTypeLabel}</span>
+                    <div key={duNode.dispenser.id} className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3 text-xs space-y-1">
+                      <div className="flex justify-between font-semibold text-[#17365D]">
+                        <span className="font-mono">DU #{duNode.dispenser.dispenserNumber}</span>
+                        <span className="text-[#475569]">{duNode.duTypeLabel}</span>
                       </div>
-                      <div className="text-[10px] text-[#64748B]">{duNode.dispenser.name}</div>
-                      <div className="text-[10px] font-mono text-amber-700">0 / {duNode.utilization.capacity} nozzles configured</div>
+                      <div className="text-[#64748B]">{duNode.dispenser.name}</div>
+                      <div className="text-amber-800 font-medium tabular-nums">0 / {duNode.utilization.capacity} nozzles configured</div>
                     </div>
                   ))}
                 </div>
@@ -3272,7 +3493,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={modalSubmitting || matchingTanks.length === 0 || isMismatched}
-                    className="px-4 py-2 bg-gradient-to-r from-orange-500 to-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-[#17365D] rounded-xl text-xs font-bold shadow-md shadow-orange-500/20 transition-all"
+                    className="px-4 py-2 bg-[#17365D] hover:bg-[#0f2744] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-semibold transition-colors"
                   >
                     {modalSubmitting ? 'Saving...' : 'Save Mapping'}
                   </button>
@@ -3794,7 +4015,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                         )}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/60">
+                    <tbody className="divide-y divide-[#E9EEF5]">
                       {isLoadingPoints ? (
                         <tr>
                           <td
@@ -3975,7 +4196,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                               <th className="py-2 px-3 text-right">Status</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-800/60">
+                          <tbody className="divide-y divide-[#E9EEF5]">
                             {calDryRunReport.rows.map((r, idx) => (
                               <tr key={idx} className="hover:bg-[#F1F5F9]/40">
                                 <td className="py-1.5 px-3 font-bold text-[#B8530D]">
@@ -4327,7 +4548,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                                       <th className="py-1.5 px-3">Volume (L)</th>
                                     </tr>
                                   </thead>
-                                  <tbody className="divide-y divide-slate-800/60">
+                                  <tbody className="divide-y divide-[#E9EEF5]">
                                     {csvPreview.normalizedPoints.slice(0, 10).map((pt, idx) => (
                                       <tr key={idx}>
                                         <td className="py-1 px-3 text-[#64748B]">{idx + 1}</td>
@@ -4382,7 +4603,7 @@ export const PumpInfrastructurePage: React.FC = () => {
                           <button
                             type="submit"
                             disabled={modalSubmitting}
-                            className="px-4 py-1.5 bg-gradient-to-r from-orange-500 to-amber-600 disabled:opacity-50 text-[#17365D] rounded-xl text-xs font-bold shadow-md shadow-orange-500/20"
+                            className="px-4 py-1.5 bg-[#17365D] hover:bg-[#0f2744] disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition-colors"
                           >
                             {modalSubmitting
                               ? 'Importing...'
