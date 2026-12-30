@@ -446,7 +446,7 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
                 outletId={outletId}
                 selectedDocumentId={aadhaarDocumentId}
                 onSelectDocument={setAadhaarDocumentId}
-                label="ID Proof Document"
+                label="Aadhaar / Identity Proof Document"
                 mode="document"
                 helperText="Optional PDF, PNG, or JPEG stored in Document Vault."
               />
@@ -455,7 +455,7 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
                 outletId={outletId}
                 selectedDocumentId={photoDocumentId}
                 onSelectDocument={setPhotoDocumentId}
-                label="Staff Photo"
+                label="Staff Photo Document"
                 mode="photo"
                 helperText="Optional PNG or JPEG photo stored in Document Vault."
               />
