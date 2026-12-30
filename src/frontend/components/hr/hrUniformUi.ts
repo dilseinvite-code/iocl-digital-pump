@@ -25,23 +25,23 @@ export function formatUniformItemStatus(status?: HrUniformStatus | string | null
     case 'ACTIVE':
       return {
         label: 'Active',
-        bgClass: 'bg-emerald-500/10',
-        textClass: 'text-emerald-400',
-        borderClass: 'border-emerald-500/20',
+        bgClass: 'bg-emerald-50',
+        textClass: 'text-emerald-800',
+        borderClass: 'border-emerald-200',
       };
     case 'INACTIVE':
       return {
         label: 'Inactive',
-        bgClass: 'bg-slate-500/10',
-        textClass: 'text-slate-400',
-        borderClass: 'border-slate-500/20',
+        bgClass: 'bg-slate-100',
+        textClass: 'text-slate-700',
+        borderClass: 'border-slate-300',
       };
     default:
       return {
         label: 'Unknown',
-        bgClass: 'bg-slate-800',
-        textClass: 'text-slate-400',
-        borderClass: 'border-slate-700',
+        bgClass: 'bg-slate-100',
+        textClass: 'text-slate-700',
+        borderClass: 'border-slate-300',
       };
   }
 }
@@ -59,30 +59,30 @@ export function formatUniformIssueStatus(status?: HrUniformIssueStatus | string 
     case 'ISSUED':
       return {
         label: 'Issued',
-        bgClass: 'bg-emerald-500/10',
-        textClass: 'text-emerald-400',
-        borderClass: 'border-emerald-500/30',
+        bgClass: 'bg-emerald-50',
+        textClass: 'text-emerald-800',
+        borderClass: 'border-emerald-200',
       };
     case 'RETURNED':
       return {
         label: 'Returned',
-        bgClass: 'bg-sky-500/10',
-        textClass: 'text-sky-400',
-        borderClass: 'border-sky-500/30',
+        bgClass: 'bg-sky-50',
+        textClass: 'text-sky-800',
+        borderClass: 'border-sky-200',
       };
     case 'REPLACED':
       return {
         label: 'Replaced',
-        bgClass: 'bg-purple-500/10',
-        textClass: 'text-purple-400',
-        borderClass: 'border-purple-500/30',
+        bgClass: 'bg-purple-50',
+        textClass: 'text-purple-800',
+        borderClass: 'border-purple-200',
       };
     default:
       return {
         label: 'Unknown',
-        bgClass: 'bg-slate-800',
-        textClass: 'text-slate-400',
-        borderClass: 'border-slate-700',
+        bgClass: 'bg-slate-100',
+        textClass: 'text-slate-700',
+        borderClass: 'border-slate-300',
       };
   }
 }
@@ -100,44 +100,44 @@ export function formatUniformCondition(condition?: HrUniformCondition | string |
     case 'NEW':
       return {
         label: 'New',
-        bgClass: 'bg-emerald-500/10',
-        textClass: 'text-emerald-400',
-        borderClass: 'border-emerald-500/20',
+        bgClass: 'bg-emerald-50',
+        textClass: 'text-emerald-800',
+        borderClass: 'border-emerald-200',
       };
     case 'GOOD':
       return {
         label: 'Good',
-        bgClass: 'bg-blue-500/10',
-        textClass: 'text-blue-400',
-        borderClass: 'border-blue-500/20',
+        bgClass: 'bg-blue-50',
+        textClass: 'text-blue-800',
+        borderClass: 'border-blue-200',
       };
     case 'FAIR':
       return {
         label: 'Fair',
-        bgClass: 'bg-amber-500/10',
-        textClass: 'text-amber-400',
-        borderClass: 'border-amber-500/20',
+        bgClass: 'bg-amber-50',
+        textClass: 'text-amber-800',
+        borderClass: 'border-amber-200',
       };
     case 'DAMAGED':
       return {
         label: 'Damaged',
-        bgClass: 'bg-rose-500/10',
-        textClass: 'text-rose-400',
-        borderClass: 'border-rose-500/20',
+        bgClass: 'bg-rose-50',
+        textClass: 'text-rose-800',
+        borderClass: 'border-rose-200',
       };
     case 'LOST':
       return {
         label: 'Lost',
-        bgClass: 'bg-red-500/10',
-        textClass: 'text-red-400',
-        borderClass: 'border-red-500/20',
+        bgClass: 'bg-red-50',
+        textClass: 'text-red-800',
+        borderClass: 'border-red-200',
       };
     default:
       return {
         label: condition || 'Not Specified',
-        bgClass: 'bg-slate-800',
-        textClass: 'text-slate-400',
-        borderClass: 'border-slate-700',
+        bgClass: 'bg-slate-100',
+        textClass: 'text-slate-700',
+        borderClass: 'border-slate-300',
       };
   }
 }
@@ -155,43 +155,43 @@ export function formatUniformTransactionType(type?: HrUniformStockTransactionTyp
       return {
         label: 'Opening Balance',
         isInflow: true,
-        badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       };
     case 'RECEIPT':
       return {
         label: 'Stock Receipt',
         isInflow: true,
-        badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       };
     case 'ADJUSTMENT_IN':
       return {
         label: 'Adjustment In',
         isInflow: true,
-        badgeClass: 'bg-teal-500/10 text-teal-400 border-teal-500/20',
+        badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
       };
     case 'RETURN_IN':
       return {
         label: 'Return In (Restock)',
         isInflow: true,
-        badgeClass: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
+        badgeClass: 'bg-cyan-50 text-cyan-800 border-cyan-200',
       };
     case 'ADJUSTMENT_OUT':
       return {
         label: 'Adjustment Out',
         isInflow: false,
-        badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'ISSUE_OUT':
       return {
         label: 'Issue Out',
         isInflow: false,
-        badgeClass: 'bg-orange-500/10 text-orange-400 border-orange-500/20',
+        badgeClass: 'bg-orange-50 text-orange-800 border-orange-200',
       };
     default:
       return {
         label: type || 'Unknown',
         isInflow: false,
-        badgeClass: 'bg-slate-800 text-slate-400 border-slate-700',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
       };
   }
 }

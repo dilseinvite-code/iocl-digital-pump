@@ -99,10 +99,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr);
   column-gap: 24px;
+  row-gap: 12px;
   align-items: start;
 }
 .admin-modern .outlets-directory-list .outlet-directory-card > :first-child { grid-column: 1; }
-.admin-modern .outlets-directory-list .outlet-directory-card > .outlet-hierarchy { grid-column: 2; grid-row: 1 / span 2; }
+.admin-modern .outlets-directory-list .outlet-directory-card > .outlet-hierarchy { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
 .admin-modern .outlets-directory-list .outlet-directory-card > :last-child { grid-column: 1 / -1; }
 @media (max-width: 900px) {
   .admin-modern .outlets-directory-list .outlet-directory-card { display: block; }

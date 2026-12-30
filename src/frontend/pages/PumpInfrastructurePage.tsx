@@ -1,10 +1,10 @@
-import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import { CngConfigurationPanel } from '../components/cng/CngConfigurationPanel';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
 import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch, clearApiCache } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import {
   RetailOutlet,
   Product,

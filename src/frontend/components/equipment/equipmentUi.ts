@@ -158,15 +158,15 @@ export function formatEventType(eventType: EquipmentBreakdownEventType | string 
 export function getPriorityBadgeClass(priority: EquipmentTicketPriority | string | null | undefined): string {
   switch (priority) {
     case 'LOW':
-      return 'bg-slate-800 text-slate-300 border border-slate-700';
+      return 'bg-slate-100 text-slate-700 border border-slate-200';
     case 'MEDIUM':
-      return 'bg-blue-950/80 text-blue-300 border border-blue-800/60';
+      return 'bg-blue-50 text-blue-800 border border-blue-200';
     case 'HIGH':
-      return 'bg-amber-950/80 text-amber-300 border border-amber-800/60';
+      return 'bg-amber-50 text-amber-800 border border-amber-200';
     case 'CRITICAL':
-      return 'bg-rose-950/90 text-rose-300 border border-rose-800/80 animate-pulse';
+      return 'bg-rose-50 text-rose-800 border border-rose-200';
     default:
-      return 'bg-slate-800 text-slate-300 border border-slate-700';
+      return 'bg-slate-100 text-slate-700 border border-slate-200';
   }
 }
 
@@ -176,19 +176,19 @@ export function getPriorityBadgeClass(priority: EquipmentTicketPriority | string
 export function getStatusBadgeClass(status: EquipmentTicketStatus | string | null | undefined): string {
   switch (status) {
     case 'OPEN':
-      return 'bg-rose-950/80 text-rose-300 border border-rose-800/70';
+      return 'bg-rose-50 text-rose-800 border border-rose-200';
     case 'ASSIGNED':
-      return 'bg-indigo-950/80 text-indigo-300 border border-indigo-800/70';
+      return 'bg-indigo-50 text-indigo-800 border border-indigo-200';
     case 'IN_PROGRESS':
-      return 'bg-blue-950/80 text-blue-300 border border-blue-800/70';
+      return 'bg-blue-50 text-blue-800 border border-blue-200';
     case 'RESOLVED':
-      return 'bg-amber-950/80 text-amber-300 border border-amber-800/70';
+      return 'bg-amber-50 text-amber-800 border border-amber-200';
     case 'CLOSED':
-      return 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/70';
+      return 'bg-emerald-50 text-emerald-800 border border-emerald-200';
     case 'CANCELLED':
-      return 'bg-slate-800 text-slate-400 border border-slate-700';
+      return 'bg-slate-100 text-slate-600 border border-slate-200';
     default:
-      return 'bg-slate-800 text-slate-300 border border-slate-700';
+      return 'bg-slate-100 text-slate-700 border border-slate-200';
   }
 }
 
@@ -198,15 +198,15 @@ export function getStatusBadgeClass(status: EquipmentTicketStatus | string | nul
 export function getAssetStatusBadgeClass(status: EquipmentAssetStatus | string | null | undefined): string {
   switch (status) {
     case 'ACTIVE':
-      return 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60';
+      return 'bg-emerald-50 text-emerald-800 border border-emerald-200';
     case 'MAINTENANCE':
-      return 'bg-amber-950/80 text-amber-300 border border-amber-800/60';
+      return 'bg-amber-50 text-amber-800 border border-amber-200';
     case 'INACTIVE':
-      return 'bg-slate-800 text-slate-400 border border-slate-700';
+      return 'bg-slate-100 text-slate-600 border border-slate-200';
     case 'DECOMMISSIONED':
-      return 'bg-rose-950/70 text-rose-400 border border-rose-900/50';
+      return 'bg-rose-50 text-rose-800 border border-rose-200';
     default:
-      return 'bg-slate-800 text-slate-300 border border-slate-700';
+      return 'bg-slate-100 text-slate-700 border border-slate-200';
   }
 }
 

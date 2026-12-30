@@ -40,7 +40,7 @@ import {
 
 import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { useShiftWorkbench } from '../context/ShiftWorkbenchContext';
-import { resolveWorkbenchShift, toWorkbenchSelection } from '../utils/shiftWorkbench';
+import { resolveWorkbenchShift, toWorkbenchSelection, dedupeById } from '../utils/shiftWorkbench';
 import { useAuth } from '../context/AuthContext';
 import { stockStageOrder, tankDipCoverage, filterStockReceipts, isFinalizedReceipt, stockReconciliationLabel, type ReceiptFilter, type StockStage } from '../utils/stockWorkflow';
 import { PERMISSIONS } from '../../shared/constants';
@@ -50,6 +50,20 @@ import { stockDayState, stockShiftLabel, verifiedStockDay, receiptWorkQueue } fr
 import { outletHierarchy, scopeLabel } from '../utils/commandCentre';
 import { emptyReceivingTank, eligibleReceivingTanks, prepareReceivingTankLines, allocationSummary, fuelLabel, receiptStatusLabel, receiptNextAction, canEditReceiptDetails, type ReceivingTankDraft } from '../utils/receiptOperatorWorkflow';
 import { formatMilliunits } from '../../shared/precision';
+import { ReceiptConfirmDialog, type ReceiptConfirmConfig } from '../components/pump/ReceiptConfirmDialog';
+import {
+  isIndependentCutoverDate,
+  getVisibleStockStages,
+  formatVarianceDisplay,
+  formatVarianceFromString,
+  formatDailyStockBasisLabel,
+  formatQualityStatusLabel,
+  formatLitresClean,
+  summarizeDailyTanks,
+  groupDailyTanksByProduct,
+  summarizeShiftReconciliation,
+  formatPlainStockCheckProgress,
+} from '../utils/stockReconciliationDisplay';
 
 export interface ReceiptLineReadiness {
   lineId: string;
@@ -370,7 +384,16 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     }
     return()=>{live=false;};
   },[selectedOutletId,selectedDate,selectedShiftId,independentSelected,stockRefresh]);
-  const [activeTab, setActiveTab] = useState<StockStage>('RECEIPTS');
+  const [activeTab, setActiveTab] = useState<StockStage>(receiptOnly ? 'RECEIPTS' : 'OPENING');
+  const [confirmDialog, setConfirmDialog] = useState<ReceiptConfirmConfig | null>(null);
+  const [toast, setToast] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const toastTimer = useRef<number | null>(null);
+  const showToast = (text: string, tone: 'success' | 'error' = 'success') => {
+    setToast({ tone, text });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4200);
+  };
+  useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
   useEffect(()=>{
     if(receiptOnly){setActiveTab('RECEIPTS');consumeWorkspaceSection('fuel-receipts',['RECEIPTS']);return;}
     const allowed=['OPENING','RECEIPTS','CLOSING','RECONCILIATION'] as const;
@@ -385,6 +408,12 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     window.addEventListener('iocl:workspace-task',handle);
     return ()=>window.removeEventListener('iocl:workspace-task',handle);
   },[receiptOnly]);
+  // Auto-hide legacy Fuel Receipts tab when viewing Dec 2026+ dates
+  useEffect(() => {
+    if (!receiptOnly && selectedDate && isIndependentCutoverDate(selectedDate) && activeTab === 'RECEIPTS') {
+      setActiveTab('OPENING');
+    }
+  }, [receiptOnly, selectedDate, activeTab]);
   const [receiptFilter,setReceiptFilter]=useState<ReceiptFilter>('PENDING');
   const [receiptSearch,setReceiptSearch]=useState('');
   const [showDipForm,setShowDipForm]=useState(false);
@@ -496,7 +525,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       if (!res.success || !res.data) {
         setErrorMsg(res.error?.message || 'Could not verify shifts.'); chooseShift(null); setShifts([]); return;
       }
-      const available = res.data.filter(s=>s.outletId===outletId);
+      const available = dedupeById(res.data.filter(s=>s.outletId===outletId), s => s.id);
       setShifts(available);
       setErrorMsg(null);
       const preferredId = preserveShiftId || selectedRef.current;
@@ -891,12 +920,16 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       });
 
       if (res.success) {
-        setSuccessMsg(`Recorded ${activeTab} stock dip successfully.`);
+        const label = activeTab === 'OPENING' ? 'Opening dip saved.' : activeTab === 'CLOSING' ? 'Closing dip saved.' : 'Tank dip saved.';
+        setSuccessMsg(label);
+        showToast(label, 'success');
         setShowDipForm(false);
         setDipForm({ tankId: '', readingType: 'OPENING', source: 'MANUAL', productDipMm: '', waterDipMm: '0.000' });
         await loadShiftData(selectedShiftId);
       } else {
-        setErrorMsg(res.error?.message || 'Failed to record tank reading');
+        const msg = res.error?.message || 'Failed to record tank reading';
+        setErrorMsg(msg);
+        showToast(msg, 'error');
       }
     } finally {
       setDipSubmitting(false);
@@ -1024,13 +1057,16 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       });
 
       if (res.success) {
-        setSuccessMsg('Reconciliation computed and saved.');
+        setSuccessMsg('Stock check updated and saved.');
+        showToast('Stock check updated and saved.', 'success');
         await loadShiftData(selectedShiftId);
         if (selectedOutletId) {
           await loadShifts(selectedOutletId, selectedShiftId);
         }
       } else {
-        setErrorMsg(res.error?.message || 'Reconciliation compute failed');
+        const msg = res.error?.message || 'Reconciliation compute failed';
+        setErrorMsg(msg);
+        showToast(msg, 'error');
       }
     } finally {
       setComputeSubmitting(false);
@@ -1047,62 +1083,102 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const deferredReceiptPending=currentShift?.deferredReceiptStatus==='PENDING'&&!dailyCalculated;
   const pendingStock=verifiedDay?.dailyStockReconciliation?.status==='PENDING'?verifiedDay.dailyStockReconciliation:null;
   const canConfirmDaily=hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ);
-  const confirmDailyStock=async()=>{
-    if(!currentShift||!selectedOutletId||!pendingStock||!canConfirmDaily||computeSubmitting)return;
-    const reviewKey=pendingStock.receiptReviewKey;
-    if(!reviewKey&&!pendingStock.canConfirmNoDelivery)return;
-    const message=reviewKey?'Confirm the reviewed independent receipt register is complete for this date; unlinked old dips are not additional deliveries.':'Confirm that NO fuel delivery occurred on this date. Check the register first.';
-    if(!window.confirm(message))return;
-    const reason=window.prompt('Enter delivery-register reference or explanation (at least 10 characters).')?.trim();
-    if(!reason||reason.length<10||reason.length>500)return;
-    setComputeSubmitting(true);setErrorMsg(null);setSuccessMsg(null);
-    try{
-      const res=await apiFetch<DailyFuelSummary>('/api/v1/outlets/'+encodeURIComponent(selectedOutletId)+'/independent-fuel-receipts/'+(reviewKey?'confirm-daily-receipts':'confirm-no-delivery'),{method:'POST',body:JSON.stringify({businessDate:currentShift.businessDate,reason,confirm:true,reviewKey})});
-      if(!res.success||res.data?.dailyStockReconciliation?.status!=='CALCULATED')throw Error(res.error?.message||'Daily stock could not be confirmed. Refresh.');
-      if(selectedRef.current===currentShift.id){setStockDay(res.data);setSuccessMsg('Daily stock reconciliation closed.');setStockRefresh(n=>n+1);}
-    }catch(e){setErrorMsg(e instanceof Error?e.message:'Daily stock confirmation failed.');}
-    finally{setComputeSubmitting(false);}
+  const confirmDailyStock = () => {
+    if (!currentShift || !selectedOutletId || !pendingStock || !canConfirmDaily || computeSubmitting) return;
+    const reviewKey = pendingStock.receiptReviewKey;
+    if (!reviewKey && !pendingStock.canConfirmNoDelivery) return;
+    setConfirmDialog({
+      title: reviewKey ? 'Confirm receipts & run stock check' : 'Confirm no fuel delivery',
+      description: reviewKey
+        ? 'Confirm that all tanker invoices for this date are verified in the Fuel Receipt & Decantation register. Unlinked older dips will not be counted as extra deliveries.'
+        : 'Confirm that NO tanker fuel delivery arrived on this date after checking the invoice register.',
+      confirmLabel: reviewKey ? 'Verify & check stock' : 'Confirm no delivery',
+      tone: 'emerald',
+      requireReason: true,
+      reasonLabel: 'Register reference or brief explanation',
+      reasonPlaceholder: reviewKey ? 'e.g. Checked all invoices in the register for this date' : 'e.g. No tanker delivery received on this date',
+      minReasonLength: 10,
+      maxReasonLength: 500,
+      onConfirm: async (reason) => {
+        setConfirmDialog(null);
+        setComputeSubmitting(true); setErrorMsg(null); setSuccessMsg(null);
+        try {
+          const res = await apiFetch<DailyFuelSummary>('/api/v1/outlets/' + encodeURIComponent(selectedOutletId) + '/independent-fuel-receipts/' + (reviewKey ? 'confirm-daily-receipts' : 'confirm-no-delivery'), { method: 'POST', body: JSON.stringify({ businessDate: currentShift.businessDate, reason, confirm: true, reviewKey }) });
+          if (!res.success || res.data?.dailyStockReconciliation?.status !== 'CALCULATED') throw Error(res.error?.message || 'Daily stock could not be confirmed. Refresh.');
+          if (selectedRef.current === currentShift.id) {
+            setStockDay(res.data);
+            setSuccessMsg('Daily stock check completed and saved.');
+            showToast('Daily stock check completed.', 'success');
+            setStockRefresh(n => n + 1);
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Daily stock confirmation failed.';
+          setErrorMsg(msg);
+          showToast(msg, 'error');
+        } finally {
+          setComputeSubmitting(false);
+        }
+      },
+    });
   };
   const dailyStockActions=independentDay&&pendingStock&&<div className="flex flex-wrap gap-2 mt-2">
-    {canConfirmDaily&&(pendingStock.receiptReviewKey||pendingStock.canConfirmNoDelivery)&&<button type="button" disabled={computeSubmitting} onClick={()=>void confirmDailyStock()} className="receipt-primary">{computeSubmitting?'Closing…':pendingStock.receiptReviewKey?'Verify receipts & close reconciliation':'Confirm no delivery & close reconciliation'}</button>}
-    <button type="button" onClick={()=>navigate('independent-fuel-receipts')} className="receipt-secondary">Review fuel receipts</button>
-    <button type="button" onClick={()=>{setStockDay(null);setStockRefresh(n=>n+1);}} className="receipt-secondary">Refresh reconciliation</button>
+    {canConfirmDaily&&(pendingStock.receiptReviewKey||pendingStock.canConfirmNoDelivery)&&<button type="button" disabled={computeSubmitting} onClick={()=>confirmDailyStock()} className="receipt-primary">{computeSubmitting?'Closing…':pendingStock.receiptReviewKey?'Verify receipts & close reconciliation':'Confirm no delivery & close reconciliation'}</button>}
+    <button type="button" onClick={()=>navigate('independent-fuel-receipts')} className="receipt-secondary">Open Fuel Receipt &amp; Decantation</button>
+    <button type="button" onClick={()=>{setStockDay(null);setStockRefresh(n=>n+1);}} className="receipt-secondary">Refresh</button>
   </div>;
   const openDayDsr=()=>{if(currentShift){remember(toWorkbenchSelection(currentShift));navigate('dsr-reports');}};
-  const approveReceiptWork=async()=>{
+  const approveReceiptWork=()=>{
     if(!currentShift||currentShift.historicalReceiptCorrection?.status==='PENDING'||!deferredReceiptPending||receiptApprovalBusy||!hasPermission(PERMISSIONS.SHIFTS_CLOSE)) return;
     if(currentShift.businessDate>='2026-12-01'&&!receipts.some(r=>r.status!=='CANCELLED')){
       setErrorMsg('Use Daily Sales Reports for date-level no-delivery confirmation after checking the independent receipt register.');return;
     }
-    if(!window.confirm(receipts.length?'Confirm all deliveries and dips have been verified. This permanently locks receipt entries and saves final stock reconciliation.':'Confirm NO fuel delivery occurred in this shift. This locks receipt entries and saves final stock reconciliation.')) return;
-    setReceiptApprovalBusy(true);setErrorMsg(null);
-    let failure:string|null=null;
-    try {
-      const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/finalize-receipts',{method:'POST',body:JSON.stringify({confirm:true})});
-      if(!res.success)failure=res.error?.message||'Receipt approval failed.';
-      else setSuccessMsg('Receipt work approved. Final stock reconciliation saved.');
-    } catch {failure='Approval outcome uncertain. Refresh and verify before retrying.';}
-    finally {
-      await loadShifts(selectedOutletId,currentShift.id);
-      await loadShiftData(currentShift.id);
-      if(failure)setErrorMsg(failure);
-      setReceiptApprovalBusy(false);
-    }
+    setConfirmDialog({
+      title: receipts.length ? 'Approve receipts & final stock' : 'Confirm no delivery & final stock',
+      description: receipts.length
+        ? 'Confirm all deliveries and tank dips have been verified. This permanently locks receipt entries and saves the final stock check.'
+        : 'Confirm NO fuel delivery occurred in this shift. This locks receipt entries and saves the final stock check.',
+      confirmLabel: receipts.length ? 'Approve & lock' : 'Confirm no delivery',
+      tone: 'emerald',
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        setReceiptApprovalBusy(true);setErrorMsg(null);
+        let failure:string|null=null;
+        try {
+          const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/finalize-receipts',{method:'POST',body:JSON.stringify({confirm:true})});
+          if(!res.success)failure=res.error?.message||'Receipt approval failed.';
+          else { setSuccessMsg('Receipt work approved. Final stock check saved.'); showToast('Final stock check saved.', 'success'); }
+        } catch {failure='Approval outcome uncertain. Refresh and verify before retrying.';}
+        finally {
+          await loadShifts(selectedOutletId,currentShift.id);
+          await loadShiftData(currentShift.id);
+          if(failure){setErrorMsg(failure);showToast(failure,'error');}
+          setReceiptApprovalBusy(false);
+        }
+      },
+    });
   };
   const history=currentShift?.historicalReceiptCorrection;
   const canAuthorize=globalAdmin&&currentShift?.status==='CLOSED'&&currentShift.historicalReceiptCorrectionAvailable&&currentShift.deferredReceiptStatus!=='PENDING'&&currentShift.deferredReceiptStatus!=='REVIEW_REQUIRED';
   const canApproveHistory=hasPermission(PERMISSIONS.SHIFTS_CLOSE)&&hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE)&&hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ);
-  const authorizeHistory=async()=>{
+  const authorizeHistory=()=>{
     if(!currentShift||!canAuthorize||historyReason.trim().length<10||historyBusy)return;
-    if(!window.confirm('Authorize receipt-only correction for '+(selectedOutlet?.name||selectedOutletId)+' · '+currentShift.businessDate+'? Daily readings and finalized finance remain locked.'))return;
-    setHistoryBusy(true);setErrorMsg(null);setHistoryImpact(null);
-    let failure:string|null=null;
-    try{
-      const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/authorize-historical-receipts',{method:'POST',body:JSON.stringify({confirm:true,outletId:selectedOutletId,businessDate:currentShift.businessDate,reason:historyReason.trim()})});
-      if(!res.success)failure=res.error?.message||'Authorization not confirmed.';
-      else{setHistoryReason('');setSuccessMsg('Historical receipt correction authorized. Enter actual missing deliveries only.');}
-    }catch{failure='Authorization outcome uncertain. Refresh before retrying.';}
-    finally{await loadShifts(selectedOutletId,currentShift.id);await loadShiftData(currentShift.id);if(failure)setErrorMsg(failure);setHistoryBusy(false);}
+    setConfirmDialog({
+      title: 'Authorize historical receipt correction',
+      description: 'Authorize receipt-only correction for ' + (selectedOutlet?.name || selectedOutletId) + ' · ' + currentShift.businessDate + '? Daily readings and finalized finance remain locked.',
+      confirmLabel: 'Authorize correction',
+      tone: 'primary',
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        setHistoryBusy(true);setErrorMsg(null);setHistoryImpact(null);
+        let failure:string|null=null;
+        try{
+          const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/authorize-historical-receipts',{method:'POST',body:JSON.stringify({confirm:true,outletId:selectedOutletId,businessDate:currentShift.businessDate,reason:historyReason.trim()})});
+          if(!res.success)failure=res.error?.message||'Authorization not confirmed.';
+          else{setHistoryReason('');setSuccessMsg('Historical receipt correction authorized. Enter actual missing deliveries only.');showToast('Historical correction authorized.', 'success');}
+        }catch{failure='Authorization outcome uncertain. Refresh before retrying.';}
+        finally{await loadShifts(selectedOutletId,currentShift.id);await loadShiftData(currentShift.id);if(failure)setErrorMsg(failure);setHistoryBusy(false);}
+      },
+    });
   };
   const previewHistory=async()=>{
     if(!currentShift||!history||historyBusy)return;
@@ -1114,35 +1190,74 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
     }catch{setErrorMsg('Impact could not be verified. Refresh and retry.');}
     finally{setHistoryBusy(false);}
   };
-  const approveHistory=async()=>{
+  const approveHistory=()=>{
     if(!currentShift||history?.status!=='PENDING'||!historyImpact||!canApproveHistory||historyBusy)return;
-    if(!window.confirm('I reviewed the revised stock and all subsequent opening/closing discrepancies. Approve only this shift’s receipt correction; later readings and finance remain unchanged?'))return;
-    setHistoryBusy(true);setErrorMsg(null);
-    let failure:string|null=null;
-    try{
-      const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/historical-receipts/approve',{method:'POST',body:JSON.stringify({confirm:true,reviewToken:historyImpact.reviewToken})});
-      if(!res.success)failure=res.error?.message||'Approval not confirmed.';
-      else setSuccessMsg('Historical receipt correction approved. Revised stock saved; subsequent records remain unchanged.');
-    }catch{failure='Approval outcome uncertain. Refresh and verify before retrying.';}
-    finally{await loadShifts(selectedOutletId,currentShift.id);await loadShiftData(currentShift.id);if(failure)setErrorMsg(failure);setHistoryBusy(false);}
+    setConfirmDialog({
+      title: 'Approve historical correction',
+      description: 'I reviewed the revised stock and all subsequent opening/closing differences. Approve only this shift’s receipt correction; later readings and finance remain unchanged.',
+      confirmLabel: 'Approve revised stock',
+      tone: 'emerald',
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        setHistoryBusy(true);setErrorMsg(null);
+        let failure:string|null=null;
+        try{
+          const res=await apiFetch('/api/v1/shifts/'+currentShift.id+'/historical-receipts/approve',{method:'POST',body:JSON.stringify({confirm:true,reviewToken:historyImpact.reviewToken})});
+          if(!res.success)failure=res.error?.message||'Approval not confirmed.';
+          else {setSuccessMsg('Historical receipt correction approved. Revised stock saved; subsequent records remain unchanged.');showToast('Revised stock approved.', 'success');}
+        }catch{failure='Approval outcome uncertain. Refresh and verify before retrying.';}
+        finally{await loadShifts(selectedOutletId,currentShift.id);await loadShiftData(currentShift.id);if(failure)setErrorMsg(failure);setHistoryBusy(false);}
+      },
+    });
   };
   const litres=(n:number|null)=>n===null?'Missing':(n/1000).toLocaleString('en-IN',{maximumFractionDigits:3})+' L';
   const workflowBusy = historyBusy || receiptApprovalBusy || loading || shiftListLoading || dipSubmitting || receiptSubmitting || computeSubmitting || manageActionBusy || showReceiptModal || !!managingReceiptId;
+  const openShiftReadings = (shift?: OperationalShift) => {
+    const target = shift || currentShift;
+    if (target) remember(toWorkbenchSelection(target));
+    navigate('daily-ops');
+  };
   const goBackToShift = () => {
     if(workflowBusy || !currentShift) return;
-    if(dipForm.productDipMm && !window.confirm('Leave the unsaved dip entry?')) return;
-    remember(toWorkbenchSelection(currentShift)); navigate('daily-ops');
+    if(dipForm.productDipMm) {
+      setConfirmDialog({
+        title: 'Discard unsaved dip?',
+        description: 'Leave the unsaved dip entry and open Shift & Readings?',
+        confirmLabel: 'Discard & open',
+        cancelLabel: 'Keep editing',
+        tone: 'danger',
+        onConfirm: () => { setConfirmDialog(null); openShiftReadings(currentShift); },
+      });
+      return;
+    }
+    openShiftReadings(currentShift);
   };
   const shiftReceiptSummary = summarizeShiftReceiptReadiness(receipts);
   const openingCoverage=tankDipCoverage(tankSnapshots,tankReadings,'OPENING');
   const closingCoverage=tankDipCoverage(tankSnapshots,tankReadings,'CLOSING');
   const visibleReceipts=filterStockReceipts(receipts,receiptFilter,receiptSearch);
-  const stageIndex=stockStageOrder.indexOf(activeTab);
-  const stageLabels:Record<StockStage,string>={OPENING:'Opening Stock',RECEIPTS:'Fuel Receipts',CLOSING:'Closing Stock',RECONCILIATION:'Reconciliation'};
+  const isDecCutoverDay = isIndependentCutoverDate(currentShift?.businessDate || selectedDate);
+  const visibleStages = getVisibleStockStages(isDecCutoverDay);
+  const visibleStageIndex = Math.max(0, visibleStages.indexOf(activeTab));
+  const stageLabels:Record<StockStage,string>={OPENING:'Opening Dip',RECEIPTS:'Fuel Receipts',CLOSING:'Closing Dip',RECONCILIATION:'Stock Check'};
   const changeStage=(next:StockStage)=>{
     if(workflowBusy)return;
     if(next!==activeTab){
-      if(dipForm.productDipMm && !window.confirm('Discard the unsaved tank reading before switching tasks?'))return;
+      if(dipForm.productDipMm) {
+        setConfirmDialog({
+          title: 'Discard unsaved reading?',
+          description: 'Discard the unsaved tank reading before switching tasks?',
+          confirmLabel: 'Discard & switch',
+          cancelLabel: 'Stay here',
+          tone: 'danger',
+          onConfirm: () => {
+            setConfirmDialog(null);
+            setDipForm({tankId:'',readingType:'OPENING',source:'MANUAL',productDipMm:'',waterDipMm:'0.000'});
+            setShowDipForm(false); setActiveTab(next);
+          },
+        });
+        return;
+      }
       setDipForm({tankId:'',readingType:'OPENING',source:'MANUAL',productDipMm:'',waterDipMm:'0.000'});
       setShowDipForm(false); setActiveTab(next);
     }
@@ -1226,7 +1341,21 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
             <select id="stock-outlet"
               value={selectedOutletId}
               disabled={workflowBusy}
-              onChange={e => {if(dipForm.productDipMm && !window.confirm('Discard the unsaved dip entry and change outlet?'))return;setSelectedOutletId(e.target.value);}}
+              onChange={e => {
+                const nextOutlet = e.target.value;
+                if (dipForm.productDipMm) {
+                  setConfirmDialog({
+                    title: 'Discard unsaved dip?',
+                    description: 'Discard the unsaved dip entry and switch retail outlet?',
+                    confirmLabel: 'Discard & switch',
+                    cancelLabel: 'Stay here',
+                    tone: 'danger',
+                    onConfirm: () => { setConfirmDialog(null); setSelectedOutletId(nextOutlet); },
+                  });
+                  return;
+                }
+                setSelectedOutletId(nextOutlet);
+              }}
               className="w-full bg-white text-[#17365D] text-sm font-semibold rounded-lg p-2.5 border border-[#D7E0EA] focus:border-orange-500 focus:outline-none disabled:opacity-60"
             >
               {outlets.map(o => <option key={o.id} value={o.id}>{o.roCode} - {o.name}</option>)}
@@ -1237,7 +1366,22 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
             <select id="stock-shift"
               value={selectedShiftId}
               disabled={workflowBusy}
-              onChange={e => { if(dipForm.productDipMm && !window.confirm('Discard the unsaved dip entry and switch shift?')) return; setErrorMsg(null); chooseShift(shifts.find(s=>s.id===e.target.value)||null); }}
+              onChange={e => {
+                const nextShiftId = e.target.value;
+                const apply = () => { setErrorMsg(null); chooseShift(shifts.find(s => s.id === nextShiftId) || null); };
+                if (dipForm.productDipMm) {
+                  setConfirmDialog({
+                    title: 'Discard unsaved dip?',
+                    description: 'Discard the unsaved dip entry and switch shift?',
+                    confirmLabel: 'Discard & switch',
+                    cancelLabel: 'Stay here',
+                    tone: 'danger',
+                    onConfirm: () => { setConfirmDialog(null); apply(); },
+                  });
+                  return;
+                }
+                apply();
+              }}
               className="w-full bg-white text-[#17365D] text-sm font-semibold rounded-lg p-2.5 border border-[#D7E0EA] focus:border-orange-500 focus:outline-none disabled:opacity-60"
             >
               {shifts.length === 0 ? <option value="">{shiftListLoading?'Loading shifts…':'No shifts available'}</option> :
@@ -1246,6 +1390,19 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                 ))}</>}
             </select>
           </div>
+          {!receiptOnly && hasPermission(PERMISSIONS.SHIFTS_READ) && (
+            <div className="flex flex-col justify-end">
+              <button
+                type="button"
+                disabled={workflowBusy}
+                onClick={goBackToShift}
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#17365D]/25 bg-white px-4 py-2 text-xs font-semibold text-[#17365D] transition-colors hover:bg-[#F1F5F9] disabled:opacity-50 whitespace-nowrap"
+              >
+                <ClipboardList size={14} aria-hidden="true" />
+                Open Shift &amp; Readings
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1302,19 +1459,34 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         </div>
       )}
 
-      {/* Operational stages are navigation, not required gates. Show their purpose at a glance. */}
+      {/* Guided 1-2-3 daily stock steps on Dec 2026+ dates; full 4 steps including legacy receipts on older shifts. */}
       {!receiptOnly&&<section aria-label="Stock operations sections" className="dc-panel stock-workflow">
         <div className="dc-section-heading">
-          <div><p className="dc-eyebrow"><span/> WORKFLOW</p><h2>Stock workflow</h2><p>Choose an applicable task for this shift. Saved progress is shown below; this is not a shift-close clearance.</p></div>
-          <span className="stock-step-counter">Current task · {stageIndex+1} of {stockStageOrder.length}</span>
+          <div>
+            <p className="dc-eyebrow"><span/> {isDecCutoverDay ? 'DAILY 1-2-3 CHECK' : 'WORKFLOW'}</p>
+            <h2>{isDecCutoverDay ? 'Daily tank stock check' : 'Stock workflow'}</h2>
+            <p>{isDecCutoverDay ? 'Enter opening dip, enter closing dip, then verify Excess or Shortage.' : 'Choose an applicable task for this shift. Saved progress is shown below.'}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {isDecCutoverDay && (
+              <button
+                type="button"
+                onClick={() => navigate('independent-fuel-receipts')}
+                className="text-xs font-semibold text-[#17365D] underline underline-offset-2 hover:text-[#C45E15]"
+              >
+                Open Fuel Receipt &amp; Decantation
+              </button>
+            )}
+            <span className="stock-step-counter">Step {visibleStageIndex + 1} of {visibleStages.length}</span>
+          </div>
         </div>
-        <div className="stock-workflow-grid">
+        <div className={`stock-workflow-grid ${isDecCutoverDay ? 'md:!grid-cols-3' : ''}`}>
         {[
-          { id: 'OPENING', label: 'Opening Stock', icon: Droplets, color:'blue', hint: 'Initial tank readings', progress:openingCoverage.label },
-          { id: 'RECEIPTS', label:'Fuel Receipts', icon: Fuel, color:'green', hint: 'Tankers & decantation', progress:dailyCalculated?'Verified daily receipts':independentDay?'Independent register':receipts.length?shiftReceiptSummary.pendingReceipts.length+' pending · '+receipts.length+' total':'No receipts recorded' },
-          { id: 'CLOSING', label: 'Closing Stock', icon: Droplets, color:'cyan', hint: 'Final tank readings', progress:closingCoverage.label },
-          { id: 'RECONCILIATION', label: 'Reconciliation', icon: Calculator, color:'indigo', hint: 'Stock comparison', progress:dailyCalculated?'Daily stock reconciled':independentDay?(dailyState==='PENDING'?'Daily stock pending':'Check DSR'):deferredReceiptPending?'Pending receipt approval':stockReconciliationLabel(reconciliation,reconciliationAvailable) },
-        ].map((tab,index) => {
+          { id: 'OPENING', label: 'Opening Dip', icon: Droplets, color:'blue', hint: 'Starting fuel height in each tank', progress: openingCoverage.label },
+          { id: 'RECEIPTS', label:'Fuel Receipts', icon: Fuel, color:'green', hint: 'Tankers & decantation', progress: dailyCalculated?'Verified daily receipts':independentDay?'Independent register':receipts.length?shiftReceiptSummary.pendingReceipts.length+' pending · '+receipts.length+' total':'No receipts recorded' },
+          { id: 'CLOSING', label: 'Closing Dip', icon: Droplets, color:'cyan', hint: 'Ending fuel height in each tank', progress: closingCoverage.label },
+          { id: 'RECONCILIATION', label: 'Stock Check', icon: Calculator, color:'indigo', hint: 'Expected vs actual — Excess or Shortage', progress: formatPlainStockCheckProgress(dailyCalculated?.tanks ?? null, reconciliation, reconciliationAvailable) },
+        ].filter(tab => visibleStages.includes(tab.id as StockStage)).map((tab,index) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
@@ -1324,7 +1496,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
               <div className="stock-tile-top"><span className="dc-card-icon"><Icon size={19} aria-hidden="true"/></span><span className="stock-tile-number">{String(index+1).padStart(2,'0')}</span></div>
               <strong>{tab.label}</strong>
               <small>{tab.hint}</small>
-              <span className="stock-tile-progress">{loading?'Loading…':currentShift?tab.progress:'Select shift'}<ChevronRight size={14} aria-hidden="true"/></span>
+              <span className="stock-tile-progress tabular-nums">{loading?'Loading…':currentShift?tab.progress:'Select shift'}<ChevronRight size={14} aria-hidden="true"/></span>
             </button>
           );
         })}
@@ -1332,7 +1504,19 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       </section>}
 
       {/* Read-only record counts from the currently selected operational shift. */}
-      {!currentShift && <p role="status" className="dc-panel stock-empty"><ClipboardList size={22} aria-hidden="true"/><span>{loading||shiftListLoading?'Loading the selected shift…':shifts.length===0?'No shifts recorded for this outlet. Open a shift in Shift & Readings to enter stock or fuel receipts.':'Select a verified shift to view saved stock and receipts.'}</span></p>}
+      {!currentShift && (
+        <div role="status" className="dc-panel stock-empty flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ClipboardList size={20} aria-hidden="true"/>
+            <span>{loading||shiftListLoading?'Loading the selected shift…':shifts.length===0?'No shift is open for this pump yet. Open a shift in Shift & Readings to record tank dips.':'Select a verified shift above to view tank dips and stock check.'}</span>
+          </div>
+          {!loading && !shiftListLoading && hasPermission(PERMISSIONS.SHIFTS_READ) && (
+            <button type="button" onClick={() => navigate('daily-ops')} className="min-h-[40px] rounded-lg bg-[#C45E15] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#a94f10] whitespace-nowrap">
+              Open Shift &amp; Readings
+            </button>
+          )}
+        </div>
+      )}
       {currentShift && <section aria-label="Shift stock snapshot" className="dc-panel stock-overview">
         <div className="dc-section-heading">
           <div><h2>{receiptOnly?'Receipt overview':'Shift stock overview'}</h2><p>Current records for the selected shift — no sample data</p></div>
@@ -1357,78 +1541,130 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       {currentShift && (activeTab === 'OPENING' || activeTab === 'CLOSING') && (
         <div className="stock-task-content space-y-4">
           {/* Record Dip Form */}
-          {currentShift.status==='OPEN' && hasPermission(PERMISSIONS.TANK_STOCK_WRITE) && !showDipForm && <div className="dc-panel stock-form-launch flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-slate-600">Select a tank to record a reading, or use the shared Shift &amp; Readings workbench.</p><button type="button" disabled={workflowBusy} onClick={()=>startDip()} className="rounded-lg bg-[#17365D] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">+ Record {activeTab==='OPENING'?'opening':'closing'} dip</button></div>}
+          {currentShift.status==='OPEN' && hasPermission(PERMISSIONS.TANK_STOCK_WRITE) && !showDipForm && (
+            <div className="dc-panel stock-form-launch flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-slate-600">Record {activeTab === 'OPENING' ? 'opening' : 'closing'} tank dips right here, or batch-enter them with nozzle meters in Shift &amp; Readings.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {hasPermission(PERMISSIONS.SHIFTS_READ) && (
+                  <button type="button" disabled={workflowBusy} onClick={() => openShiftReadings(currentShift)} className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17365D] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap">
+                    Enter dips in Shift &amp; Readings
+                  </button>
+                )}
+                <button type="button" disabled={workflowBusy} onClick={() => startDip()} className="min-h-[40px] rounded-lg bg-[#C45E15] px-4 py-2 text-xs font-semibold text-white hover:bg-[#a94f10] disabled:opacity-50 whitespace-nowrap">
+                  + Record {activeTab === 'OPENING' ? 'opening' : 'closing'} dip
+                </button>
+              </div>
+            </div>
+          )}
           {currentShift?.status === 'OPEN' && hasPermission(PERMISSIONS.TANK_STOCK_WRITE) && showDipForm && (
             <form onSubmit={handleRecordDip} className="dc-panel stock-dip-form bg-white p-4 md:p-5 rounded-xl border border-[#E2E8F0] space-y-4">
-              <h3 className="text-sm font-bold text-[#17365D] uppercase tracking-wider flex items-center gap-2">
-                <Droplets className="w-4 h-4 text-orange-500" />
-                Record {activeTab} Dip Reading
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#17365D] flex items-center gap-2">
+                  <Droplets className="w-4 h-4 text-[#C45E15]" aria-hidden="true" />
+                  Record {activeTab === 'OPENING' ? 'Opening' : 'Closing'} Dip Reading
+                </h3>
+                {(() => {
+                  const selTank = tankSnapshots.find(t => t.tankId === dipForm.tankId);
+                  return selTank?.capacityLitresStr ? (
+                    <span className="text-xs text-slate-500 tabular-nums">Tank #{selTank.tankNumber} capacity · {selTank.capacityLitresStr} L</span>
+                  ) : null;
+                })()}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#64748B] uppercase mb-1">Tank</label>
+                  <label htmlFor="dip-tank-select" className="block text-xs font-semibold text-slate-700 mb-1">Tank</label>
                   <select
+                    id="dip-tank-select"
                     value={dipForm.tankId}
                     onChange={e => setDipForm({ ...dipForm, tankId: e.target.value })}
                     required
-                    className="w-full bg-[#F1F5F9] text-[#17365D] text-xs font-semibold rounded-lg p-2.5 border border-[#D7E0EA] focus:border-orange-500 focus:outline-none"
+                    className="w-full min-h-[42px] bg-white text-[#17365D] text-sm font-semibold rounded-lg px-3 py-2 border border-slate-300 focus:border-[#17365D] focus:outline-none"
                   >
                     <option value="">Select Tank</option>
                     {tankSnapshots.map(t => (
                       <option key={t.tankId} value={t.tankId}>
-                        Tank #{t.tankNumber} ({t.productCode})
+                        Tank #{t.tankNumber} ({t.productCode}){t.capacityLitresStr ? ` · ${t.capacityLitresStr} L` : ''}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-[#64748B] uppercase mb-1">Source</label>
+                  <label htmlFor="dip-source-select" className="block text-xs font-semibold text-slate-700 mb-1">Source</label>
                   <select
+                    id="dip-source-select"
                     value={dipForm.source}
-                    onChange={e => setDipForm({ ...dipForm, source: e.target.value as any })}
-                    className="w-full bg-[#F1F5F9] text-[#17365D] text-xs font-semibold rounded-lg p-2.5 border border-[#D7E0EA] focus:border-orange-500 focus:outline-none"
+                    onChange={e => setDipForm({ ...dipForm, source: e.target.value as 'MANUAL' | 'ATG' })}
+                    className="w-full min-h-[42px] bg-white text-[#17365D] text-sm font-semibold rounded-lg px-3 py-2 border border-slate-300 focus:border-[#17365D] focus:outline-none"
                   >
-                    <option value="MANUAL">MANUAL DIP</option>
-                    <option value="ATG">AUTOMATIC TANK GAUGE (ATG)</option>
+                    <option value="MANUAL">Manual dip rod</option>
+                    <option value="ATG">Automatic tank gauge (ATG)</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-[#64748B] uppercase mb-1">Product Dip (mm)</label>
+                  <label htmlFor="dip-product-input" className="block text-xs font-semibold text-slate-700 mb-1">Fuel Dip (mm)</label>
                   <input
+                    id="dip-product-input"
                     type="text"
                     inputMode="decimal"
                     placeholder="e.g. 1250.000"
                     value={dipForm.productDipMm}
                     onChange={e => setDipForm({ ...dipForm, productDipMm: e.target.value })}
                     required
-                    className="w-full bg-[#F1F5F9] text-[#17365D] text-xs font-semibold rounded-lg p-2.5 border border-[#D7E0EA] focus:border-orange-500 focus:outline-none font-mono"
+                    className="w-full min-h-[42px] bg-white text-[#17365D] text-sm font-semibold rounded-lg px-3 py-2 border border-slate-300 focus:border-[#17365D] focus:outline-none font-mono tabular-nums"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-[#64748B] uppercase mb-1">Water Dip (mm)</label>
+                  <label htmlFor="dip-water-input" className="block text-xs font-semibold text-slate-700 mb-1">Water Dip (mm)</label>
                   <input
+                    id="dip-water-input"
                     type="text"
                     inputMode="decimal"
-                    placeholder="e.g. 0.000"
+                    placeholder="0.000"
                     value={dipForm.waterDipMm}
                     onChange={e => setDipForm({ ...dipForm, waterDipMm: e.target.value })}
-                    className="w-full bg-[#F1F5F9] text-[#17365D] text-xs font-semibold rounded-lg p-2.5 border border-[#D7E0EA] focus:border-orange-500 focus:outline-none font-mono"
+                    className="w-full min-h-[42px] bg-white text-[#17365D] text-sm font-semibold rounded-lg px-3 py-2 border border-slate-300 focus:border-[#17365D] focus:outline-none font-mono tabular-nums"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3">
-                <button type="button" disabled={dipSubmitting} onClick={()=>{if(dipForm.productDipMm&&!window.confirm('Discard unsaved dip reading?'))return;setDipForm({tankId:'',readingType:'OPENING',source:'MANUAL',productDipMm:'',waterDipMm:'0.000'});setShowDipForm(false);}} className="text-sm text-slate-600 underline">Cancel</button>
+              <p className="text-xs text-slate-500">Check the water paste line before saving — keep water dip at 0.000 only if zero water was confirmed. Fuel volume is calculated automatically from the saved tank chart.</p>
+
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <button
+                  type="button"
+                  disabled={dipSubmitting}
+                  onClick={() => {
+                    const reset = () => {
+                      setDipForm({ tankId: '', readingType: 'OPENING', source: 'MANUAL', productDipMm: '', waterDipMm: '0.000' });
+                      setShowDipForm(false);
+                    };
+                    if (dipForm.productDipMm) {
+                      setConfirmDialog({
+                        title: 'Discard unsaved dip?',
+                        description: 'Discard unsaved dip reading?',
+                        confirmLabel: 'Discard',
+                        cancelLabel: 'Keep editing',
+                        tone: 'danger',
+                        onConfirm: () => { setConfirmDialog(null); reset(); },
+                      });
+                      return;
+                    }
+                    reset();
+                  }}
+                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
                 <button
                   type="submit"
                   disabled={dipSubmitting || loading}
-                  className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-lg transition-colors shadow-lg shadow-orange-500/20 disabled:opacity-50"
+                  className="min-h-[40px] px-4 py-2 bg-[#C45E15] hover:bg-[#a94f10] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-50"
                 >
-                  {dipSubmitting ? 'Saving...' : `Save ${activeTab} Reading`}
+                  {dipSubmitting ? 'Saving...' : `Save ${activeTab === 'OPENING' ? 'Opening' : 'Closing'} Dip`}
                 </button>
               </div>
             </form>
@@ -1439,42 +1675,68 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
             <div className="dc-detail-heading flex flex-wrap items-center justify-between gap-3">
               <div className="dc-detail-title">
                 <span className="dc-detail-icon" data-color={activeTab==='OPENING'?'blue':'cyan'}><Droplets size={20} aria-hidden="true"/></span>
-                <div><h2>{activeTab==='OPENING'?'Opening':'Closing'} Tank Stock Dips</h2><p>Saved tank dip readings and calibrated product stock.</p></div>
+                <div><h2>{activeTab==='OPENING'?'Opening Tank Dips':'Closing Tank Dips'}</h2><p>Saved height measurements and calculated fuel stock for each tank.</p></div>
               </div>
-              <span className="stock-count-pill">{activeTab==='OPENING'?openingCoverage.label:closingCoverage.label}</span>
+              <span className="text-xs font-semibold text-slate-600 tabular-nums">{activeTab==='OPENING'?openingCoverage.label:closingCoverage.label}</span>
             </div>
 
             <div className="stock-table-scroll overflow-x-auto" role="region" aria-label="Scrollable stock table" tabIndex={0}>
               <table className="stock-data-table w-full text-left text-xs text-[#475569]">
-                <thead className="bg-[#F1F5F9] text-[10px] text-[#64748B] uppercase font-mono tracking-wider">
+                <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B] border-b border-slate-200">
                   <tr>
-                    <th className="p-3">Tank #</th>
-                    <th className="p-3">Product</th>
+                    <th className="p-3">Tank</th>
+                    <th className="p-3">Fuel</th>
+                    <th className="p-3 text-right">Dip (mm)</th>
+                    <th className="p-3 text-right">Water (mm)</th>
+                    <th className="p-3 text-right">Fuel Volume (L)</th>
                     <th className="p-3">Source</th>
-                    <th className="p-3">Product Dip (mm)</th>
-                    <th className="p-3">Water Dip (mm)</th>
-                    <th className="p-3 text-right">Gross Vol (L)</th>
-                    <th className="p-3 text-right">Water Vol (L)</th>
-                    <th className="p-3 text-right">Net Product Stock (L)</th>
-                    <th className="p-3">Reading status</th>
+                    <th className="p-3">Time</th>
+                    <th className="p-3 text-right">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 font-mono">
+                <tbody className="divide-y divide-slate-200">
                   {tankSnapshots.map(ts => {
                     const reading = tankReadings.find(r => r.tankId === ts.tankId && r.readingType === activeTab);
                     return (
-                      <tr key={ts.tankId} className="hover:bg-[#F1F5F9]">
-                        <td className="p-3 font-bold text-[#17365D]">Tank #{ts.tankNumber}</td>
-                        <td className="p-3"><span className="dc-detail-product">{ts.productCode}</span><span className="stock-product-name">{ts.productName}</span></td>
-                        <td className="p-3 text-[#64748B]">{reading ? <span className="stock-source">{reading.source}</span> : '-'}</td>
-                        <td className="p-3 text-[#334155]">{reading ? reading.productDipMmStr : '-'}</td>
-                        <td className="p-3 text-[#334155]">{reading ? reading.waterDipMmStr : '-'}</td>
-                        <td className="p-3 text-right text-[#475569]">{reading ? reading.grossObservedVolumeStr : '-'}</td>
-                        <td className="p-3 text-right text-[#64748B]">{reading ? reading.waterVolumeStr : '-'}</td>
-                        <td className="p-3 text-right font-bold stock-net">
-                          {reading ? `${reading.netProductVolumeStr} L` : <span className="text-red-700 font-normal">MISSING</span>}
+                      <tr key={ts.tankId} className="hover:bg-[#F8FAFC]">
+                        <td className="p-3 font-semibold text-[#17365D] tabular-nums">Tank #{ts.tankNumber}</td>
+                        <td className="p-3"><span className="font-semibold text-[#172B4D]">{ts.productCode}</span>{ts.productName ? <span className="ml-1.5 text-slate-500">{ts.productName}</span> : null}</td>
+                        <td className="p-3 text-right font-mono tabular-nums text-slate-800">{reading ? reading.productDipMmStr : '—'}</td>
+                        <td className="p-3 text-right font-mono tabular-nums text-slate-600">{reading ? reading.waterDipMmStr : '—'}</td>
+                        <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">
+                          {reading ? `${reading.netProductVolumeStr} L` : <span className="text-red-700 font-normal font-sans">Missing</span>}
                         </td>
-                        <td className="p-3">{reading?<span className="stock-status" data-tone="success"><CheckCircle2 size={13}/> Recorded</span>:currentShift.status==='OPEN'&&hasPermission(PERMISSIONS.TANK_STOCK_WRITE)?<button type="button" disabled={workflowBusy} onClick={()=>{if(dipForm.productDipMm&&!window.confirm('Discard unsaved dip reading?'))return;startDip(ts.tankId);}} className="font-semibold text-[#17365D] underline">Record dip</button>:<span className="stock-status" data-tone="neutral">Not recorded</span>}</td>
+                        <td className="p-3 text-slate-600">{reading ? (reading.source === 'ATG' ? 'ATG' : 'Manual') : '—'}</td>
+                        <td className="p-3 text-slate-500 tabular-nums">{reading?.recordedAt ? new Date(reading.recordedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                        <td className="p-3 text-right">
+                          {reading ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700"><CheckCircle2 size={14} aria-hidden="true"/> Saved</span>
+                          ) : currentShift.status === 'OPEN' && hasPermission(PERMISSIONS.TANK_STOCK_WRITE) ? (
+                            <button
+                              type="button"
+                              disabled={workflowBusy}
+                              onClick={() => {
+                                if (dipForm.productDipMm) {
+                                  setConfirmDialog({
+                                    title: 'Discard unsaved dip?',
+                                    description: 'Discard unsaved dip reading and start a new tank reading?',
+                                    confirmLabel: 'Discard',
+                                    cancelLabel: 'Keep editing',
+                                    tone: 'danger',
+                                    onConfirm: () => { setConfirmDialog(null); startDip(ts.tankId); },
+                                  });
+                                  return;
+                                }
+                                startDip(ts.tankId);
+                              }}
+                              className="text-xs font-semibold text-[#C45E15] underline underline-offset-2 hover:text-[#17365D]"
+                            >
+                              Record dip
+                            </button>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-500">Not recorded</span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -1719,15 +1981,15 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                               <td className="p-2.5 text-right">{l.temperatureStr ? `${l.temperatureStr}°C` : '-'}</td>
                               <td className="p-2.5">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                                     l.qualityStatus === 'PASS'
-                                      ? 'bg-emerald-500/20 text-emerald-700'
+                                      ? 'bg-emerald-500/15 text-emerald-800'
                                       : l.qualityStatus === 'OUT_OF_TOLERANCE'
-                                      ? 'bg-red-500/20 text-red-700'
+                                      ? 'bg-red-500/15 text-red-800'
                                       : 'bg-[#E8EEF5] text-[#475569]'
                                   }`}
                                 >
-                                  {l.qualityStatus}
+                                  {formatQualityStatusLabel(l.qualityStatus)}
                                 </span>
                               </td>
                             </tr>
@@ -1744,84 +2006,64 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         </div>
       )}
 
-      {/* Tab Content: RECONCILIATION */}
-      {currentShift && activeTab === 'RECONCILIATION' && (
-        <div className="stock-task-content space-y-4">
-          {independentDay&&<div className="dc-panel p-4 space-y-3"><h2 className="font-bold">Daily stock reconciliation · {currentShift.businessDate}</h2><p className="text-sm">{dailyCalculated?'DAILY STOCK RECONCILED · '+dailyCalculated.basis.replaceAll('_',' '):dailyReason}</p>{dailyCalculated&&<div className="overflow-x-auto"><table className="stock-data-table w-full text-left text-xs"><thead><tr>{['Tank','Product','Opening','Receipts','Net sales','Book close','Physical close','Gain / loss'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{dailyCalculated.tanks.map(t=><tr key={t.tankId}>{['Tank '+t.tankNumber,verifiedDay?.byProduct.find(p=>p.productId===t.productId)?.productCode||t.productId,...[t.openingMilliunits,t.receiptsMilliunits,t.netSalesMilliunits,t.bookClosingMilliunits,t.physicalClosingMilliunits,t.varianceMilliunits].map(n=>formatMilliunits(n))].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>}<p className="text-xs text-slate-600">Business-date totals, not a separate shift ledger. Original shift reconciliation below remains historical.</p>{hasPermission(PERMISSIONS.REPORTS_READ)&&<button type="button" onClick={openDayDsr} className="font-semibold underline text-sm">Open day DSR</button>}{dailyStockActions}</div>}
-          {!independentDay&&deferredReceiptPending && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">Provisional stock only. Receipt work is pending. Final stock is recalculated during receipt approval.</div>}
+      {/* Tab Content: RECONCILIATION (Stock Check) */}
+      {currentShift && activeTab === 'RECONCILIATION' && (() => {
+        const dailyTotals = dailyCalculated ? summarizeDailyTanks(dailyCalculated.tanks) : null;
+        const shiftTotals = summarizeShiftReconciliation(reconciliation);
+        const primaryTotals = independentDay && dailyTotals ? dailyTotals : shiftTotals;
+        const primaryVariance = primaryTotals ? formatVarianceDisplay(primaryTotals.varianceMilliunits) : null;
+        const varianceTextClass = (tone: 'success' | 'error' | 'warning' | 'neutral') =>
+          tone === 'error' ? 'text-red-700' : tone === 'warning' ? 'text-amber-700' : tone === 'success' ? 'text-emerald-700' : 'text-slate-600';
 
-          <div className="dc-panel stock-task-header flex flex-wrap justify-between items-center gap-4">
-            <div className="dc-detail-title">
-              <span className="dc-detail-icon" data-color="indigo"><Calculator size={20} aria-hidden="true"/></span>
-              <div><h2>{independentDay?'Original shift stock records':'Shift Stock Reconciliation'}</h2><p>Theoretical Closing = Opening + Completed Receipts - Sales</p></div>
-            </div>
-
-            {currentShift?.status === 'OPEN' && hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ) && (
-              <button
-                disabled={workflowBusy}
-                onClick={handleComputeReconciliation}
-                className="px-3.5 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-lg transition-colors shadow-lg shadow-orange-500/20 flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <Calculator className="w-4 h-4" />
-                {computeSubmitting ? 'Computing...' : 'Compute Reconciliation'}
-              </button>
-            )}
-          </div>
-
-          {!reconciliation ? (
-            <div className="p-8 text-center bg-white rounded-xl border border-[#E2E8F0] text-[#64748B] text-xs font-mono">
-              {independentDay?'Original shift stock record not saved or unavailable. Use daily stock reconciliation above.':reconciliationAvailable?'No reconciliation report available yet. Enter Opening/Closing dips and click Compute.':'Stock reconciliation is unavailable. Refresh or check access before relying on this view.'}
+        const renderShiftTables = () => (
+          !reconciliation ? (
+            <div className="p-8 text-center bg-white rounded-xl border border-[#E2E8F0] text-slate-600 text-sm">
+              {independentDay
+                ? 'No separate shift-level stock check saved for this shift. Use the Daily Stock Check above.'
+                : reconciliationAvailable
+                ? 'No stock check saved yet. Enter Opening and Closing dips, then click Check Stock Now.'
+                : 'Stock check is unavailable right now. Refresh or check access before relying on this view.'}
             </div>
           ) : (
-            <div className="stock-task-content space-y-4">
+            <div className="space-y-4">
               {/* By Tank Table */}
               <div className="dc-detail-panel stock-data-panel bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                <div className="dc-detail-heading"><div className="dc-detail-title"><span className="dc-detail-icon" data-color="blue"><Layers size={19} aria-hidden="true"/></span><div><h2>Tank-Level Reconciliation</h2><p>Recorded stock movement and variance for each tank.</p></div></div></div>
+                <div className="dc-detail-heading">
+                  <div className="dc-detail-title">
+                    <span className="dc-detail-icon" data-color="blue"><Layers size={19} aria-hidden="true"/></span>
+                    <div><h2>Tank-by-Tank Check</h2><p>Expected stock compared against actual closing dip for each tank.</p></div>
+                  </div>
+                </div>
                 <div className="stock-table-scroll overflow-x-auto" role="region" aria-label="Scrollable stock table" tabIndex={0}>
-                  <table className="stock-data-table w-full text-left text-xs text-[#475569] font-mono">
-                    <thead className="bg-[#F1F5F9] text-[10px] text-[#64748B] uppercase">
+                  <table className="stock-data-table w-full text-left text-xs text-[#475569]">
+                    <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B] border-b border-slate-200">
                       <tr>
-                        <th className="p-3">Tank #</th>
-                        <th className="p-3">Product</th>
-                        <th className="p-3 text-right">Opening Stock</th>
-                        <th className="p-3 text-right">+ Receipts</th>
-                        <th className="p-3 text-right">- Meter Sales</th>
-                        <th className="p-3 text-right">= Theoretical</th>
-                        <th className="p-3 text-right">Physical Closing</th>
-                        <th className="p-3 text-right">Variance</th>
-                        <th className="p-3 text-center">Status</th>
+                        <th className="p-3">Tank</th>
+                        <th className="p-3">Fuel</th>
+                        <th className="p-3 text-right">Opening</th>
+                        <th className="p-3 text-right">Received</th>
+                        <th className="p-3 text-right">Sold</th>
+                        <th className="p-3 text-right">Expected</th>
+                        <th className="p-3 text-right">Actual Dip</th>
+                        <th className="p-3 text-right">Difference</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {reconciliation.byTank.map(t => (
-                        <tr key={t.tankId} className="hover:bg-[#F1F5F9]/30">
-                          <td className="p-3 font-bold text-[#17365D]">Tank #{t.tankNumber}</td>
-                          <td className="p-3"><span className="dc-detail-product">{t.productCode}</span></td>
-                          <td className="p-3 text-right">{t.openingStockStr ?? '-'} L</td>
-                          <td className="p-3 text-right text-emerald-700">+{t.receiptQuantityStr} L</td>
-                          <td className="p-3 text-right text-amber-700">-{t.salesQuantityStr} L</td>
-                          <td className="p-3 text-right font-bold text-[#334155]">{t.theoreticalClosingStockStr ?? '-'} L</td>
-                          <td className="p-3 text-right font-bold text-[#17365D]">{t.physicalClosingStockStr ?? '-'} L</td>
-                          <td className="p-3 text-right font-bold"><span className="stock-variance" data-tone={t.varianceStatus==='GAIN'?'success':t.varianceStatus==='LOSS'?'error':'neutral'}>{t.varianceStr ?? '-'} L</span></td>
-                          <td className="p-3 text-center">
-                            {t.varianceStatus ? (
-                              <span
-                                className={`stock-status px-2 py-0.5 rounded text-[10px] font-black ${
-                                  t.varianceStatus === 'BALANCED'
-                                    ? 'bg-[#E8EEF5] text-[#475569]'
-                                    : t.varianceStatus === 'GAIN'
-                                    ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/30'
-                                    : 'bg-red-500/20 text-red-700 border border-red-500/30'
-                                }`}
-                              >
-                                {t.varianceStatus}
-                              </span>
-                            ) : (
-                              '-'
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {reconciliation.byTank.map(t => {
+                        const v = formatVarianceFromString(t.varianceStr, t.varianceStatus);
+                        return (
+                          <tr key={t.tankId} className="hover:bg-[#F8FAFC]">
+                            <td className="p-3 font-semibold text-[#17365D] tabular-nums">Tank #{t.tankNumber}</td>
+                            <td className="p-3 font-semibold text-[#172B4D]">{t.productCode}</td>
+                            <td className="p-3 text-right font-mono tabular-nums">{t.openingStockStr ?? '—'} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums text-emerald-700">+{t.receiptQuantityStr} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{t.salesQuantityStr} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{t.theoreticalClosingStockStr ?? '—'} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{t.physicalClosingStockStr ?? '—'} L</td>
+                            <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1829,60 +2071,267 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
 
               {/* By Product Summary */}
               <div className="dc-detail-panel stock-data-panel bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                <div className="dc-detail-heading"><div className="dc-detail-title"><span className="dc-detail-icon" data-color="purple"><Calculator size={19} aria-hidden="true"/></span><div><h2>Product-Level Reconciliation Summary</h2><p>Product totals from the saved stock reconciliation.</p></div></div></div>
+                <div className="dc-detail-heading">
+                  <div className="dc-detail-title">
+                    <span className="dc-detail-icon" data-color="purple"><Calculator size={19} aria-hidden="true"/></span>
+                    <div><h2>Fuel-Wise Totals</h2><p>Combined totals grouped by fuel type.</p></div>
+                  </div>
+                </div>
                 <div className="stock-table-scroll overflow-x-auto" role="region" aria-label="Scrollable stock table" tabIndex={0}>
-                  <table className="stock-data-table w-full text-left text-xs text-[#475569] font-mono">
-                    <thead className="bg-[#F1F5F9] text-[10px] text-[#64748B] uppercase">
+                  <table className="stock-data-table w-full text-left text-xs text-[#475569]">
+                    <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B] border-b border-slate-200">
                       <tr>
-                        <th className="p-3">Product</th>
-                        <th className="p-3 text-right">Opening Total</th>
-                        <th className="p-3 text-right">Receipts Total</th>
-                        <th className="p-3 text-right">Sales Total</th>
-                        <th className="p-3 text-right">Theoretical</th>
-                        <th className="p-3 text-right">Physical Total</th>
-                        <th className="p-3 text-right">Total Variance</th>
-                        <th className="p-3 text-center">Status</th>
+                        <th className="p-3">Fuel</th>
+                        <th className="p-3 text-right">Opening</th>
+                        <th className="p-3 text-right">Received</th>
+                        <th className="p-3 text-right">Sold</th>
+                        <th className="p-3 text-right">Expected</th>
+                        <th className="p-3 text-right">Actual Dip</th>
+                        <th className="p-3 text-right">Difference</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {reconciliation.byProduct.map(p => (
-                        <tr key={p.productId} className="hover:bg-[#F1F5F9]/30">
-                          <td className="p-3 font-bold text-[#17365D]"><span className="dc-detail-product">{p.productCode}</span><span className="stock-product-name">{p.productName}</span></td>
-                          <td className="p-3 text-right">{p.openingStockStr ?? '-'} L</td>
-                          <td className="p-3 text-right text-emerald-700">+{p.receiptQuantityStr} L</td>
-                          <td className="p-3 text-right text-amber-700">-{p.salesQuantityStr} L</td>
-                          <td className="p-3 text-right font-bold text-[#334155]">{p.theoreticalClosingStockStr ?? '-'} L</td>
-                          <td className="p-3 text-right font-bold text-[#17365D]">{p.physicalClosingStockStr ?? '-'} L</td>
-                          <td className="p-3 text-right font-bold"><span className="stock-variance" data-tone={p.varianceStatus==='GAIN'?'success':p.varianceStatus==='LOSS'?'error':'neutral'}>{p.varianceStr ?? '-'} L</span></td>
-                          <td className="p-3 text-center">
-                            {p.varianceStatus ? (
-                              <span
-                                className={`stock-status px-2 py-0.5 rounded text-[10px] font-black ${
-                                  p.varianceStatus === 'BALANCED'
-                                    ? 'bg-[#E8EEF5] text-[#475569]'
-                                    : p.varianceStatus === 'GAIN'
-                                    ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/30'
-                                    : 'bg-red-500/20 text-red-700 border border-red-500/30'
-                                }`}
-                              >
-                                {p.varianceStatus}
-                              </span>
-                            ) : (
-                              '-'
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {reconciliation.byProduct.map(p => {
+                        const v = formatVarianceFromString(p.varianceStr, p.varianceStatus);
+                        return (
+                          <tr key={p.productId} className="hover:bg-[#F8FAFC]">
+                            <td className="p-3 font-semibold text-[#172B4D]">{p.productCode}{p.productName ? <span className="ml-1.5 font-normal text-slate-500">{p.productName}</span> : null}</td>
+                            <td className="p-3 text-right font-mono tabular-nums">{p.openingStockStr ?? '—'} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums text-emerald-700">+{p.receiptQuantityStr} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{p.salesQuantityStr} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{p.theoreticalClosingStockStr ?? '—'} L</td>
+                            <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{p.physicalClosingStockStr ?? '—'} L</td>
+                            <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               </div>
             </div>
-          )}
+          )
+        );
+
+        return (
+          <div className="stock-task-content space-y-4">
+            {/* Plain-English Formula Strip */}
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+                <span className="font-semibold text-[#17365D]">How it works:</span>
+                <span>Opening Stock</span>
+                <span aria-hidden="true">+</span>
+                <span>Tanker Received</span>
+                <span aria-hidden="true">−</span>
+                <span>Meter Sales</span>
+                <span aria-hidden="true">=</span>
+                <span className="text-slate-900 font-semibold">Expected Stock</span>
+                <span className="text-slate-400">vs</span>
+                <span className="text-slate-900 font-semibold">Actual Dip</span>
+                <span aria-hidden="true">→</span>
+                <span className="text-emerald-700 font-semibold">Excess</span>
+                <span className="text-slate-400">/</span>
+                <span className="text-red-700 font-semibold">Shortage</span>
+              </div>
+              {currentShift?.status === 'OPEN' && hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ) && !independentDay && (
+                <button
+                  type="button"
+                  disabled={workflowBusy}
+                  onClick={handleComputeReconciliation}
+                  className="min-h-[40px] px-4 py-2 bg-[#C45E15] hover:bg-[#a94f10] text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Calculator className="w-4 h-4" aria-hidden="true" />
+                  {computeSubmitting ? 'Checking...' : 'Check Stock Now'}
+                </button>
+              )}
+            </div>
+
+            {/* 4-Figure Summary Strip */}
+            {primaryTotals && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Stock check summary">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+                  <p className="text-xs font-medium text-slate-500">Total Opening</p>
+                  <p className="mt-1 text-lg font-bold text-[#17365D] tabular-nums">{formatLitresClean(primaryTotals.openingMilliunits)}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+                  <p className="text-xs font-medium text-slate-500">Total Received</p>
+                  <p className="mt-1 text-lg font-bold text-emerald-700 tabular-nums">+{formatLitresClean(primaryTotals.receivedMilliunits)}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+                  <p className="text-xs font-medium text-slate-500">Total Sales</p>
+                  <p className="mt-1 text-lg font-bold text-slate-800 tabular-nums">−{formatLitresClean(primaryTotals.salesMilliunits)}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+                  <p className="text-xs font-medium text-slate-500">Overall Difference</p>
+                  <p className={`mt-1 text-lg font-bold tabular-nums ${primaryVariance ? varianceTextClass(primaryVariance.tone) : 'text-slate-600'}`}>
+                    {primaryVariance ? primaryVariance.label : 'Dip missing'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Primary Daily Stock Check on Dec 2026+ dates */}
+            {independentDay && (
+              <div className="dc-panel p-4 md:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-[#17365D]">Daily Stock Check · {currentShift.businessDate}</h2>
+                    <p className="mt-0.5 text-sm text-slate-600">
+                      {dailyCalculated ? formatDailyStockBasisLabel(dailyCalculated.basis) : dailyReason}
+                    </p>
+                  </div>
+                  {hasPermission(PERMISSIONS.REPORTS_READ) && (
+                    <button type="button" onClick={openDayDsr} className="text-xs font-semibold text-[#17365D] underline underline-offset-2 hover:text-[#C45E15]">
+                      Open day DSR
+                    </button>
+                  )}
+                </div>
+
+                {dailyCalculated && (
+                  <div className="stock-table-scroll overflow-x-auto rounded-lg border border-slate-200" role="region" aria-label="Daily stock check table" tabIndex={0}>
+                    <table className="stock-data-table w-full text-left text-xs text-[#475569]">
+                      <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B] border-b border-slate-200">
+                        <tr>
+                          <th className="p-3">Tank</th>
+                          <th className="p-3">Fuel</th>
+                          <th className="p-3 text-right">Opening</th>
+                          <th className="p-3 text-right">Received</th>
+                          <th className="p-3 text-right">Sold</th>
+                          <th className="p-3 text-right">Expected</th>
+                          <th className="p-3 text-right">Actual Dip</th>
+                          <th className="p-3 text-right">Difference</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {dailyCalculated.tanks.map(t => {
+                          const code = verifiedDay?.byProduct.find(p => p.productId === t.productId)?.productCode || t.productId;
+                          const v = formatVarianceDisplay(t.varianceMilliunits);
+                          return (
+                            <tr key={t.tankId} className="hover:bg-[#F8FAFC]">
+                              <td className="p-3 font-semibold text-[#17365D] tabular-nums">Tank #{t.tankNumber}</td>
+                              <td className="p-3 font-semibold text-[#172B4D]">{code}</td>
+                              <td className="p-3 text-right font-mono tabular-nums">{formatLitresClean(t.openingMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums text-emerald-700">+{formatLitresClean(t.receiptsMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{formatLitresClean(t.netSalesMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{formatLitresClean(t.bookClosingMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{formatLitresClean(t.physicalClosingMilliunits)}</td>
+                              <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {dailyCalculated && verifiedDay && verifiedDay.byProduct.length > 0 && (
+                  <div className="stock-table-scroll overflow-x-auto rounded-lg border border-slate-200" role="region" aria-label="Fuel-wise daily totals" tabIndex={0}>
+                    <table className="stock-data-table w-full text-left text-xs text-[#475569]">
+                      <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B] border-b border-slate-200">
+                        <tr>
+                          <th className="p-3">Fuel</th>
+                          <th className="p-3 text-right">Opening</th>
+                          <th className="p-3 text-right">Received</th>
+                          <th className="p-3 text-right">Sold</th>
+                          <th className="p-3 text-right">Expected</th>
+                          <th className="p-3 text-right">Actual Dip</th>
+                          <th className="p-3 text-right">Difference</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {groupDailyTanksByProduct(dailyCalculated.tanks, verifiedDay.byProduct).map(p => {
+                          const v = formatVarianceDisplay(p.varianceMilliunits);
+                          return (
+                            <tr key={p.productId} className="hover:bg-[#F8FAFC]">
+                              <td className="p-3 font-semibold text-[#172B4D]">{p.productCode}{p.productName ? <span className="ml-1.5 font-normal text-slate-500">{p.productName}</span> : null}</td>
+                              <td className="p-3 text-right font-mono tabular-nums">{formatLitresClean(p.openingMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums text-emerald-700">+{formatLitresClean(p.receiptsMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{formatLitresClean(p.netSalesMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{formatLitresClean(p.bookClosingMilliunits)}</td>
+                              <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{formatLitresClean(p.physicalClosingMilliunits)}</td>
+                              <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {dailyStockActions}
+              </div>
+            )}
+
+            {!independentDay && deferredReceiptPending && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                Provisional stock only — tanker deliveries are still pending confirmation. Final stock will update after approval.
+              </div>
+            )}
+
+            {/* Pre-Dec shifts show the shift stock tables directly; Dec 2026+ tucks older shift record inside a collapsed drawer */}
+            {independentDay ? (
+              <details className="rounded-xl border border-slate-200 bg-white">
+                <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[#17365D]">
+                  Historical shift record (read-only)
+                </summary>
+                <div className="border-t border-slate-200 p-4 space-y-3">
+                  {currentShift?.status === 'OPEN' && hasPermission(PERMISSIONS.STOCK_RECONCILIATION_READ) && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={workflowBusy}
+                        onClick={handleComputeReconciliation}
+                        className="min-h-[38px] px-3.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-[#17365D] text-xs font-semibold rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Calculator className="w-3.5 h-3.5" aria-hidden="true" />
+                        {computeSubmitting ? 'Checking...' : 'Check Shift Snapshot'}
+                      </button>
+                    </div>
+                  )}
+                  {renderShiftTables()}
+                </div>
+              </details>
+            ) : (
+              renderShiftTables()
+            )}
+          </div>
+        );
+      })()}
+
+      {!receiptOnly && currentShift && (
+        <div className="dc-panel stock-task-footer">
+          <button
+            type="button"
+            disabled={workflowBusy || visibleStageIndex === 0}
+            onClick={() => changeStage(visibleStages[visibleStageIndex - 1])}
+            className="text-sm font-semibold text-[#17365D] disabled:opacity-40"
+          >
+            <ArrowLeft size={14} aria-hidden="true"/> Previous step
+          </button>
+          <span className="text-xs text-slate-500 tabular-nums">
+            {stageLabels[activeTab]} · {visibleStageIndex + 1} of {visibleStages.length}
+          </span>
+          {visibleStageIndex < visibleStages.length - 1 ? (
+            <button
+              type="button"
+              disabled={workflowBusy}
+              onClick={() => changeStage(visibleStages[visibleStageIndex + 1])}
+              className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+            >
+              Next: {stageLabels[visibleStages[visibleStageIndex + 1]]} <ArrowRight size={14} aria-hidden="true"/>
+            </button>
+          ) : hasPermission(PERMISSIONS.SHIFTS_READ) ? (
+            <button
+              type="button"
+              disabled={workflowBusy}
+              onClick={goBackToShift}
+              className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+            >
+              Open Shift &amp; Readings
+            </button>
+          ) : <span />}
         </div>
       )}
-
-      {!receiptOnly&&currentShift&&<div className="dc-panel stock-task-footer"><button type="button" disabled={workflowBusy||stageIndex===0} onClick={()=>changeStage(stockStageOrder[stageIndex-1])} className="text-sm font-semibold text-[#17365D] disabled:opacity-40"><ArrowLeft size={14}/> Previous task</button><span className="text-xs text-slate-500">{stageLabels[activeTab]} · {stageIndex+1} of 4</span>{stageIndex<stockStageOrder.length-1?<button type="button" disabled={workflowBusy} onClick={()=>changeStage(stockStageOrder[stageIndex+1])} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Next: {stageLabels[stockStageOrder[stageIndex+1]]} <ArrowRight size={14}/></button>:hasPermission(PERMISSIONS.SHIFTS_READ)?<button type="button" disabled={workflowBusy} onClick={goBackToShift} className="rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Return to shift workbench</button>:<span/>}</div>}
 
       {/* Manage Fuel Receipt Lifecycle & Decantation Modal */}
       {managingReceipt && managingReceiptReadiness && (()=>{
@@ -1900,7 +2349,15 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
         const close=()=>{
           if(manageActionBusy)return;
           const unsaved=qualityDirty||Object.values(lineForms).some(f=>f.preProductDipMm||f.postProductDipMm)||(!rcpt.decantationStartedAt&&!!decantStartInput)||(!rcpt.decantationCompletedAt&&!!decantCompleteInput);
-          if(!unsaved||window.confirm('Unsaved fields will be discarded. Saved readings and receipt progress will remain. Close?'))closeManageReceiptModal();
+          if(!unsaved){closeManageReceiptModal();return;}
+          setConfirmDialog({
+            title: 'Discard unsaved fields?',
+            description: 'Unsaved fields will be discarded. Saved readings and receipt progress will remain.',
+            confirmLabel: 'Discard & close',
+            cancelLabel: 'Keep editing',
+            tone: 'danger',
+            onConfirm: () => { setConfirmDialog(null); closeManageReceiptModal(); },
+          });
         };
         const step=rcpt.status==='ARRIVED'?0:rcpt.status==='VERIFIED'?1:rcpt.status==='DECANTED'?2:3;
         return <div className="receipt-overlay">
@@ -2029,7 +2486,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                 <h3 id="new-receipt-title">{editingReceipt?'Edit tanker receipt':'New tanker receipt'}</h3>
                 <p>{selectedOutlet?.name} · {currentShift?.businessDate} · {currentShift?.status === 'CLOSED' ? 'Receipt correction / pending work' : 'Open shift'}</p>
               </div>
-              <button type="button" aria-label="Close new receipt" disabled={receiptSubmitting} className="receipt-quiet" onClick={()=>{if(window.confirm('Discard this unsaved receipt?'))setShowReceiptModal(false);}}><X size={20}/></button>
+              <button type="button" aria-label="Close new receipt" disabled={receiptSubmitting} className="receipt-quiet" onClick={() => setConfirmDialog({ title: 'Discard unsaved receipt?', description: 'Discard this unsaved receipt?', confirmLabel: 'Discard', cancelLabel: 'Keep editing', tone: 'danger', onConfirm: () => { setConfirmDialog(null); setShowReceiptModal(false); } })}><X size={20}/></button>
             </header>
             <div className="receipt-steps">
               <div data-active={receiptStep===1} data-done={receiptStep===2}><span>{receiptStep===2?<Check size={15}/>:1}</span> Tanker &amp; invoice</div>
@@ -2091,11 +2548,35 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                 </fieldset>
               </div>
               <footer className="receipt-dialog-footer">
-                <button type="button" className="receipt-secondary" disabled={receiptSubmitting} onClick={()=>receiptStep===2?setReceiptStep(1):window.confirm('Discard this unsaved receipt?')&&setShowReceiptModal(false)}>{receiptStep===2?'Back':'Cancel'}</button>
+                <button type="button" className="receipt-secondary" disabled={receiptSubmitting} onClick={() => receiptStep === 2 ? setReceiptStep(1) : setConfirmDialog({ title: 'Discard unsaved receipt?', description: 'Discard this unsaved receipt?', confirmLabel: 'Discard', cancelLabel: 'Keep editing', tone: 'danger', onConfirm: () => { setConfirmDialog(null); setShowReceiptModal(false); } })}>{receiptStep === 2 ? 'Back' : 'Cancel'}</button>
                 <button type="submit" className="receipt-primary" disabled={receiptSubmitting||!currentShift||!receiptWritable(currentShift)}>{receiptSubmitting?'Saving...':receiptStep===1?'Next: allocate fuel':editingReceipt?'Save Changes':'Save receipt & continue'}<ArrowRight size={16}/></button>
               </footer>
             </form>
           </div>
+        </div>
+      )}
+
+      <ReceiptConfirmDialog
+        config={confirmDialog}
+        busy={computeSubmitting || receiptApprovalBusy || historyBusy}
+        onClose={() => setConfirmDialog(null)}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold shadow-lg ${
+            toast.tone === 'error'
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          {toast.tone === 'error' ? <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+          <span>{toast.text}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss notification" className="ml-1 rounded p-0.5 hover:bg-black/5">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
     </div>

@@ -1,7 +1,7 @@
 import type { OperationalShift } from '../../shared/types';
 
 export type WorkbenchSelection = { outletId: string; businessDate: string; shiftId: string | null; receiptId?: string };
-export type WorkbenchPage = 'daily-ops' | 'stock-ops' | 'fuel-receipts' | 'independent-fuel-receipts' | 'financials' | 'dsr-reports' | 'cng-ops';
+export type WorkbenchPage = 'date-progress' | 'daily-ops' | 'stock-ops' | 'fuel-receipts' | 'independent-fuel-receipts' | 'financials' | 'dsr-reports' | 'cng-ops' | 'equipment-ops' | 'hr-workforce' | 'payroll' | 'municipal-taxes' | 'utilities-ops' | 'nfr-ops';
 
 export function resolveWorkbenchShift(shifts: OperationalShift[], outletId: string, selection: WorkbenchSelection | null, fallback: 'open' | 'latest' = 'open'): OperationalShift | null {
   const allowed = shifts.filter(s => s.outletId === outletId);
@@ -15,4 +15,17 @@ export function resolveWorkbenchShift(shifts: OperationalShift[], outletId: stri
 
 export function toWorkbenchSelection(shift: Pick<OperationalShift,'id'|'outletId'|'businessDate'>): WorkbenchSelection {
   return {outletId:shift.outletId,businessDate:shift.businessDate,shiftId:shift.id};
+}
+
+/** Preserves first occurrence order while guaranteeing unique IDs for React keys and selectors. */
+export function dedupeById<T>(items: T[], getId: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    const id = getId(item);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(item);
+  }
+  return out;
 }

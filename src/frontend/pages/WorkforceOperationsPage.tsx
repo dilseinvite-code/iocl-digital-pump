@@ -576,7 +576,7 @@ export const WorkforceOperationsPage: React.FC = () => {
       {/* Workspace Header */}
       <div className="workspace-command-heading flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#E2E8F0] pb-6">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center text-white font-black text-xl shadow-lg shadow-orange-500/20 shrink-0">
+          <div className="w-12 h-12 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#C45E15] shrink-0">
             <Users className="w-6 h-6" />
           </div>
           <div>
@@ -639,20 +639,23 @@ export const WorkforceOperationsPage: React.FC = () => {
       </div>
       <WorkspaceCommandContext module="workforce" />
 
-      {/* Auto-Dismiss Feedback Alert */}
-      {feedback && (
+      {/* Feedback Banner (Error) & Toast (Success) */}
+      {feedback?.type === 'error' && (
         <div
-          className={`p-3.5 rounded-2xl border flex items-center gap-2.5 text-xs font-medium transition shadow-lg ${
-            feedback.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700'
-              : 'bg-rose-500/10 border-rose-500/20 text-rose-700'
-          }`}
+          role="alert"
+          className="mt-4 p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 flex items-center gap-2.5 text-xs font-medium shadow-sm"
         >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 shrink-0" />
-          )}
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
+          <span>{feedback.message}</span>
+        </div>
+      )}
+      {feedback?.type === 'success' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 max-w-sm p-3.5 rounded-xl border border-emerald-200 bg-white text-emerald-900 flex items-center gap-2.5 text-xs font-semibold shadow-lg"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
           <span>{feedback.message}</span>
         </div>
       )}

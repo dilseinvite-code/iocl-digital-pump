@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import { X } from 'lucide-react';
 import {apiFetch} from '../../services/api';
 import type {State,Division,SalesArea} from '../../../shared/types';
 import type {DealerDraftRow} from '../../../shared/dealerMasterDraft';
@@ -49,6 +50,14 @@ export function DealerPendingSetupEditor({draftId,row,saved,onSaved,onClose}:Pro
     return ()=>{alive=false;};
   },[form.divisionId]);
 
+  useEffect(()=>{
+    const handleKeyDown=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'&&!busy)onClose();
+    };
+    window.addEventListener('keydown',handleKeyDown);
+    return ()=>window.removeEventListener('keydown',handleKeyDown);
+  },[busy,onClose]);
+
   function update<K extends keyof PendingSetupValues>(key:K,value:PendingSetupValues[K]){
     setForm(prev=>({...prev,[key]:value}));
   }
@@ -71,19 +80,22 @@ export function DealerPendingSetupEditor({draftId,row,saved,onSaved,onClose}:Pro
     }catch(e){setError(e instanceof Error?e.message:'Unable to save pending setup.');}
     finally{setBusy(false);}
   }
-  const fieldClass='w-full bg-white rounded-lg border border-slate-300 px-3 py-2 text-xs text-[#17365D]';
-  return <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60" role="presentation">
+  const fieldClass='w-full bg-white rounded-xl border border-slate-300 px-3 py-2 text-xs text-[#17365D] focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 mt-1';
+  return <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-[2px]" role="presentation" onClick={()=>{if(!busy)onClose();}}>
     <section role="dialog" aria-modal="true" aria-label="Edit Pending Setup"
-      className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-4">
-      <div className="flex justify-between items-start gap-2">
+      onClick={e=>e.stopPropagation()}
+      className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+      <div className="flex justify-between items-start gap-3 border-b border-slate-200 pb-3">
         <div>
           <h2 className="text-lg font-bold text-[#17365D]">Edit Pending Setup</h2>
-          <p className="text-xs text-slate-600 mt-1">RO Code {row.roCode} · Saved source has 26 original fields</p>
+          <p className="text-xs text-slate-600 mt-0.5">RO Code <span className="font-mono font-semibold text-[#17365D]">{row.roCode}</span> · Saved source has 26 original fields</p>
         </div>
-        <button type="button" onClick={onClose} disabled={busy}
-          className="px-2 py-1 text-xs rounded-md border">Close</button>
+        <button type="button" onClick={onClose} disabled={busy} aria-label="Close modal"
+          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition disabled:opacity-50">
+          <X className="w-4 h-4" />
+        </button>
       </div>
-      <p className="text-xs text-slate-600 border rounded-lg bg-slate-50 p-3">
+      <p className="text-xs text-slate-600 border border-slate-200 rounded-xl bg-slate-50 p-3">
         Save what you know now. City and PIN are optional and can be updated whenever required.
         Missing organizational hierarchy may also remain pending.
         This is a separate editable setup record, not an active outlet or signed lease.

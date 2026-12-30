@@ -1155,14 +1155,21 @@ export class PumpRepository {
       .orderBy(desc(schema.operationalShifts.businessDate), desc(schema.operationalShifts.startedAt))
       .limit(limit);
 
-    return rows.map(r => ({
-      ...r.shift,
-      status: r.shift.status as any,
-      shiftTemplateName: shiftRecordDisplayName(r.globalTemplate?.name || r.template?.name, r.fullDayRecordSource),
-      fullDayRecordSource: r.fullDayRecordSource,
-      shiftTemplateCode: r.globalTemplate?.code || r.template?.code || 'UNKNOWN',
-      openedByName: r.openedBy.name,
-    }));
+    const seen = new Set<string>();
+    const out: OperationalShift[] = [];
+    for (const r of rows) {
+      if (seen.has(r.shift.id)) continue;
+      seen.add(r.shift.id);
+      out.push({
+        ...r.shift,
+        status: r.shift.status as any,
+        shiftTemplateName: shiftRecordDisplayName(r.globalTemplate?.name || r.template?.name, r.fullDayRecordSource),
+        fullDayRecordSource: r.fullDayRecordSource,
+        shiftTemplateCode: r.globalTemplate?.code || r.template?.code || 'UNKNOWN',
+        openedByName: r.openedBy.name,
+      });
+    }
+    return out;
   }
 
   async listOperationalShiftsByOutletAndDate(outletId: string, businessDate: string): Promise<OperationalShift[]> {
@@ -1187,14 +1194,21 @@ export class PumpRepository {
       )
       .orderBy(asc(schema.operationalShifts.startedAt), asc(schema.operationalShifts.createdAt));
 
-    return rows.map(r => ({
-      ...r.shift,
-      status: r.shift.status as any,
-      shiftTemplateName: shiftRecordDisplayName(r.globalTemplate?.name || r.template?.name, r.fullDayRecordSource),
-      fullDayRecordSource: r.fullDayRecordSource,
-      shiftTemplateCode: r.globalTemplate?.code || r.template?.code || 'UNKNOWN',
-      openedByName: r.openedBy.name,
-    }));
+    const seen = new Set<string>();
+    const out: OperationalShift[] = [];
+    for (const r of rows) {
+      if (seen.has(r.shift.id)) continue;
+      seen.add(r.shift.id);
+      out.push({
+        ...r.shift,
+        status: r.shift.status as any,
+        shiftTemplateName: shiftRecordDisplayName(r.globalTemplate?.name || r.template?.name, r.fullDayRecordSource),
+        fullDayRecordSource: r.fullDayRecordSource,
+        shiftTemplateCode: r.globalTemplate?.code || r.template?.code || 'UNKNOWN',
+        openedByName: r.openedBy.name,
+      });
+    }
+    return out;
   }
 
   async findOperationalShiftById(id: string): Promise<OperationalShift | null> {

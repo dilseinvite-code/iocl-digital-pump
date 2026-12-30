@@ -1,8 +1,8 @@
-import { outletTypeDisplay } from '../../../shared/outletTypeDisplay';
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { RetailOutlet } from '../../../shared/types';
+import { outletTypeDisplay } from '../../../shared/outletTypeDisplay';
 import {
   ShieldAlert,
   Search,

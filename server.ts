@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { ExecutionContext } from '@cloudflare/workers-types';
@@ -5,6 +7,22 @@ import app from './src/worker/app';
 import { createLocalD1Database } from './src/db/localD1';
 import { getDb } from './src/db';
 import { seedDatabase } from './src/db/seed';
+
+// Load optional local .env (gitignored) without overriding explicit shell/host env vars.
+const localEnvPath = path.resolve(process.cwd(), '.env');
+if (fs.existsSync(localEnvPath)) {
+  for (const rawLine of fs.readFileSync(localEnvPath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    const val = line.slice(eqIdx + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+    if (key && process.env[key] === undefined) {
+      process.env[key] = val;
+    }
+  }
+}
 const SKIPPED_REQUEST_HEADERS = new Set([
   'host',
   'origin',

@@ -1,6 +1,6 @@
 import React from 'react';
 import { CngPressureReading, OperationalShift } from '../../../shared/types';
-import { Gauge, Plus, Edit2, Trash2, Clock, AlertCircle } from 'lucide-react';
+import { Gauge, Plus, Edit2, Trash2, Clock } from 'lucide-react';
 
 interface CngPressurePanelProps {
   shiftId: string;
@@ -17,7 +17,14 @@ function formatIsoToReadable(isoStr: string): string {
   if (!isoStr) return '—';
   try {
     const d = new Date(isoStr);
-    return isNaN(d.getTime()) ? isoStr : d.toLocaleString();
+    return isNaN(d.getTime())
+      ? isoStr
+      : d.toLocaleString(undefined, {
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
   } catch {
     return isoStr;
   }
@@ -35,18 +42,18 @@ export const CngPressurePanel: React.FC<CngPressurePanelProps> = ({
   const isEditable = canWrite && shiftStatus === 'OPEN';
 
   return (
-    <div className="dc-detail-panel cng-panel">
-      <div className="dc-detail-heading cng-panel-heading">
-        <div className="dc-detail-title">
-          <div className="dc-detail-icon" data-color="cyan">
-            <Gauge className="w-5 h-5" />
-          </div>
+    <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+            <Gauge className="h-5 w-5" aria-hidden="true" />
+          </span>
           <div>
-            <h2>
-              Compressor & Cascade Pressure Readings
+            <h2 className="text-base font-bold text-[#17365D]">
+              2. Pressure Log ({readings.length})
             </h2>
-            <p>
-              High-pressure cascade logs, suction & discharge stage measurements
+            <p className="text-xs text-slate-600">
+              Compressor suction, discharge, and cascade pressure checks
             </p>
           </div>
         </div>
@@ -55,85 +62,88 @@ export const CngPressurePanel: React.FC<CngPressurePanelProps> = ({
           <button
             type="button"
             onClick={onAddClick}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-orange-500/20 transition-all self-start sm:self-auto"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#17365D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1e4677] whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>Add Pressure Reading</span>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Add Pressure</span>
           </button>
         )}
       </div>
 
-      <div className="cng-panel-body">
+      <div className="p-5">
         {readings.length === 0 ? (
-          <div className="cng-pressure-empty">
-            <Gauge className="w-8 h-8 text-[#427f99]" />
-            <p className="text-sm font-medium text-slate-400">
-              No compressor pressure readings have been recorded.
-            </p>
+          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
+            <Gauge className="h-7 w-7 text-slate-400" aria-hidden="true" />
+            <p className="text-sm font-medium text-slate-700">No pressure readings added yet</p>
             {isEditable && (
               <p className="text-xs text-slate-500">
-                Click &quot;Add Pressure Reading&quot; to log stages for this operational shift.
+                Use &quot;Add Pressure&quot; if you want to log a compressor or cascade reading for this shift.
               </p>
             )}
           </div>
         ) : (
           <>
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto cng-pressure-table" role="region" aria-label="Compressor pressure readings" tabIndex={0}>
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-900 text-slate-400 font-mono uppercase text-[10px] border-b border-slate-800">
+            <div
+              className="hidden md:block overflow-x-auto rounded-lg border border-slate-200"
+              role="region"
+              aria-label="Compressor pressure readings"
+              tabIndex={0}
+            >
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                   <tr>
-                    <th className="py-3 px-4">Recorded At</th>
+                    <th className="py-3 px-4">Time</th>
                     <th className="py-3 px-4">Unit</th>
                     <th className="py-3 px-4 text-right">Suction</th>
                     <th className="py-3 px-4 text-right">Discharge</th>
-                    <th className="py-3 px-4 text-right">Cascade / LCNG</th>
+                    <th className="py-3 px-4 text-right">Cascade</th>
                     <th className="py-3 px-4">Notes</th>
-                    {isEditable && <th className="py-3 px-4 text-center">Actions</th>}
+                    {isEditable && <th className="py-3 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60 font-mono">
+                <tbody className="divide-y divide-slate-200">
                   {readings.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-900/50 transition-colors">
-                      <td className="py-3 px-4 text-slate-300 font-sans whitespace-nowrap">
+                    <tr key={r.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap tabular-nums">
                         {formatIsoToReadable(r.recordedAt)}
                       </td>
-                      <td className="py-3 px-4">
-                        <span className="cng-unit">
-                          {r.pressureUnit}
-                        </span>
+                      <td className="py-3 px-4 text-xs font-semibold text-sky-800 whitespace-nowrap">
+                        {r.pressureUnit}
                       </td>
-                      <td className="py-3 px-4 text-right font-bold text-white">
-                        {r.suctionPressure ?? <span className="text-slate-600">—</span>}
+                      <td className="py-3 px-4 text-right font-semibold text-[#17365D] tabular-nums">
+                        {r.suctionPressure ?? <span className="font-normal text-slate-400">—</span>}
                       </td>
-                      <td className="py-3 px-4 text-right font-bold text-white">
-                        {r.dischargePressure ?? <span className="text-slate-600">—</span>}
+                      <td className="py-3 px-4 text-right font-semibold text-[#17365D] tabular-nums">
+                        {r.dischargePressure ?? <span className="font-normal text-slate-400">—</span>}
                       </td>
-                      <td className="py-3 px-4 text-right font-bold text-white">
-                        {r.cascadePressure ?? <span className="text-slate-600">—</span>}
+                      <td className="py-3 px-4 text-right font-semibold text-[#17365D] tabular-nums">
+                        {r.cascadePressure ?? <span className="font-normal text-slate-400">—</span>}
                       </td>
-                      <td className="py-3 px-4 font-sans text-slate-400 max-w-[200px] truncate" title={r.notes || undefined}>
-                        {r.notes || <span className="text-slate-600">—</span>}
+                      <td className="py-3 px-4 text-xs text-slate-600 max-w-[220px] truncate" title={r.notes || undefined}>
+                        {r.notes || <span className="text-slate-400">—</span>}
                       </td>
                       {isEditable && (
-                        <td className="py-3 px-4 text-center whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => onEditClick(r)}
-                              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
-                              title="Edit Reading"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-[#17365D] transition-colors"
+                              aria-label="Edit pressure reading"
+                              title="Edit"
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
+                              <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
                               onClick={() => onDeleteClick(r.id)}
                               disabled={deletingId === r.id}
-                              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors disabled:opacity-50"
-                              title="Delete Reading"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors disabled:opacity-50"
+                              aria-label="Delete pressure reading"
+                              title="Delete"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                           </div>
                         </td>
@@ -144,68 +154,59 @@ export const CngPressurePanel: React.FC<CngPressurePanelProps> = ({
               </table>
             </div>
 
-            {/* Mobile Stacked Cards */}
+            {/* Mobile Cards */}
             <div className="md:hidden space-y-3">
               {readings.map((r) => (
-                <div
-                  key={r.id}
-                  className="cng-pressure-card space-y-3"
-                >
-                  <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800/80">
-                    <div className="flex items-center gap-1.5 text-slate-400">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" />
-                      <span>{formatIsoToReadable(r.recordedAt)}</span>
-                    </div>
-                    <span className="cng-unit font-mono">
-                      {r.pressureUnit}
+                <div key={r.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-200">
+                    <span className="inline-flex items-center gap-1.5 text-slate-700 tabular-nums">
+                      <Clock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                      {formatIsoToReadable(r.recordedAt)}
                     </span>
+                    <span className="font-semibold text-sky-800">{r.pressureUnit}</span>
                   </div>
 
-                  <div className="cng-pressure-metrics">
-                    <div className="cng-pressure-value">
-                      <div className="text-[10px] uppercase text-slate-500">Suction</div>
-                      <div className="text-xs font-bold text-white mt-0.5">
-                        {r.suctionPressure ?? <span className="text-slate-600">—</span>}
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-md bg-white border border-slate-200 p-2">
+                      <div className="text-[11px] text-slate-500">Suction</div>
+                      <div className="mt-0.5 text-sm font-bold text-[#17365D] tabular-nums">
+                        {r.suctionPressure ?? '—'}
                       </div>
                     </div>
-                    <div className="cng-pressure-value">
-                      <div className="text-[10px] uppercase text-slate-500">Discharge</div>
-                      <div className="text-xs font-bold text-white mt-0.5">
-                        {r.dischargePressure ?? <span className="text-slate-600">—</span>}
+                    <div className="rounded-md bg-white border border-slate-200 p-2">
+                      <div className="text-[11px] text-slate-500">Discharge</div>
+                      <div className="mt-0.5 text-sm font-bold text-[#17365D] tabular-nums">
+                        {r.dischargePressure ?? '—'}
                       </div>
                     </div>
-                    <div className="cng-pressure-value">
-                      <div className="text-[10px] uppercase text-slate-500">Cascade</div>
-                      <div className="text-xs font-bold text-white mt-0.5">
-                        {r.cascadePressure ?? <span className="text-slate-600">—</span>}
+                    <div className="rounded-md bg-white border border-slate-200 p-2">
+                      <div className="text-[11px] text-slate-500">Cascade</div>
+                      <div className="mt-0.5 text-sm font-bold text-[#17365D] tabular-nums">
+                        {r.cascadePressure ?? '—'}
                       </div>
                     </div>
                   </div>
 
-                  {r.notes && (
-                    <div className="text-xs text-slate-400 bg-slate-900/60 p-2.5 rounded-lg border border-slate-800/60 italic">
-                      &quot;{r.notes}&quot;
-                    </div>
-                  )}
+                  {r.notes && <p className="text-xs text-slate-600">{r.notes}</p>}
 
                   {isEditable && (
-                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800/60">
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
                       <button
                         type="button"
                         onClick={() => onEditClick(r)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#17365D] hover:bg-slate-50"
                       >
-                        <Edit2 className="w-3.5 h-3.5" />
-                        <span>Edit</span>
+                        <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Edit
                       </button>
                       <button
                         type="button"
                         onClick={() => onDeleteClick(r.id)}
                         disabled={deletingId === r.id}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg text-xs font-medium border border-rose-500/30 disabled:opacity-50"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Delete
                       </button>
                     </div>
                   )}
@@ -215,6 +216,6 @@ export const CngPressurePanel: React.FC<CngPressurePanelProps> = ({
           </>
         )}
       </div>
-    </div>
+    </section>
   );
 };

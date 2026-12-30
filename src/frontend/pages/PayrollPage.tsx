@@ -1,4 +1,3 @@
-import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import React, {useEffect,useState} from 'react';
 import {Banknote,CheckCircle2,Clock3,Wallet,RefreshCw,Users} from 'lucide-react';
 import {useActiveOutlet} from '../context/ActiveOutletContext';
@@ -6,6 +5,7 @@ import {useAuth} from '../context/AuthContext';
 import {apiFetch} from '../services/api';
 import {PERMISSIONS} from '../../shared/constants';
 import {PAYROLL_APPROVALS,PAYROLL_SKILLS,PAYROLL_STAGE_LABELS,monthBounds,istToday} from '../../shared/payroll';
+import {outletTypeDisplay} from '../../shared/outletTypeDisplay';
 
 const card='rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
 const field='w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800';

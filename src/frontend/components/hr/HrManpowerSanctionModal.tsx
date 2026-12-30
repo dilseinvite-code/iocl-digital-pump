@@ -54,11 +54,19 @@ export const HrManpowerSanctionModal: React.FC<HrManpowerSanctionModalProps> = (
     }
   }, [isOpen, isEdit, sanction, initialDesignationId]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, submitting, onClose]);
+
   if (!isOpen) return null;
 
-  // Filter available designations for CREATE (exclude already sanctioned; include active & inactive unsanctioned)
-  const existingSanctionedIds = new Set(existingSanctions.map(s => s.designationId));
-  const availableDesignations = designations.filter(d => {
+  const existingSanctionedIds = new Set(existingSanctions.map((s) => s.designationId));
+  const availableDesignations = designations.filter((d) => {
     if (isEdit) return d.id === sanction?.designationId;
     return !existingSanctionedIds.has(d.id);
   });
@@ -79,7 +87,6 @@ export const HrManpowerSanctionModal: React.FC<HrManpowerSanctionModalProps> = (
 
     try {
       if (isEdit && sanction) {
-        // PUT /api/v1/hr/manpower-sanctions/:id
         const payload = {
           sanctionedCount: countNumber,
           effectiveFrom,
@@ -101,7 +108,6 @@ export const HrManpowerSanctionModal: React.FC<HrManpowerSanctionModalProps> = (
           setError(getHrErrorMessage(res.error));
         }
       } else {
-        // POST /api/v1/outlets/:outletId/hr/manpower-sanctions
         const payload = {
           designationId,
           sanctionedCount: countNumber,
@@ -131,72 +137,89 @@ export const HrManpowerSanctionModal: React.FC<HrManpowerSanctionModalProps> = (
     }
   };
 
-  const selectedDesignation = designations.find(d => d.id === (isEdit ? sanction?.designationId : designationId));
+  const selectedDesignation = designations.find(
+    (d) => d.id === (isEdit ? sanction?.designationId : designationId)
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden my-8">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/50">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px] overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sanction-modal-title"
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
+    >
+      <div
+        className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden my-8"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-orange-500/10 text-orange-400">
+            <div className="p-2 rounded-xl bg-orange-50 border border-orange-200 text-[#C45E15]">
               {isEdit ? <Edit className="w-5 h-5" /> : <Layers className="w-5 h-5" />}
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">
+              <h3 id="sanction-modal-title" className="text-base font-bold text-[#17365D]">
                 {isEdit ? 'Update Manpower Sanction' : 'Set Manpower Sanction'}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600">
                 {isEdit
-                  ? `Adjust sanctioned strength for ${selectedDesignation?.name || sanction?.designationName || 'role'}`
-                  : 'Define authorized headcount target for a job designation'}
+                  ? `Adjust target for ${
+                      selectedDesignation?.name || sanction?.designationName || 'role'
+                    }`
+                  : 'Set approved headcount for a job role'}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+            disabled={submitting}
+            aria-label="Close modal"
+            className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-200/70 transition disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Error Alert */}
         {error && (
-          <div className="mx-6 mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-start gap-2.5 text-xs text-rose-400">
+          <div
+            role="alert"
+            className="mx-6 mt-4 p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2 text-xs text-rose-800"
+          >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {/* Designation */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Designation Role <span className="text-rose-400">*</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Designation Role <span className="text-rose-600">*</span>
             </label>
             {isEdit ? (
-              <div className="p-2.5 rounded-xl bg-slate-800/40 border border-slate-700 text-xs font-semibold text-slate-200">
+              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-sm font-semibold text-[#17365D]">
                 {selectedDesignation?.name || sanction?.designationName || '—'}
-                <span className="text-slate-400 font-mono ml-2">
+                <span className="text-slate-500 tabular-nums font-medium ml-2">
                   ({selectedDesignation?.code || sanction?.designationCode || '—'})
                 </span>
               </div>
             ) : (
               <select
                 value={designationId}
-                onChange={e => setDesignationId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
+                onChange={(e) => setDesignationId(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
                 required
               >
-                <option value="">-- Select Designation --</option>
-                {availableDesignations.map(d => {
-                  const hasExisting = existingSanctions.some(s => s.designationId === d.id);
+                <option value="">Select designation…</option>
+                {availableDesignations.map((d) => {
+                  const hasExisting = existingSanctions.some((s) => s.designationId === d.id);
                   return (
                     <option key={d.id} value={d.id}>
                       {d.name} ({d.code}) {hasExisting ? '• [Already Sanctioned]' : ''}{' '}
-                      {d.status === 'INACTIVE' ? '[Inactive Role]' : ''}
+                      {d.status === 'INACTIVE' ? '[Inactive]' : ''}
                     </option>
                   );
                 })}
@@ -205,10 +228,9 @@ export const HrManpowerSanctionModal: React.FC<HrManpowerSanctionModalProps> = (
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Sanctioned Count */}
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Sanctioned Headcount <span className="text-rose-400">*</span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Sanctioned Headcount <span className="text-rose-600">*</span>
               </label>
               <input
                 type="number"
@@ -216,59 +238,63 @@ export const HrManpowerSanctionModal: React.FC<HrManpowerSanctionModalProps> = (
                 max={10000}
                 step={1}
                 value={sanctionedCount}
-                onChange={e => setSanctionedCount(e.target.value)}
+                onChange={(e) => setSanctionedCount(e.target.value)}
                 placeholder="0"
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 font-mono"
+                className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
                 required
               />
-              <p className="text-[10px] text-slate-500 mt-1">
-                Approved posts (integer 0–10,000).
-              </p>
+              <p className="text-[11px] text-slate-500 mt-1">Whole number from 0 to 10,000.</p>
             </div>
 
-            {/* Effective From */}
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Effective From <span className="text-rose-400">*</span>
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  Effective From <span className="text-rose-600">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setEffectiveFrom(getLocalDateInputValue())}
+                  className="text-[11px] font-semibold text-[#17365D] hover:underline"
+                >
+                  Today
+                </button>
+              </div>
               <input
                 type="date"
                 value={effectiveFrom}
-                onChange={e => setEffectiveFrom(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
+                onChange={(e) => setEffectiveFrom(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
                 required
               />
             </div>
           </div>
 
-          {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Sanction Notes (Optional)
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Notes (Optional)
             </label>
             <textarea
               value={notes}
-              onChange={e => setNotes(e.target.value)}
+              onChange={(e) => setNotes(e.target.value)}
               rows={2}
-              placeholder="e.g. Approved under Regional Office headcount circular 2026/Q3."
-              className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 resize-none"
+              placeholder="e.g. Approved under Regional Office circular."
+              className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D] resize-none"
             />
           </div>
 
-          {/* Footer Actions */}
-          <div className="pt-4 border-t border-slate-800 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+              className="min-h-[40px] px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold transition disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!canSubmit || submitting}
-              className="px-5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-bold shadow-lg shadow-orange-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-2"
+              className="min-h-[40px] px-5 py-2 rounded-lg bg-[#C45E15] hover:bg-[#a94f10] text-white text-xs font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-2"
             >
               {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{isEdit ? 'Update Sanction' : 'Save Sanction'}</span>

@@ -46,7 +46,7 @@ import { LubeSummaryPanel } from '../components/lube/LubeSummaryPanel';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { GroupedWorkspaceNav } from '../components/common/GroupedWorkspaceNav';
 import { useShiftWorkbench } from '../context/ShiftWorkbenchContext';
-import { resolveWorkbenchShift, toWorkbenchSelection } from '../utils/shiftWorkbench';
+import { resolveWorkbenchShift, toWorkbenchSelection, dedupeById } from '../utils/shiftWorkbench';
 import { getLocalDateInputValue } from '../../shared/utils/dateUtils';
 import { outletHierarchy, scopeLabel } from '../utils/commandCentre';
 
@@ -143,7 +143,7 @@ export const LubeOperationsPage: React.FC = () => {
         }
 
         if (res.success && res.data) {
-          const available=res.data.filter(s=>s.outletId===selectedOutletId);
+          const available=dedupeById(res.data.filter(s=>s.outletId===selectedOutletId), s => s.id);
           setShiftsList(available);
           const requested=initialSelection.current;
           const chosen=resolveWorkbenchShift(available,selectedOutletId,requested || {outletId:selectedOutletId,businessDate:getLocalDateInputValue(),shiftId:null});

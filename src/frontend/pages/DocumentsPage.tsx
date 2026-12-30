@@ -12,8 +12,11 @@ import type {DealerExcelReportSource} from '../../shared/dealerExcelReportSource
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
+import { useShiftWorkbench } from '../context/ShiftWorkbenchContext';
 import { apiFetch, apiFetchBlob } from '../services/api';
 import { PERMISSIONS } from '../../shared/constants';
+import { getLocalDateInputValue } from '../../shared/utils/dateUtils';
+import type { WorkbenchPage } from '../utils/shiftWorkbench';
 import {
   CocoAttachmentInfo,
   CocoAuthoritativeSource,
@@ -54,6 +57,7 @@ import {
   Link2,
   ClipboardCheck,
   MessageCircle,
+  ArrowUpRight,
 } from 'lucide-react';
 
 interface VaultDocumentRecord {
@@ -99,32 +103,32 @@ const STATUS_BADGE_STYLES: Record<
   { label: string; className: string }
 > = {
   VALID: {
-    label: 'VALID',
-    className: 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30',
+    label: 'Valid',
+    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   },
   EXPIRING_SOON: {
-    label: 'EXPIRING SOON',
-    className: 'bg-amber-500/15 text-amber-800 border-amber-500/30',
+    label: 'Expiring Soon',
+    className: 'bg-amber-50 text-amber-900 border-amber-200',
   },
   EXPIRED: {
-    label: 'EXPIRED',
-    className: 'bg-red-500/15 text-red-700 border-red-500/30',
+    label: 'Expired',
+    className: 'bg-red-50 text-red-800 border-red-200',
   },
   PAYMENT_PENDING: {
-    label: 'PAYMENT PENDING',
-    className: 'bg-orange-500/15 text-orange-800 border-orange-500/30',
+    label: 'Payment Pending',
+    className: 'bg-orange-50 text-orange-900 border-orange-200',
   },
   ACTION_REQUIRED: {
-    label: 'ACTION REQUIRED',
-    className: 'bg-rose-500/15 text-rose-800 border-rose-500/30',
+    label: 'Action Required',
+    className: 'bg-rose-50 text-rose-800 border-rose-200',
   },
   NOT_RECORDED: {
-    label: 'NOT RECORDED',
-    className: 'bg-[#F1F5F9] text-[#64748B] border-[#D7E0EA]',
+    label: 'Not Recorded',
+    className: 'bg-slate-100 text-slate-600 border-slate-200',
   },
   NOT_APPLICABLE: {
-    label: 'NOT APPLICABLE',
-    className: 'bg-[#F1F5F9]/60 text-[#64748B] border-[#D7E0EA]/60',
+    label: 'Not Applicable',
+    className: 'bg-slate-50 text-slate-500 border-slate-200',
   },
 };
 
@@ -133,24 +137,24 @@ const PAYMENT_BADGE_STYLES: Record<
   { label: string; className: string }
 > = {
   PAID: {
-    label: 'PAID',
-    className: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20',
+    label: 'Paid',
+    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   },
   PENDING: {
-    label: 'PENDING',
-    className: 'bg-amber-500/10 text-amber-800 border-amber-500/20',
+    label: 'Pending',
+    className: 'bg-amber-50 text-amber-900 border-amber-200',
   },
   OVERDUE: {
-    label: 'OVERDUE',
-    className: 'bg-red-500/10 text-red-700 border-red-500/20',
+    label: 'Overdue',
+    className: 'bg-red-50 text-red-800 border-red-200',
   },
   NOT_APPLICABLE: {
     label: 'N/A',
-    className: 'bg-[#F1F5F9]/60 text-[#64748B] border-[#D7E0EA]/50',
+    className: 'bg-slate-50 text-slate-500 border-slate-200',
   },
   NOT_RECORDED: {
-    label: 'NOT RECORDED',
-    className: 'bg-[#F1F5F9] text-[#64748B] border-[#D7E0EA]',
+    label: 'Not Recorded',
+    className: 'bg-slate-100 text-slate-600 border-slate-200',
   },
 };
 
@@ -165,8 +169,28 @@ const SOURCE_LABELS: Record<CocoAuthoritativeSource, string> = {
   NONE: 'Not Recorded',
 };
 
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const ALLOWED_UPLOAD_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
+const ALLOWED_UPLOAD_EXT = /\.(pdf|png|jpe?g)$/i;
+
+function validateUploadFile(file: File): string | null {
+  if (file.size === 0) return 'Selected file is empty. Please choose a valid PDF, JPG, or PNG file.';
+  if (file.size > MAX_UPLOAD_BYTES) return 'File size exceeds 5 MB limit. Please upload a smaller file.';
+  const validMime = file.type ? ALLOWED_UPLOAD_TYPES.includes(file.type) : false;
+  const validExt = ALLOWED_UPLOAD_EXT.test(file.name || '');
+  if (!validMime && !validExt) return 'Only PDF, JPG, and PNG files are allowed.';
+  return null;
+}
+
+const SOURCE_MODULE_LINK: Partial<Record<CocoAuthoritativeSource, { label: string; page: WorkbenchPage }>> = {
+  MUNICIPAL_TAX_MODULE: { label: 'Open Municipal Taxes', page: 'municipal-taxes' },
+  NFR_LEASE_RENT_MODULE: { label: 'Open NFR & Lease', page: 'nfr-ops' },
+  UTILITY_BILLS_MODULE: { label: 'Open Utility Bills', page: 'utilities-ops' },
+};
+
 export const DocumentsPage: React.FC = () => {
   const { hasPermission, userCtx } = useAuth();
+  const { navigate } = useShiftWorkbench();
   const canReadDealerReference = hasPermission(PERMISSIONS.OUTLETS_READ) && hasPermission(PERMISSIONS.DOCUMENTS_READ);
   const canManageDealerMaster = canReadDealerReference && !!userCtx?.isGlobalScope && userCtx.roles.includes('ADMIN');
   const canRead = hasPermission(PERMISSIONS.DOCUMENTS_READ);
@@ -214,9 +238,7 @@ export const DocumentsPage: React.FC = () => {
     setActiveTab('MASTERS');
     setRegisteredAgreementNavigation(request => request + 1);
   };
-  const [reportDate, setReportDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [reportDate, setReportDate] = useState<string>(() => getLocalDateInputValue());
 
   // Register & One-Pager state
   const [registerItems, setRegisterItems] = useState<CocoComplianceMergedItem[]>([]);
@@ -258,6 +280,8 @@ export const DocumentsPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [discrepancyOnly, setDiscrepancyOnly] = useState<boolean>(false);
+  const [vaultSearch, setVaultSearch] = useState<string>('');
   const [expiryHorizon, setExpiryHorizon] = useState<ExpiryHorizon>(30);
 
   // Loading & notification state
@@ -265,6 +289,20 @@ export const DocumentsPage: React.FC = () => {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [vaultUploadError, setVaultUploadError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3500);
+  };
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+  }, []);
 
   // Add/Edit Record Modal state
   const [isEditorOpen, setIsEditorOpen] = useState<boolean>(false);
@@ -415,9 +453,32 @@ export const DocumentsPage: React.FC = () => {
     };
   }, [previewBlobUrl]);
 
+  // Escape key closes active modal cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (previewAttachment) {
+        if (previewBlobUrl) URL.revokeObjectURL(previewBlobUrl);
+        setPreviewBlobUrl(null);
+        setPreviewAttachment(null);
+      } else if (isVaultUploadOpen && !isVaultUploading) {
+        setVaultUploadError(null);
+        setIsVaultUploadOpen(false);
+      } else if (isEditorOpen && !isSavingRecord && !modalUploadingFile) {
+        setEditorError(null);
+        setIsEditorOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewAttachment, previewBlobUrl, isVaultUploadOpen, isVaultUploading, isEditorOpen, isSavingRecord, modalUploadingFile]);
+
   // Client-side filtered items for Tab 1 Document Register
   const filteredRegisterItems = useMemo(() => {
     return registerItems.filter((item) => {
+      if (discrepancyOnly && !item.hasDiscrepancy) {
+        return false;
+      }
       if (recordGroup !== 'All' && documentRecordGroup(item.categoryCode) !== recordGroup) return false;
       if (categoryFilter !== 'ALL' && item.categoryCode !== categoryFilter) {
         return false;
@@ -439,7 +500,7 @@ export const DocumentsPage: React.FC = () => {
       }
       return true;
     });
-  }, [registerItems, categoryFilter, statusFilter, searchQuery, recordGroup]);
+  }, [registerItems, categoryFilter, statusFilter, discrepancyOnly, searchQuery, recordGroup]);
 
   const canOpenRecord = (item: CocoComplianceMergedItem) => {
     const source = documentRecordSource(item);
@@ -450,17 +511,30 @@ export const DocumentsPage: React.FC = () => {
   const openRecordEditor = (item?: CocoComplianceMergedItem | null, customMode = false, manualOnly = false) => {
     setBannerError(null);
     setBannerSuccess(null);
+    setEditorError(null);
+
     if (item && !manualOnly) {
       const source = documentRecordSource(item);
       if (source) {
         if (!canOpenRecord(item)) return;
-        if (source.path) { window.location.assign(source.path); return; }
+        if (source.path) {
+          if (source.path === '/payroll') { navigate('payroll'); return; }
+          if (source.path === '/municipal-taxes') { navigate('municipal-taxes'); return; }
+          if (source.path === '/nfr') { navigate('nfr-ops'); return; }
+          if (source.path === '/utilities') { navigate('utilities-ops'); return; }
+          window.location.assign(source.path);
+          return;
+        }
         if (source.master) {
-          setMasterPreset(source.preset ?? null); setMasterEditor(source.master);
-          setIsEditorOpen(false); setActiveTab('MASTERS'); return;
+          setMasterPreset(source.preset ?? null);
+          setMasterEditor(source.master);
+          setIsEditorOpen(false);
+          setActiveTab('MASTERS');
+          return;
         }
       }
     }
+
     if (!canWrite) return;
     // Never round-trip source-generated values, remarks, or attachment IDs.
     // Gracefully wait for the compatible backend if a linked legacy row has no raw projection.
@@ -504,8 +578,15 @@ export const DocumentsPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file || !selectedOutletId) return;
 
+    const validationError = validateUploadFile(file);
+    if (validationError) {
+      setEditorError(validationError);
+      e.target.value = '';
+      return;
+    }
+
     setModalUploadingFile(true);
-    setBannerError(null);
+    setEditorError(null);
     try {
       const fd = new FormData();
       fd.append('file', file);
@@ -522,11 +603,12 @@ export const DocumentsPage: React.FC = () => {
         setFormAttachmentIds((prev) =>
           prev.includes(uploadedDoc.id) ? prev : [...prev, uploadedDoc.id]
         );
+        showToast(`Attached "${uploadedDoc.name}"`);
       } else {
-        setBannerError(res.error?.message || 'Attachment upload to R2 failed.');
+        setEditorError(res.error?.message || 'Attachment upload to R2 failed.');
       }
     } catch (err: any) {
-      setBannerError(err?.message || 'Network error while uploading attachment to R2 Vault.');
+      setEditorError(err?.message || 'Network error while uploading attachment to R2 Vault.');
     } finally {
       setModalUploadingFile(false);
       e.target.value = '';
@@ -539,6 +621,7 @@ export const DocumentsPage: React.FC = () => {
     if (!selectedOutletId) return;
 
     setIsSavingRecord(true);
+    setEditorError(null);
     setBannerError(null);
     setBannerSuccess(null);
 
@@ -547,7 +630,7 @@ export const DocumentsPage: React.FC = () => {
       if (formCategoryCode !== BIOMETRIC_ATTENDANCE_CODE && formAmountRupees.trim() !== '') {
         const parsedRupees = Number(formAmountRupees.trim());
         if (Number.isNaN(parsedRupees) || parsedRupees < 0) {
-          setBannerError('Please enter a valid non-negative amount in INR.');
+          setEditorError('Please enter a valid non-negative amount in INR.');
           setIsSavingRecord(false);
           return;
         }
@@ -591,16 +674,17 @@ export const DocumentsPage: React.FC = () => {
       });
 
       if (res.success && res.data) {
-        setBannerSuccess(
-          `Saved compliance record for "${res.data.categoryName}" (${selectedOutlet?.name || ''}).`
-        );
+        const savedMsg = `Saved compliance record for "${res.data.categoryName}".`;
+        setBannerSuccess(savedMsg);
+        showToast(savedMsg);
+        setEditorError(null);
         setIsEditorOpen(false);
         await fetchOutletComplianceData(selectedOutletId, reportDate);
       } else {
-        setBannerError(res.error?.message || 'Failed to save compliance record.');
+        setEditorError(res.error?.message || 'Failed to save compliance record.');
       }
     } catch (err: any) {
-      setBannerError(err?.message || 'Network error while saving compliance record.');
+      setEditorError(err?.message || 'Network error while saving compliance record.');
     } finally {
       setIsSavingRecord(false);
     }
@@ -611,7 +695,14 @@ export const DocumentsPage: React.FC = () => {
     e.preventDefault();
     if (!vaultFile || !selectedOutletId) return;
 
+    const validationError = validateUploadFile(vaultFile);
+    if (validationError) {
+      setVaultUploadError(validationError);
+      return;
+    }
+
     setIsVaultUploading(true);
+    setVaultUploadError(null);
     setBannerError(null);
     setBannerSuccess(null);
 
@@ -626,15 +717,18 @@ export const DocumentsPage: React.FC = () => {
       });
 
       if (res.success && res.data) {
-        setBannerSuccess(`Uploaded "${res.data.name}" to Cloudflare R2 Document Vault.`);
+        const msg = `Uploaded "${res.data.name}" to Document Vault.`;
+        setBannerSuccess(msg);
+        showToast(msg);
         setVaultFile(null);
+        setVaultUploadError(null);
         setIsVaultUploadOpen(false);
         await fetchOutletComplianceData(selectedOutletId, reportDate);
       } else {
-        setBannerError(res.error?.message || 'Document upload failed.');
+        setVaultUploadError(res.error?.message || 'Document upload failed.');
       }
     } catch (err: any) {
-      setBannerError(err?.message || 'Network error during document upload.');
+      setVaultUploadError(err?.message || 'Network error during document upload.');
     } finally {
       setIsVaultUploading(false);
     }
@@ -724,6 +818,7 @@ export const DocumentsPage: React.FC = () => {
           selectedOutlet?.roCode || ''
         }).`
       );
+      showToast('Downloaded One-Pager Compliance PDF');
     } catch (err: any) {
       setBannerError(err?.message || 'Network error while generating COCO One-Pager PDF.');
     } finally {
@@ -757,6 +852,7 @@ export const DocumentsPage: React.FC = () => {
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
       setBannerSuccess('Generated section-wise compliance PDF for the selected outlet.');
+      showToast('Downloaded section-wise compliance PDF');
     } catch (err: any) {
       setBannerError(err?.message || 'Network error while generating section-wise PDF.');
     } finally {
@@ -802,19 +898,19 @@ export const DocumentsPage: React.FC = () => {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <ShieldCheck className="w-6 h-6 text-orange-500" />
-              <h1 className="text-xl font-bold text-[#17365D] tracking-tight">
-                COCO Documentation
+              <ShieldCheck className="w-6 h-6 text-[#C45E15]" />
+              <h1 className="text-2xl font-semibold text-[#17365D] tracking-tight">
+                Documentation &amp; Compliance
               </h1>
             </div>
             <p className="text-[#64748B] text-sm mt-1">
-              Manage outlet compliance, supporting evidence and the section-wise PDF in one workspace.
+              Manage licences, statutory records, supporting evidence, and compliance PDFs in one place.
             </p>
           </div>
 
           {canWrite && selectedOutletId && (
-            <button type="button" onClick={() => setIsVaultUploadOpen(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-[#334155] border border-[#D7E0EA] text-sm font-medium rounded-lg">
+            <button type="button" onClick={() => { setVaultUploadError(null); setVaultFile(null); setIsVaultUploadOpen(true); }}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-[#C45E15] hover:bg-[#A84E10] text-white text-sm font-medium rounded-lg transition-colors cursor-pointer">
               <Upload className="w-4 h-4" /> Upload Evidence
             </button>
           )}
@@ -827,18 +923,18 @@ export const DocumentsPage: React.FC = () => {
             <div className="flex items-center justify-between mb-1.5">
               <label
                 htmlFor="coco-outlet-selector"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#64748B]"
+                className="block text-xs font-medium text-[#475569]"
               >
-                Select COCO Retail Outlet
+                Retail outlet
               </label>
               <label className="inline-flex items-center gap-1.5 text-xs text-[#64748B] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={showCocoOnly}
                   onChange={(e) => setShowCocoOnly(e.target.checked)}
-                  className="rounded border-[#D7E0EA] bg-[#F8FAFC] text-orange-500 focus:ring-orange-500"
+                  className="rounded border-[#D7E0EA] bg-[#F8FAFC] text-[#C45E15] focus:ring-[#C45E15]"
                 />
-                Prioritize COCO Outlets
+                Prioritize COCO outlets
               </label>
             </div>
             <div className="relative">
@@ -848,7 +944,7 @@ export const DocumentsPage: React.FC = () => {
                 value={selectedOutletId}
                 onChange={(e) => setSelectedOutletId(e.target.value)}
                 disabled={displayedOutlets.length === 0}
-                className="w-full pl-9 pr-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D] focus:outline-none focus:border-orange-500 disabled:opacity-50"
+                className="w-full pl-9 pr-3 py-2 bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-sm text-[#17365D] focus:outline-none focus:border-[#17365D] disabled:opacity-50"
               >
                 {displayedOutlets.length === 0 ? (
                   <option value="">
@@ -866,12 +962,31 @@ export const DocumentsPage: React.FC = () => {
           </div>
 
           <div className="md:col-span-3">
-            <label
-              htmlFor="coco-report-date"
-              className="block text-xs font-semibold uppercase tracking-wider text-[#64748B] mb-1.5"
-            >
-              Compliance Report Date
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="coco-report-date"
+                className="block text-xs font-medium text-[#475569]"
+              >
+                Report date
+              </label>
+              {reportDate !== getLocalDateInputValue() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const date = getLocalDateInputValue();
+                    scopeRef.current = { outletId: selectedOutletId, date };
+                    requestRef.current++;
+                    setRegisterReady(false);
+                    setOnePagerReport(null);
+                    setSectionWiseReport(null);
+                    setReportDate(date);
+                  }}
+                  className="text-[11px] font-medium text-[#17365D] underline hover:text-[#C45E15] cursor-pointer"
+                >
+                  Today
+                </button>
+              )}
+            </div>
             <div className="relative">
               <Calendar className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -879,7 +994,7 @@ export const DocumentsPage: React.FC = () => {
                 type="date"
                 value={reportDate}
                 onChange={(e) => {const date=e.target.value;if(!date)return;scopeRef.current={outletId:selectedOutletId,date};requestRef.current++;setRegisterReady(false);setOnePagerReport(null);setSectionWiseReport(null);setReportDate(date);}}
-                className="w-full pl-9 pr-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D] focus:outline-none focus:border-orange-500"
+                className="w-full pl-9 pr-3 py-2 bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-sm text-[#17365D] tabular-nums focus:outline-none focus:border-[#17365D]"
               />
             </div>
           </div>
@@ -902,15 +1017,15 @@ export const DocumentsPage: React.FC = () => {
 
       {/* Feedback Banners */}
       {bannerError && (
-        <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center justify-between gap-3 text-red-700 text-sm">
+        <div role="alert" className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between gap-3 text-red-800 text-sm">
           <div className="flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-700" />
             <span>{bannerError}</span>
           </div>
           <button
             type="button"
             onClick={() => setBannerError(null)}
-            className="text-red-800 hover:text-[#17365D] cursor-pointer"
+            className="text-red-700 hover:text-red-950 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -918,15 +1033,15 @@ export const DocumentsPage: React.FC = () => {
       )}
 
       {bannerSuccess && (
-        <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-between gap-3 text-emerald-700 text-sm">
+        <div role="status" className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3 text-emerald-900 text-sm">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
             <span>{bannerSuccess}</span>
           </div>
           <button
             type="button"
             onClick={() => setBannerSuccess(null)}
-            className="text-emerald-800 hover:text-[#17365D] cursor-pointer"
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -935,33 +1050,40 @@ export const DocumentsPage: React.FC = () => {
 
       {/* Legacy compliance summary is relevant only to its register and due-date view. */}
       {registerReady && activeTab === 'REGISTER' && <div className="space-y-2">
-
+      <p className="text-xs text-[#64748B]">Click any summary card below to filter the Compliance Register.</p>
       <div className="workspace-command-metrics grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div data-tone="valid" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
-          <div className="text-xs font-medium text-[#64748B]">VALID</div>
-          <div className="text-xl font-bold text-emerald-700 mt-1">{summary.validCount}</div>
-        </div>
-        <div data-tone="pending" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
-          <div className="text-xs font-medium text-[#64748B]">EXPIRING SOON</div>
-          <div className="text-xl font-bold text-amber-800 mt-1">{summary.expiringSoonCount}</div>
-        </div>
-        <div data-tone="urgent" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
-          <div className="text-xs font-medium text-[#64748B]">EXPIRED</div>
-          <div className="text-xl font-bold text-red-700 mt-1">{summary.expiredCount}</div>
-        </div>
-        <div data-tone="pending" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
-          <div className="text-xs font-medium text-[#64748B]">PAYMENT PENDING</div>
-          <div className="text-xl font-bold text-[#B8530D] mt-1">{summary.paymentPendingCount}</div>
-          <div className="text-[11px] text-[#64748B] mt-1">Pending approval: {summary.pendingApprovalCount ?? 0}</div>
-        </div>
-        <div data-tone="urgent" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
-          <div className="text-xs font-medium text-[#64748B]">ACTION REQUIRED</div>
-          <div className="text-xl font-bold text-rose-700 mt-1">{summary.actionRequiredCount}</div>
-        </div>
-        <div data-tone="unknown" className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
-          <div className="text-xs font-medium text-[#64748B]">NOT RECORDED</div>
-          <div className="text-2xl font-bold text-[#475569] mt-1">{summary.notRecordedCount}</div>
-        </div>
+        {([
+          { status: 'VALID', tone: 'valid', label: 'Valid', count: summary.validCount, sub: 'Active & compliant', valueClass: 'text-emerald-700' },
+          { status: 'EXPIRING_SOON', tone: 'pending', label: 'Expiring Soon', count: summary.expiringSoonCount, sub: 'Within 30 days', valueClass: 'text-amber-800' },
+          { status: 'EXPIRED', tone: 'urgent', label: 'Expired', count: summary.expiredCount, sub: 'Past validity date', valueClass: 'text-red-700' },
+          { status: 'PAYMENT_PENDING', tone: 'pending', label: 'Payment Pending', count: summary.paymentPendingCount, sub: `Pending approval: ${summary.pendingApprovalCount ?? 0}`, valueClass: 'text-[#B8530D]' },
+          { status: 'ACTION_REQUIRED', tone: 'urgent', label: 'Action Required', count: summary.actionRequiredCount, sub: 'Service / inspection due', valueClass: 'text-rose-700' },
+          { status: 'NOT_RECORDED', tone: 'unknown', label: 'Not Recorded', count: summary.notRecordedCount, sub: 'Never treated as valid', valueClass: 'text-[#475569]' },
+        ] as const).map(card => {
+          const isSelected = activeTab === 'REGISTER' && statusFilter === card.status && !discrepancyOnly;
+          return (
+            <button
+              key={card.status}
+              type="button"
+              data-tone={card.tone}
+              aria-pressed={isSelected}
+              onClick={() => {
+                setCategoryFilter('ALL');
+                setSearchQuery('');
+                setDiscrepancyOnly(false);
+                setStatusFilter(isSelected ? 'ALL' : card.status);
+                setActiveTab('REGISTER');
+              }}
+              className={`text-left bg-white border rounded-xl p-3.5 transition-colors cursor-pointer ${
+                isSelected ? 'border-[#17365D] ring-1 ring-[#17365D]' : 'border-[#E2E8F0] hover:border-[#94A3B8]'
+              }`}
+            >
+              <div className="text-xs font-medium text-[#64748B]">{card.label}</div>
+              <div className={`text-2xl font-semibold tabular-nums mt-1 ${card.valueClass}`}>{card.count}</div>
+              <div className="text-[11px] text-[#64748B] mt-0.5">{card.sub}</div>
+            </button>
+          );
+        })}
       </div>
 
       </div>}
@@ -973,13 +1095,13 @@ export const DocumentsPage: React.FC = () => {
           { id: 'DUE_DATES', label: 'Pending Actions', Icon: Clock },
           { id: 'FILES', label: 'Documents', Icon: File },
           { id: 'SECTION_WISE', label: 'Reports & PDF', Icon: FileText },
-          ...(canManageDealerMaster ? [{id:'DEALER_MASTER',label:'Dealer Master (Admin)',Icon:Building2}] as const : []),
+          ...(canManageDealerMaster ? [{ id: 'DEALER_MASTER', label: 'Dealer Master (Admin)', Icon: Building2 }] as const : []),
         ] as const).map(({ id, label, Icon }) => {
           const selected = activeTab === id || (id === 'SECTION_WISE' && activeTab === 'ONE_PAGER') || (id === 'REGISTER' && activeTab === 'MASTERS') || (id === 'DUE_DATES' && activeTab === 'WHATSAPP_ALERTS');
           return <button key={id} type="button" aria-pressed={selected}
             onClick={() => setActiveTab(id)}
             className={'inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ' +
-              (selected ? 'border-orange-500 text-[#B8530D] bg-orange-500/5' : 'border-transparent text-[#64748B] hover:text-[#334155]')}>
+              (selected ? 'border-[#C45E15] text-[#B8530D] bg-orange-50/60' : 'border-transparent text-[#64748B] hover:text-[#334155]')}>
             <Icon className="w-4 h-4" />{label}
           </button>;
         })}
@@ -993,17 +1115,17 @@ export const DocumentsPage: React.FC = () => {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-[#64748B]">Linked records are maintained at their source. Add manual evidence only where needed.</p>
-            {canWrite && selectedOutletId && <button type="button" onClick={() => openRecordEditor(null, true)} className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-[#D7E0EA] rounded-lg text-xs font-semibold text-[#17365D]"><Plus className="w-4 h-4" /> Add Custom Category</button>}
+            {canWrite && selectedOutletId && <button type="button" onClick={() => openRecordEditor(null, true)} className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-[#D7E0EA] rounded-lg text-xs font-semibold text-[#17365D] cursor-pointer"><Plus className="w-4 h-4" /> Add Custom Category</button>}
           </div>
           <div className="flex flex-wrap gap-2 items-center">
             {['All', 'Licences & safety', 'Bills & rent', 'Agreements & staff', 'Maintenance', 'Other'].map(group => (
               <button type="button" key={group} aria-pressed={recordGroup === group}
                 onClick={() => { setRecordGroup(group); setCategoryFilter('ALL'); }}
-                className={'rounded-lg border px-3 py-2 text-xs font-semibold ' + (recordGroup === group ? 'bg-[#17365D] text-white border-[#17365D]' : 'bg-white text-[#334155] border-[#D7E0EA]')}>
+                className={'rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer ' + (recordGroup === group ? 'bg-[#17365D] text-white border-[#17365D]' : 'bg-white text-[#334155] border-[#D7E0EA] hover:bg-slate-50')}>
                 {group} ({registerItems.filter(item => group === 'All' || documentRecordGroup(item.categoryCode) === group).length})
               </button>
             ))}
-            <button type="button" onClick={() => { setMasterPreset(null); setMasterEditor('agreements'); setActiveTab('MASTERS'); }} className="ml-auto rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-semibold text-[#17365D]">Agreements, claims & inspections</button>
+            <button type="button" onClick={() => { setMasterPreset(null); setMasterEditor('agreements'); setActiveTab('MASTERS'); }} className="ml-auto rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-semibold text-[#17365D] hover:bg-slate-50 cursor-pointer">Agreements, claims & inspections</button>
           </div>
           {/* Search & Category Filter Bar */}
           <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 flex flex-col md:flex-row gap-3 items-center justify-between">
@@ -1040,26 +1162,71 @@ export const DocumentsPage: React.FC = () => {
                 aria-label="Filter by compliance status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-xs text-[#334155] focus:outline-none focus:border-orange-500"
+                className="px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-xs text-[#334155] focus:outline-none focus:border-[#17365D]"
               >
                 <option value="ALL">All Statuses</option>
-                <option value="VALID">VALID</option>
-                <option value="EXPIRING_SOON">EXPIRING SOON</option>
-                <option value="EXPIRED">EXPIRED</option>
-                <option value="PAYMENT_PENDING">PAYMENT PENDING</option>
-                <option value="ACTION_REQUIRED">ACTION REQUIRED</option>
-                <option value="NOT_RECORDED">NOT RECORDED</option>
-                <option value="NOT_APPLICABLE">NOT APPLICABLE</option>
+                <option value="VALID">Valid</option>
+                <option value="EXPIRING_SOON">Expiring Soon</option>
+                <option value="EXPIRED">Expired</option>
+                <option value="PAYMENT_PENDING">Payment Pending</option>
+                <option value="ACTION_REQUIRED">Action Required</option>
+                <option value="NOT_RECORDED">Not Recorded</option>
+                <option value="NOT_APPLICABLE">Not Applicable</option>
               </select>
+
+              {(searchQuery.trim() !== '' || categoryFilter !== 'ALL' || statusFilter !== 'ALL' || discrepancyOnly) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setCategoryFilter('ALL');
+                    setStatusFilter('ALL');
+                    setDiscrepancyOnly(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-[#17365D] hover:text-[#C45E15] underline cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Clear filters
+                </button>
+              )}
             </div>
+          </div>
+
+          {/* Quick Status Filter Chips */}
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick compliance status filters">
+            {([
+              { id: 'ALL', label: `All (${registerItems.length})`, active: statusFilter === 'ALL' && !discrepancyOnly, onClick: () => { setStatusFilter('ALL'); setDiscrepancyOnly(false); } },
+              { id: 'EXPIRED', label: `Expired (${summary.expiredCount})`, active: statusFilter === 'EXPIRED' && !discrepancyOnly, onClick: () => { setStatusFilter('EXPIRED'); setDiscrepancyOnly(false); }, warn: summary.expiredCount > 0 },
+              { id: 'EXPIRING_SOON', label: `Expiring Soon (${summary.expiringSoonCount})`, active: statusFilter === 'EXPIRING_SOON' && !discrepancyOnly, onClick: () => { setStatusFilter('EXPIRING_SOON'); setDiscrepancyOnly(false); } },
+              { id: 'PAYMENT_PENDING', label: `Payment Pending (${summary.paymentPendingCount})`, active: statusFilter === 'PAYMENT_PENDING' && !discrepancyOnly, onClick: () => { setStatusFilter('PAYMENT_PENDING'); setDiscrepancyOnly(false); } },
+              { id: 'ACTION_REQUIRED', label: `Action Required (${summary.actionRequiredCount})`, active: statusFilter === 'ACTION_REQUIRED' && !discrepancyOnly, onClick: () => { setStatusFilter('ACTION_REQUIRED'); setDiscrepancyOnly(false); } },
+              { id: 'NOT_RECORDED', label: `Missing (${summary.notRecordedCount})`, active: statusFilter === 'NOT_RECORDED' && !discrepancyOnly, onClick: () => { setStatusFilter('NOT_RECORDED'); setDiscrepancyOnly(false); } },
+              ...(summary.discrepancyCount > 0 ? [{ id: 'CONFLICT', label: `Conflicts (${summary.discrepancyCount})`, active: discrepancyOnly, onClick: () => { setStatusFilter('ALL'); setDiscrepancyOnly(true); }, warn: true }] : []),
+            ] as Array<{ id: string; label: string; active: boolean; onClick: () => void; warn?: boolean }>).map(chip => (
+              <button
+                key={chip.id}
+                type="button"
+                aria-pressed={chip.active}
+                onClick={chip.onClick}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer tabular-nums ${
+                  chip.active
+                    ? 'bg-[#17365D] border-[#17365D] text-white'
+                    : chip.warn
+                    ? 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
+                    : 'bg-white border-[#CBD5E1] text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
           </div>
 
           {/* Discrepancy Alert Banner if any manual vs module conflict exists */}
           {summary.discrepancyCount > 0 && (
-            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-start gap-3">
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
               <div className="text-xs text-amber-900 space-y-1">
-                <div className="font-semibold text-amber-800">
+                <div className="font-semibold text-amber-950">
                   Authoritative Module Conflict Flagged ({summary.discrepancyCount} Category)
                 </div>
                 <p>
@@ -1070,7 +1237,7 @@ export const DocumentsPage: React.FC = () => {
           )}
 
           {reference && (reference.draft || reference.land || reference.leases.length>0) && (
-            <details className="rounded-xl border border-slate-200 bg-white p-3">
+            <details className="rounded-xl border border-slate-200 bg-white p-3.5">
               <summary className="cursor-pointer text-sm font-semibold text-[#17365D]">Land &amp; lease · Excel reference</summary>
               <p className="mt-2 text-xs text-slate-600">Source evidence only. Validity, signed contracts and payments remain in their verified records.</p>
               {reference.land && <p className="mt-2 text-sm">{[reference.land.landStatus,reference.land.landOwner,reference.land.sourceArea,reference.land.sourceAreaUnit].filter(Boolean).join(' · ')}</p>}
@@ -1081,10 +1248,11 @@ export const DocumentsPage: React.FC = () => {
                 <h4 className="text-xs font-semibold">{table.title}</h4>
                 <dl className="grid grid-cols-[minmax(120px,1fr)_2fr] gap-1 text-xs mt-2">{table.rows.map(([field,value])=><React.Fragment key={field}><dt className="text-slate-500">{field}</dt><dd>{value}</dd></React.Fragment>)}</dl>
               </div>)}
-              {canManageDealerMaster&&<button type="button" onClick={()=>setActiveTab('DEALER_MASTER')} className="mt-3 text-xs font-semibold underline text-[#17365D]">Open Dealer Master</button>}
+              {canManageDealerMaster&&<button type="button" onClick={()=>setActiveTab('DEALER_MASTER')} className="mt-3 text-xs font-semibold underline text-[#17365D] cursor-pointer">Open Dealer Master</button>}
             </details>
           )}
           {dealerReferenceError&&canManageDealerMaster&&<p role="status" className="text-xs text-slate-500">{dealerReferenceError}</p>}
+
           {/* Main Compliance Register Table */}
           <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
@@ -1110,7 +1278,7 @@ export const DocumentsPage: React.FC = () => {
               <div className="admin-table-scroll overflow-x-auto" role="region" aria-label="Scrollable administration table" tabIndex={0}>
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC]/60 text-[11px] font-semibold text-[#64748B] uppercase tracking-wider">
+                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#475569]">
                       <th className="py-3 px-3.5">Category / Particular</th>
                       <th className="py-3 px-3.5">Status</th>
                       <th className="py-3 px-3.5">Validity / Due Date</th>
@@ -1119,7 +1287,7 @@ export const DocumentsPage: React.FC = () => {
                       <th className="py-3 px-3.5 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70 text-sm">
+                  <tbody className="divide-y divide-slate-200 text-sm">
                     {filteredRegisterItems.map((item) => {
                       const statusStyle = STATUS_BADGE_STYLES[item.complianceStatus];
                       const payStyle = PAYMENT_BADGE_STYLES[item.paymentStatus];
@@ -1128,8 +1296,8 @@ export const DocumentsPage: React.FC = () => {
                       return (
                         <tr
                           key={item.categoryCode}
-                          className={`hover:bg-[#F1F5F9]/30 transition-colors ${
-                            isMissing ? 'bg-[#F8FAFC]/30' : ''
+                          className={`hover:bg-[#F8FAFC] transition-colors ${
+                            isMissing ? 'bg-slate-50/60' : ''
                           }`}
                         >
 
@@ -1137,7 +1305,7 @@ export const DocumentsPage: React.FC = () => {
                             <div className="font-semibold text-[#17365D] flex items-center gap-2">
                               <span>{item.categoryName}</span>
                               {item.isCustomCategory && (
-                                <span className="px-1.5 py-0.5 text-[10px] rounded bg-purple-500/15 text-violet-800 border border-purple-500/30">
+                                <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-violet-50 text-violet-800 border border-violet-200">
                                   Custom
                                 </span>
                               )}
@@ -1159,9 +1327,21 @@ export const DocumentsPage: React.FC = () => {
                             {documentRecordSource(item) && !item.linkedModuleData && <div className="text-[11px] text-[#64748B] mt-1">Source: {documentRecordSource(item)!.label}</div>}
                             {item.authoritativeSource !== 'MANUAL' &&
                               item.authoritativeSource !== 'NONE' && (
-                                <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-800 border border-blue-500/20">
-                                  <Link2 className="w-3 h-3" />
-                                  Linked: {SOURCE_LABELS[item.authoritativeSource]} (Read-Only)
+                                <div className="flex flex-wrap items-center gap-2 mt-1">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-900 border border-blue-200">
+                                    <Link2 className="w-3 h-3" />
+                                    Linked: {SOURCE_LABELS[item.authoritativeSource]} (Read-Only)
+                                  </span>
+                                  {SOURCE_MODULE_LINK[item.authoritativeSource] && (
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate(SOURCE_MODULE_LINK[item.authoritativeSource]!.page)}
+                                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#17365D] underline hover:text-[#C45E15] cursor-pointer"
+                                    >
+                                      {SOURCE_MODULE_LINK[item.authoritativeSource]!.label}
+                                      <ArrowUpRight className="w-3 h-3" />
+                                    </button>
+                                  )}
                                 </div>
                               )}
                           </td>
@@ -1269,8 +1449,8 @@ export const DocumentsPage: React.FC = () => {
                             )}
 
                             {item.hasDiscrepancy && item.discrepancyNote && (
-                              <div className="mt-1.5 p-2 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-900">
-                                <span className="font-semibold text-amber-800">Discrepancy: </span>
+                              <div className="mt-1.5 p-2 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                                <span className="font-semibold text-amber-950">Discrepancy: </span>
                                 {item.discrepancyNote}
                               </div>
                             )}
@@ -1294,7 +1474,7 @@ export const DocumentsPage: React.FC = () => {
                                       type="button"
                                       onClick={() => handleViewAttachment(att)}
                                       title="View Attachment"
-                                      className="p-0.5 text-blue-400 hover:text-blue-800 cursor-pointer"
+                                      className="p-0.5 text-blue-700 hover:text-blue-900 cursor-pointer"
                                     >
                                       <Eye className="w-3.5 h-3.5" />
                                     </button>
@@ -1325,9 +1505,9 @@ export const DocumentsPage: React.FC = () => {
                                 {recordActionLabel(item)}
                               </button>
                             )}
-                            {item.categoryCode === 'WAGES_INCENTIVES_MISC' && hasPermission(PERMISSIONS.PAYROLL_READ) && <button type="button" className="block ml-auto mt-1 text-xs text-[#17365D] underline" onClick={() => window.location.assign('/payroll')}>Open Payroll</button>}
-                            {assetInspectionCategory(item.categoryCode) && <button type="button" className="block ml-auto mt-1 text-xs text-[#17365D] underline" onClick={openInspections}>Inspections</button>}
-                            {documentRecordSource(item) && canWrite && item.id && (!item.linkedModuleData || item.manualRecord) && <button type="button" className="block ml-auto mt-1 text-xs text-[#475569] underline" onClick={() => openRecordEditor(item, item.isCustomCategory, true)}>Legacy evidence</button>}
+                            {item.categoryCode === 'WAGES_INCENTIVES_MISC' && hasPermission(PERMISSIONS.PAYROLL_READ) && <button type="button" className="block ml-auto mt-1 text-xs text-[#17365D] underline cursor-pointer" onClick={() => navigate('payroll')}>Open Payroll</button>}
+                            {assetInspectionCategory(item.categoryCode) && <button type="button" className="block ml-auto mt-1 text-xs text-[#17365D] underline cursor-pointer" onClick={openInspections}>Inspections</button>}
+                            {documentRecordSource(item) && canWrite && item.id && (!item.linkedModuleData || item.manualRecord) && <button type="button" className="block ml-auto mt-1 text-xs text-[#475569] underline cursor-pointer" onClick={() => openRecordEditor(item, item.isCustomCategory, true)}>Legacy evidence</button>}
                             {!canOpenRecord(item) && documentRecordSource(item) && <span className="block text-xs text-[#64748B]">Source access required</span>}
                           </td>
                         </tr>
@@ -1352,7 +1532,7 @@ export const DocumentsPage: React.FC = () => {
       )}
       {activeTab === 'FILES' && registerReady && (
           <section className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-y border-[#E2E8F0] flex items-center justify-between">
+            <div className="px-5 py-3.5 border-y border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-[#17365D]">
                   Document Vault
@@ -1361,7 +1541,19 @@ export const DocumentsPage: React.FC = () => {
                   Uploaded PDF, JPG and PNG evidence for this outlet.
                 </p>
               </div>
-
+              {vaultDocs.length > 0 && (
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={vaultSearch}
+                    onChange={(e) => setVaultSearch(e.target.value)}
+                    placeholder="Filter uploaded files..."
+                    aria-label="Filter uploaded files"
+                    className="w-full pl-8 pr-3 py-1.5 bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-xs text-[#17365D] placeholder-slate-400 focus:outline-none focus:border-[#17365D]"
+                  />
+                </div>
+              )}
             </div>
 
             {vaultDocs.length === 0 ? (
@@ -1372,39 +1564,41 @@ export const DocumentsPage: React.FC = () => {
               <div className="admin-table-scroll overflow-x-auto" role="region" aria-label="Scrollable administration table" tabIndex={0}>
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC]/40 text-[11px] font-semibold text-[#64748B] uppercase">
+                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#475569]">
                       <th className="py-2.5 px-4">Document Name</th>
                       <th className="py-2.5 px-4">Type</th>
                       <th className="py-2.5 px-4">Size</th>
                       <th className="py-2.5 px-4">Uploaded At</th>
-                      <th className="py-2.5 px-4 text-right">Authenticated Actions</th>
+                      <th className="py-2.5 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60 text-xs">
-                    {vaultDocs.map((doc) => (
-                      <tr key={doc.id} className="hover:bg-[#F1F5F9]/30">
+                  <tbody className="divide-y divide-slate-200 text-xs">
+                    {vaultDocs
+                      .filter(doc => !vaultSearch.trim() || doc.name.toLowerCase().includes(vaultSearch.trim().toLowerCase()) || doc.mimeType.toLowerCase().includes(vaultSearch.trim().toLowerCase()))
+                      .map((doc) => (
+                      <tr key={doc.id} className="hover:bg-[#F8FAFC]">
                         <td className="py-2.5 px-4 font-medium text-[#17365D] flex items-center gap-2">
                           {getFileIcon(doc.mimeType)}
                           <span>{doc.name}</span>
                         </td>
                         <td className="py-2.5 px-4 font-mono text-[#64748B]">{doc.mimeType}</td>
-                        <td className="py-2.5 px-4 text-[#64748B]">{formatBytes(doc.sizeBytes)}</td>
-                        <td className="py-2.5 px-4 text-[#64748B]">
+                        <td className="py-2.5 px-4 text-[#64748B] tabular-nums">{formatBytes(doc.sizeBytes)}</td>
+                        <td className="py-2.5 px-4 text-[#64748B] tabular-nums">
                           {new Date(doc.createdAt).toLocaleString()}
                         </td>
                         <td className="py-2.5 px-4 text-right space-x-2">
                           <button
                             type="button"
                             onClick={() => handleViewAttachment(doc)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-500/10 hover:bg-blue-500/20 text-blue-800 border border-blue-500/20 rounded cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            View Attachment
+                            View
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDownloadAttachment(doc)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-800 border border-emerald-500/20 rounded cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                             Download
@@ -1424,10 +1618,13 @@ export const DocumentsPage: React.FC = () => {
       {/* ===================================================================== */}
       {activeTab === 'ONE_PAGER' && (
         <div className="space-y-5">
-          <button type="button" onClick={() => setActiveTab('SECTION_WISE')} className="text-sm font-semibold text-[#17365D] underline">← Back to section-wise report</button>
+          <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-white p-1" role="group" aria-label="Compliance report format">
+            <button type="button" onClick={() => setActiveTab('SECTION_WISE')} className="px-3.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-[#17365D] cursor-pointer">Section-wise Report</button>
+            <button type="button" onClick={() => setActiveTab('ONE_PAGER')} className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#17365D] text-white cursor-pointer">One-Page Summary (Legacy)</button>
+          </div>
           <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#B8530D]">
+              <div className="text-xs font-medium text-[#B8530D]">
                 A4 Portrait Printable Compliance Summary
               </div>
               <h3 className="text-xl font-bold text-[#17365D] mt-0.5">
@@ -1451,7 +1648,7 @@ export const DocumentsPage: React.FC = () => {
               type="button"
               onClick={handleGenerateOnePagerPdf}
               disabled={isGeneratingPdf || !selectedOutletId}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#C45E15] hover:bg-[#A84E10] disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4" />
               {isGeneratingPdf ? 'Generating PDF...' : 'Generate COCO One-Pager PDF'}
@@ -1463,7 +1660,7 @@ export const DocumentsPage: React.FC = () => {
             <div className="admin-table-scroll overflow-x-auto" role="region" aria-label="Scrollable administration table" tabIndex={0}>
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#D7E0EA] bg-[#F8FAFC] text-xs font-bold text-[#334155] uppercase tracking-wider">
+                  <tr className="border-b border-[#D7E0EA] bg-[#F8FAFC] text-xs font-semibold text-[#334155]">
                     <th className="py-3.5 px-4 border-r border-[#E2E8F0] w-16 text-center">
                       Sr. No.
                     </th>
@@ -1483,7 +1680,7 @@ export const DocumentsPage: React.FC = () => {
                     <th className="py-3.5 px-4">Remarks / Action Required</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800 text-sm">
+                <tbody className="divide-y divide-slate-200 text-sm">
                   {(onePagerReport?.rows || []).map((row) => {
                     const badge = STATUS_BADGE_STYLES[row.complianceStatus];
                     return (
@@ -1532,7 +1729,7 @@ export const DocumentsPage: React.FC = () => {
 
             {onePagerReport && onePagerReport.customRows.length > 0 && (
               <div className="border-t border-[#E2E8F0] p-4 bg-[#F8FAFC]/40">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-[#64748B] mb-2">
+                <h4 className="text-xs font-semibold text-[#475569] mb-2">
                   Additional Custom Categories (Included in Annex Page)
                 </h4>
                 <div className="space-y-1.5 text-xs text-[#475569]">
@@ -1555,11 +1752,10 @@ export const DocumentsPage: React.FC = () => {
       )}
 
 
-      {/* Draft-backed 26-field source available for all 131 ROs, even before active registration. */}
       {activeTab === 'MASTERS' && <div className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" className="text-sm font-semibold text-[#17365D] underline" onClick={() => setActiveTab('REGISTER')}>← Back to compliance register</button>
-        {canManageDealerMaster && <button type="button" onClick={()=>setActiveTab('DEALER_MASTER')} className="text-xs font-semibold underline text-[#17365D]">Open Dealer Master</button>}
-        {hasPermission(PERMISSIONS.PAYROLL_READ) && <button type="button" className="rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-semibold" onClick={() => window.location.assign('/payroll')}>Open Payroll</button>}
+        <button type="button" className="text-sm font-semibold text-[#17365D] underline cursor-pointer" onClick={() => setActiveTab('REGISTER')}>← Back to compliance register</button>
+        {canManageDealerMaster && <button type="button" onClick={()=>setActiveTab('DEALER_MASTER')} className="text-xs font-semibold underline text-[#17365D] cursor-pointer">Open Dealer Master</button>}
+        {hasPermission(PERMISSIONS.PAYROLL_READ) && <button type="button" className="rounded-lg border border-[#D7E0EA] bg-white px-3 py-2 text-xs font-semibold cursor-pointer" onClick={() => navigate('payroll')}>Open Payroll</button>}
       </div>}
       {activeTab === 'DEALER_MASTER' && canManageDealerMaster && (
         <div className="space-y-4">
@@ -1575,7 +1771,7 @@ export const DocumentsPage: React.FC = () => {
           <DealerExcelLeaseSourcesPanel outlets={outlets} activeOutletId={selectedOutletId}
             onSourceLoaded={setDealerMasterSourceRows} onChooseOutlet={viewRegisteredAgreements}/>
           {selectedOutletId&&reference?.storageReady&&<section className="rounded-xl border bg-white p-3">
-            <button type="button" aria-expanded={showStructuredReview} onClick={()=>setShowStructuredReview(v=>!v)} className="text-sm font-semibold text-[#17365D]">Verify structured lease evidence for selected outlet</button>
+            <button type="button" aria-expanded={showStructuredReview} onClick={()=>setShowStructuredReview(v=>!v)} className="text-sm font-semibold text-[#17365D] cursor-pointer">Verify structured lease evidence for selected outlet</button>
             {showStructuredReview&&<DealerLeaseSourceReviewPanel key={selectedOutletId} outletId={selectedOutletId} revision={refreshRevision}/>}
           </section>}
         </div>
@@ -1602,9 +1798,13 @@ export const DocumentsPage: React.FC = () => {
       {/* TAB 4 — SECTION-WISE REPORT & PDF EXPORT */}
       {activeTab === 'SECTION_WISE' && (
         <div className="space-y-5">
+          <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-white p-1" role="group" aria-label="Compliance report format">
+            <button type="button" onClick={() => setActiveTab('SECTION_WISE')} className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#17365D] text-white cursor-pointer">Section-wise Report</button>
+            <button type="button" onClick={() => setActiveTab('ONE_PAGER')} className="px-3.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-[#17365D] cursor-pointer">One-Page Summary (Legacy)</button>
+          </div>
           <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#B8530D]">
+              <p className="text-xs font-semibold text-[#B8530D]">
                 A4 Portrait · Separate Report Sections
               </p>
               <h3 className="text-xl font-bold text-[#17365D] mt-1">Section-wise Operations &amp; Compliance Report</h3>
@@ -1617,13 +1817,12 @@ export const DocumentsPage: React.FC = () => {
               type="button"
               onClick={handleGenerateSectionWisePdf}
               disabled={!selectedOutletId || isGeneratingSectionPdf || isSectionWiseLoading}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-sm font-semibold rounded-lg"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#C45E15] hover:bg-[#A84E10] disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4" />
               {isGeneratingSectionPdf ? 'Generating PDF...' : 'Download Section-wise PDF'}
             </button>
           </div>
-          <div className="flex justify-end"><button type="button" onClick={() => setActiveTab('ONE_PAGER')} className="text-xs text-[#64748B] underline">Legacy one-page report</button></div>
           {isSectionWiseLoading && (
             <div className="p-6 text-sm text-[#64748B] bg-white border border-[#E2E8F0] rounded-xl">
               Loading saved documents and linked operational records...
@@ -1684,8 +1883,8 @@ export const DocumentsPage: React.FC = () => {
       {/* TAB 3 — DUE DATES & PENDING ACTIONS                                   */}
       {/* ===================================================================== */}
       {(activeTab === 'DUE_DATES' || activeTab === 'WHATSAPP_ALERTS') && <div className="flex flex-wrap gap-2">
-        <button type="button" aria-pressed={activeTab === 'DUE_DATES'} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold" onClick={() => setActiveTab('DUE_DATES')}>Due dates & actions</button>
-        <button type="button" aria-pressed={activeTab === 'WHATSAPP_ALERTS'} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold flex items-center gap-2" onClick={() => setActiveTab('WHATSAPP_ALERTS')}><MessageCircle className="w-4 h-4" /> WhatsApp Alerts</button>
+        <button type="button" aria-pressed={activeTab === 'DUE_DATES'} className={'rounded-lg border px-3 py-2 text-sm font-semibold cursor-pointer ' + (activeTab === 'DUE_DATES' ? 'bg-[#17365D] text-white border-[#17365D]' : 'bg-white text-[#334155] border-[#CBD5E1]')} onClick={() => setActiveTab('DUE_DATES')}>Due dates & actions</button>
+        <button type="button" aria-pressed={activeTab === 'WHATSAPP_ALERTS'} className={'rounded-lg border px-3 py-2 text-sm font-semibold flex items-center gap-2 cursor-pointer ' + (activeTab === 'WHATSAPP_ALERTS' ? 'bg-[#17365D] text-white border-[#17365D]' : 'bg-white text-[#334155] border-[#CBD5E1]')} onClick={() => setActiveTab('WHATSAPP_ALERTS')}><MessageCircle className="w-4 h-4" /> WhatsApp Alerts</button>
       </div>}
       {activeTab === 'WHATSAPP_ALERTS' && canRead && <WhatsAppAlertsPanel />}
       {activeTab === 'DUE_DATES' && registerReady && (
@@ -1693,7 +1892,7 @@ export const DocumentsPage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* 1. Expired Documents */}
             <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-red-500/5">
+              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-red-50/70">
                 <div className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-red-700" />
                   <h3 className="text-sm font-semibold text-[#17365D]">
@@ -1710,11 +1909,11 @@ export const DocumentsPage: React.FC = () => {
                     {dueDatesAndActions.expired.map((item) => (
                       <div
                         key={item.categoryCode}
-                        className="p-3 bg-[#F8FAFC] border border-red-500/20 rounded-lg flex items-center justify-between gap-3"
+                        className="p-3 bg-[#F8FAFC] border border-red-200 rounded-lg flex items-center justify-between gap-3"
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#17365D]">{item.categoryName}</div>
-                          <div className="text-xs text-red-800 mt-0.5">
+                          <div className="text-xs text-red-800 mt-0.5 tabular-nums">
                             Expired on {formatComplianceDateDisplay(item.validityDueDate)}{' '}
                             {item.daysUntilDue !== null
                               ? `(${Math.abs(item.daysUntilDue)} days overdue)`
@@ -1725,7 +1924,7 @@ export const DocumentsPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openRecordEditor(item, item.isCustomCategory)}
-                            className="px-2.5 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-xs text-[#334155] rounded border border-[#D7E0EA] cursor-pointer"
+                            className="px-2.5 py-1 bg-white hover:bg-slate-50 text-xs font-medium text-[#17365D] rounded border border-[#CBD5E1] cursor-pointer"
                           >
                             {recordActionLabel(item)}
                           </button>
@@ -1739,22 +1938,22 @@ export const DocumentsPage: React.FC = () => {
 
             {/* 2. Expiring within 30, 60 or 90 days */}
             <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-amber-500/5">
+              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-amber-50/70">
                 <div className="flex items-center gap-2">
                   <Clock className="w-4 h-4 text-amber-700" />
                   <h3 className="text-sm font-semibold text-[#17365D]">
                     Expiring Within {expiryHorizon} Days ({expiringBySelectedHorizon.length})
                   </h3>
                 </div>
-                <div className="inline-flex rounded-lg bg-[#F8FAFC] p-0.5 border border-[#E2E8F0]">
+                <div className="inline-flex rounded-lg bg-white p-0.5 border border-[#E2E8F0]">
                   {([30, 60, 90] as ExpiryHorizon[]).map((days) => (
                     <button
                       key={days}
                       type="button"
                       onClick={() => setExpiryHorizon(days)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer tabular-nums ${
                         expiryHorizon === days
-                          ? 'bg-amber-500 text-slate-950 font-semibold'
+                          ? 'bg-[#17365D] text-white font-semibold'
                           : 'text-[#64748B] hover:text-[#17365D]'
                       }`}
                     >
@@ -1779,7 +1978,7 @@ export const DocumentsPage: React.FC = () => {
                     {expiringBySelectedHorizon.map((item) => (
                       <div
                         key={item.categoryCode}
-                        className="p-3 bg-[#F8FAFC] border border-amber-500/20 rounded-lg flex items-center justify-between gap-3"
+                        className="p-3 bg-[#F8FAFC] border border-amber-200 rounded-lg flex items-center justify-between gap-3"
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#17365D]">{item.categoryName}</div>
@@ -1806,7 +2005,7 @@ export const DocumentsPage: React.FC = () => {
 
             {/* 3. Payments Pending */}
             <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-orange-500/5">
+              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-orange-50/70">
                 <div className="flex items-center gap-2">
                   <IndianRupee className="w-4 h-4 text-[#B8530D]" />
                   <h3 className="text-sm font-semibold text-[#17365D]">
@@ -1824,7 +2023,7 @@ export const DocumentsPage: React.FC = () => {
                     {dueDatesAndActions.paymentsPending.map((item) => (
                       <div
                         key={item.categoryCode}
-                        className="p-3 bg-[#F8FAFC] border border-orange-500/20 rounded-lg flex items-center justify-between gap-3"
+                        className="p-3 bg-[#F8FAFC] border border-orange-200 rounded-lg flex items-center justify-between gap-3"
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#17365D]">
@@ -1842,7 +2041,7 @@ export const DocumentsPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openRecordEditor(item, item.isCustomCategory)}
-                            className="px-2.5 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-xs text-[#334155] rounded border border-[#D7E0EA] cursor-pointer"
+                            className="px-2.5 py-1 bg-white hover:bg-slate-50 text-xs font-medium text-[#17365D] rounded border border-[#CBD5E1] cursor-pointer"
                           >
                             {recordActionLabel(item)}
                           </button>
@@ -1856,7 +2055,7 @@ export const DocumentsPage: React.FC = () => {
 
             {/* 4. Service & Inspection Actions Pending */}
             <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-rose-500/5">
+              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between bg-rose-50/70">
                 <div className="flex items-center gap-2">
                   <Wrench className="w-4 h-4 text-rose-700" />
                   <h3 className="text-sm font-semibold text-[#17365D]">
@@ -1874,7 +2073,7 @@ export const DocumentsPage: React.FC = () => {
                     {dueDatesAndActions.serviceActionsPending.map((item) => (
                       <div
                         key={item.categoryCode}
-                        className="p-3 bg-[#F8FAFC] border border-rose-500/20 rounded-lg flex items-center justify-between gap-3"
+                        className="p-3 bg-[#F8FAFC] border border-rose-200 rounded-lg flex items-center justify-between gap-3"
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#17365D]">{item.categoryName}</div>
@@ -1903,7 +2102,7 @@ export const DocumentsPage: React.FC = () => {
           </div>
 
           <button type="button" onClick={() => { setRecordGroup('All'); setCategoryFilter('ALL'); setSearchQuery(''); setStatusFilter('NOT_RECORDED'); setActiveTab('REGISTER'); }}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#17365D] underline">
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#17365D] underline cursor-pointer">
             View missing compliance records ({dueDatesAndActions.notRecorded.length})
           </button>
 
@@ -1914,8 +2113,14 @@ export const DocumentsPage: React.FC = () => {
       {/* MODAL: ADD / EDIT COMPLIANCE RECORD                                   */}
       {/* ===================================================================== */}
       {isEditorOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="iocl-scroll-panel bg-white border border-[#D7E0EA] rounded-xl max-w-2xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => { if (!isSavingRecord && !modalUploadingFile) { setEditorError(null); setIsEditorOpen(false); } }}
+        >
+          <div
+            className="iocl-scroll-panel bg-white border border-[#D7E0EA] rounded-xl max-w-2xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <div>
                 <h3 className="text-lg font-bold text-[#17365D]">
@@ -1934,28 +2139,51 @@ export const DocumentsPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsEditorOpen(false)}
+                onClick={() => { setEditorError(null); setIsEditorOpen(false); }}
                 className="text-[#64748B] hover:text-[#17365D] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {editorError && (
+              <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 shrink-0" />{editorError}</span>
+                <button type="button" onClick={() => setEditorError(null)} className="text-red-700 hover:text-red-900 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+              </div>
+            )}
+
             {editingItem?.linkedModuleData && (
-              <div className="p-3.5 bg-blue-500/10 border border-blue-500/30 rounded-lg text-xs text-blue-200 space-y-1">
-                <div className="font-semibold text-blue-800 flex items-center gap-1.5">
-                  <Link2 className="w-3.5 h-3.5" />
-                  Source record (read-only):{' '}
-                  {editingItem.linkedModuleData.sourceLabel}
+              <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-lg text-xs text-slate-700 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-blue-900 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5" />
+                    Source record (read-only): {editingItem.linkedModuleData.sourceLabel}
+                  </div>
+                  {SOURCE_MODULE_LINK[editingItem.authoritativeSource] && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = SOURCE_MODULE_LINK[editingItem.authoritativeSource]!.page;
+                        setIsEditorOpen(false);
+                        setEditorError(null);
+                        navigate(target);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-300 bg-white px-2.5 py-1 text-[11px] font-medium text-[#17365D] hover:bg-blue-50 cursor-pointer"
+                    >
+                      {SOURCE_MODULE_LINK[editingItem.authoritativeSource]!.label}
+                      <ArrowUpRight className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
                 <p>
                   {editingItem.linkedModuleData.summaryText} • Status:{' '}
-                  <strong>{editingItem.linkedModuleData.paymentStatus}</strong> • Amount:{' '}
-                  <strong>
+                  <strong className="text-[#17365D]">{editingItem.linkedModuleData.paymentStatus}</strong> • Amount:{' '}
+                  <strong className="text-[#17365D]">
                     {formatIndianCurrencyFromPaise(editingItem.linkedModuleData.amountPaise)}
                   </strong>
                 </p>
-                <p className="text-[11px] text-blue-800/80">
+                <p className="text-[11px] text-blue-900/80">
                   Only original manual evidence is editable here. Source records and their attachments remain separate.
                 </p>
               </div>
@@ -2055,7 +2283,6 @@ export const DocumentsPage: React.FC = () => {
                   </label>
                   <input
                     type="date"
-                    disabled={formCategoryCode === BIOMETRIC_ATTENDANCE_CODE}
                     value={formValidityDueDate}
                     onChange={(e) => setFormValidityDueDate(e.target.value)}
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
@@ -2072,7 +2299,6 @@ export const DocumentsPage: React.FC = () => {
                   </label>
                   <input
                     type="date"
-                    disabled={formCategoryCode === BIOMETRIC_ATTENDANCE_CODE}
                     value={formLastServiceDate}
                     onChange={(e) => setFormLastServiceDate(e.target.value)}
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
@@ -2089,7 +2315,6 @@ export const DocumentsPage: React.FC = () => {
                     type="number"
                     step="0.01"
                     min="0"
-                    disabled={formCategoryCode === BIOMETRIC_ATTENDANCE_CODE}
                     value={formAmountRupees}
                     onChange={(e) => setFormAmountRupees(e.target.value)}
                     placeholder="e.g., 24500"
@@ -2105,7 +2330,6 @@ export const DocumentsPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    disabled={formCategoryCode === BIOMETRIC_ATTENDANCE_CODE}
                     value={formFrequency}
                     onChange={(e) => setFormFrequency(e.target.value)}
                     placeholder="Monthly / Quarterly / Yearly"
@@ -2122,7 +2346,6 @@ export const DocumentsPage: React.FC = () => {
                     Payment Status
                   </label>
                   <select
-                    disabled={formCategoryCode === BIOMETRIC_ATTENDANCE_CODE}
                     value={formPaymentStatus}
                     onChange={(e) => setFormPaymentStatus(e.target.value as CocoPaymentStatus)}
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
@@ -2143,7 +2366,6 @@ export const DocumentsPage: React.FC = () => {
                   </label>
                   <input
                     type="date"
-                    disabled={formCategoryCode === BIOMETRIC_ATTENDANCE_CODE}
                     value={formPaymentDate}
                     onChange={(e) => setFormPaymentDate(e.target.value)}
                     className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-sm text-[#17365D]"
@@ -2197,8 +2419,8 @@ export const DocumentsPage: React.FC = () => {
               {/* Supporting Attachments Section */}
               <div className="border-t border-[#E2E8F0] pt-4 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#475569]">
-                    Supporting Attachments (Cloudflare R2 Document Vault)
+                  <label className="block text-xs font-semibold text-[#475569]">
+                    Supporting Attachments (Document Vault)
                   </label>
                   <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#F1F5F9] hover:bg-[#E8EEF5] text-orange-800 border border-[#D7E0EA] rounded text-xs font-medium cursor-pointer">
                     <Upload className="w-3.5 h-3.5" />
@@ -2262,8 +2484,8 @@ export const DocumentsPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingRecord}
-                  className="px-5 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
+                  disabled={isSavingRecord || modalUploadingFile}
+                  className="px-5 py-2 bg-[#C45E15] hover:bg-[#A84E10] disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer transition-colors"
                 >
                   {isSavingRecord ? 'Saving...' : 'Save Compliance Record'}
                 </button>
@@ -2277,21 +2499,34 @@ export const DocumentsPage: React.FC = () => {
       {/* MODAL: STANDALONE R2 DOCUMENT VAULT UPLOAD                            */}
       {/* ===================================================================== */}
       {isVaultUploadOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="iocl-scroll-panel bg-white border border-[#D7E0EA] rounded-xl max-w-md w-full p-6 space-y-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          onClick={() => { if (!isVaultUploading) { setVaultUploadError(null); setIsVaultUploadOpen(false); } }}
+        >
+          <div
+            className="iocl-scroll-panel bg-white border border-[#D7E0EA] rounded-xl max-w-md w-full p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <h3 className="text-base font-bold text-[#17365D] flex items-center gap-2">
-                <Upload className="w-4 h-4 text-orange-500" />
-                Upload to Cloudflare R2 Document Vault
+                <Upload className="w-4 h-4 text-[#C45E15]" />
+                Upload Evidence to Document Vault
               </h3>
               <button
                 type="button"
-                onClick={() => setIsVaultUploadOpen(false)}
+                onClick={() => { setVaultUploadError(null); setIsVaultUploadOpen(false); }}
                 className="text-[#64748B] hover:text-[#17365D] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {vaultUploadError && (
+              <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{vaultUploadError}</span>
+              </div>
+            )}
 
             <form onSubmit={handleStandaloneVaultUpload} className="space-y-4">
               <div className="text-xs text-[#64748B]">
@@ -2309,25 +2544,30 @@ export const DocumentsPage: React.FC = () => {
                   type="file"
                   required
                   accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-                  onChange={(e) => setVaultFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-[#64748B] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-orange-500/15 file:text-[#B8530D] hover:file:bg-orange-500/25 cursor-pointer border border-[#E2E8F0] rounded-lg p-1.5 bg-[#F8FAFC]"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setVaultFile(f);
+                    if (f) setVaultUploadError(validateUploadFile(f));
+                    else setVaultUploadError(null);
+                  }}
+                  className="w-full text-xs text-[#64748B] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-orange-50 file:text-[#B8530D] hover:file:bg-orange-100 cursor-pointer border border-[#E2E8F0] rounded-lg p-1.5 bg-[#F8FAFC]"
                 />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsVaultUploadOpen(false)}
+                  onClick={() => { setVaultUploadError(null); setIsVaultUploadOpen(false); }}
                   className="px-3.5 py-2 bg-[#F1F5F9] text-[#475569] text-xs rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={!vaultFile || isVaultUploading}
-                  className="px-4 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  disabled={!vaultFile || Boolean(vaultUploadError) || isVaultUploading}
+                  className="px-4 py-2 bg-[#C45E15] hover:bg-[#A84E10] disabled:opacity-50 text-white text-xs font-semibold rounded-lg cursor-pointer transition-colors"
                 >
-                  {isVaultUploading ? 'Uploading...' : 'Upload to R2 Vault'}
+                  {isVaultUploading ? 'Uploading...' : 'Upload Evidence'}
                 </button>
               </div>
             </form>
@@ -2339,8 +2579,18 @@ export const DocumentsPage: React.FC = () => {
       {/* MODAL: AUTHENTICATED ATTACHMENT VIEWER                                */}
       {/* ===================================================================== */}
       {previewAttachment && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="iocl-scroll-panel bg-white border border-[#D7E0EA] rounded-xl max-w-4xl w-full p-5 space-y-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4"
+          onClick={() => {
+            if (previewBlobUrl) URL.revokeObjectURL(previewBlobUrl);
+            setPreviewBlobUrl(null);
+            setPreviewAttachment(null);
+          }}
+        >
+          <div
+            className="iocl-scroll-panel bg-white border border-[#D7E0EA] rounded-xl max-w-4xl w-full p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <div className="flex items-center gap-2">
                 {getFileIcon(previewAttachment.mimeType)}
@@ -2399,6 +2649,16 @@ export const DocumentsPage: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 rounded-lg bg-[#17365D] px-4 py-2.5 text-sm font-medium text-white shadow-lg"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+          <span>{toast}</span>
         </div>
       )}
     </div>

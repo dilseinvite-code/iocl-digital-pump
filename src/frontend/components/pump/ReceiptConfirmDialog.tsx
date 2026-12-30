@@ -5,11 +5,14 @@ export interface ReceiptConfirmConfig {
   title: string;
   description: string;
   confirmLabel: string;
-  tone?: 'primary' | 'danger' | 'emerald';
+  cancelLabel?: string;
+  tone?: 'primary' | 'danger' | 'emerald' | 'orange';
   requireReason?: boolean;
   reasonLabel?: string;
   reasonPlaceholder?: string;
+  defaultReason?: string;
   minReasonLength?: number;
+  maxReasonLength?: number;
   onConfirm: (reason: string) => void | Promise<void>;
 }
 
@@ -24,7 +27,7 @@ export const ReceiptConfirmDialog: React.FC<Props> = ({ config, busy = false, on
   const [localError, setLocalError] = useState('');
 
   useEffect(() => {
-    setReason('');
+    setReason(config?.defaultReason || '');
     setLocalError('');
   }, [config]);
 
@@ -40,21 +43,29 @@ export const ReceiptConfirmDialog: React.FC<Props> = ({ config, busy = false, on
   if (!config) return null;
 
   const minLen = config.minReasonLength ?? 5;
+  const maxLen = config.maxReasonLength ?? 500;
   const confirmClass =
     config.tone === 'danger'
       ? 'bg-red-700 hover:bg-red-800 text-white'
       : config.tone === 'emerald'
       ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+      : config.tone === 'orange'
+      ? 'bg-[#C45E15] hover:bg-[#a94f10] text-white'
       : 'bg-[#17365D] hover:bg-[#1e4677] text-white';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (config.requireReason && reason.trim().length < minLen) {
+    const trimmed = reason.trim();
+    if (config.requireReason && trimmed.length < minLen) {
       setLocalError(`Please enter at least ${minLen} characters.`);
       return;
     }
+    if (config.requireReason && trimmed.length > maxLen) {
+      setLocalError(`Please keep the explanation under ${maxLen} characters.`);
+      return;
+    }
     setLocalError('');
-    void config.onConfirm(reason.trim());
+    void config.onConfirm(trimmed);
   };
 
   return (
@@ -100,6 +111,7 @@ export const ReceiptConfirmDialog: React.FC<Props> = ({ config, busy = false, on
               <span>{config.reasonLabel || 'Reason'}</span>
               <textarea
                 rows={3}
+                maxLength={maxLen}
                 autoFocus
                 disabled={busy}
                 value={reason}
@@ -112,7 +124,7 @@ export const ReceiptConfirmDialog: React.FC<Props> = ({ config, busy = false, on
               />
               <span className="flex items-center justify-between text-xs font-normal text-slate-500">
                 <span>Minimum {minLen} characters</span>
-                <span className="tabular-nums">{reason.trim().length} / {minLen}</span>
+                <span className="tabular-nums">{reason.trim().length} / {maxLen}</span>
               </span>
               {localError && <span className="block text-xs font-medium text-red-700">{localError}</span>}
             </label>
@@ -126,7 +138,7 @@ export const ReceiptConfirmDialog: React.FC<Props> = ({ config, busy = false, on
             disabled={busy}
             className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
           >
-            Cancel
+            {config.cancelLabel || 'Cancel'}
           </button>
           <button
             type="submit"

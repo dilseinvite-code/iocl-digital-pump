@@ -107,7 +107,8 @@ shifts.get('/outlets/:outletId/shifts', requirePermission(PERMISSIONS.SHIFTS_REA
     for(const entry of await pumpRepo.listOperationalShiftsByOutletAndDate(outletId,date))
       if(!list.some(s=>s.id===entry.id))list.push(entry);
   }
-  return c.json({success:true,data:await decorateReceiptShifts(db,list),error:null});
+  const uniqueList = Array.from(new Map(list.map(s => [s.id, s])).values());
+  return c.json({success:true,data:await decorateReceiptShifts(db,uniqueList),error:null});
 });
 
 // POST /api/v1/outlets/:outletId/shifts/open - Open a new operational shift

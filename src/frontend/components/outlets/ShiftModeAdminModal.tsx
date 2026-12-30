@@ -112,6 +112,19 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
     };
   }, [open]);
 
+  const isBusy = savingId !== null || bulkBusy !== null || creatingTemplate;
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isBusy) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, isBusy, onClose]);
+
   const counts = useMemo(() => {
     let easy = 0;
     let advance = 0;
@@ -216,12 +229,18 @@ export const ShiftModeAdminModal: React.FC<ShiftModeAdminModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Pump Shift Reading Modes"
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-2xl">
+      <div
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
           <div className="min-w-0">

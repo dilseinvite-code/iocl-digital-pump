@@ -13,21 +13,16 @@ interface CngPressureModalProps {
   onSuccess: (msg: string) => void;
 }
 
+const COMMON_UNITS = ['bar', 'kg/cm²', 'psi'];
+
 function toLocalDatetimeInputString(date: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
-  const year = date.getFullYear();
-  const month = pad(date.getMonth() + 1);
-  const day = pad(date.getDate());
-  const hours = pad(date.getHours());
-  const minutes = pad(date.getMinutes());
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function parseLocalInputToIso(localStr: string): string {
   const d = new Date(localStr);
-  if (isNaN(d.getTime())) {
-    throw new Error('Invalid date');
-  }
+  if (isNaN(d.getTime())) throw new Error('Invalid date');
   return d.toISOString();
 }
 
@@ -37,17 +32,19 @@ function isoToLocalDatetimeInputString(isoStr: string | null | undefined): strin
   return isNaN(d.getTime()) ? toLocalDatetimeInputString() : toLocalDatetimeInputString(d);
 }
 
+const fieldClass =
+  'block w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#17365D] tabular-nums placeholder:text-slate-400 focus:border-[#C45E15] focus:outline-none focus:ring-2 focus:ring-[#C45E15]/15';
+
 export const CngPressureModal: React.FC<CngPressureModalProps> = ({
   isOpen,
   shiftId,
   initialData,
   onClose,
   onSaved,
-  onError,
   onSuccess,
 }) => {
   const [recordedAtLocal, setRecordedAtLocal] = useState(toLocalDatetimeInputString());
-  const [pressureUnit, setPressureUnit] = useState('');
+  const [pressureUnit, setPressureUnit] = useState('bar');
   const [suctionPressure, setSuctionPressure] = useState('');
   const [dischargePressure, setDischargePressure] = useState('');
   const [cascadePressure, setCascadePressure] = useState('');
@@ -58,14 +55,14 @@ export const CngPressureModal: React.FC<CngPressureModalProps> = ({
   useEffect(() => {
     if (initialData) {
       setRecordedAtLocal(isoToLocalDatetimeInputString(initialData.recordedAt));
-      setPressureUnit(initialData.pressureUnit ?? '');
+      setPressureUnit(initialData.pressureUnit ?? 'bar');
       setSuctionPressure(initialData.suctionPressure ?? '');
       setDischargePressure(initialData.dischargePressure ?? '');
       setCascadePressure(initialData.cascadePressure ?? '');
       setNotes(initialData.notes ?? '');
     } else {
       setRecordedAtLocal(toLocalDatetimeInputString());
-      setPressureUnit('');
+      setPressureUnit('bar');
       setSuctionPressure('');
       setDischargePressure('');
       setCascadePressure('');
@@ -74,23 +71,29 @@ export const CngPressureModal: React.FC<CngPressureModalProps> = ({
     setClientError(null);
   }, [initialData, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, submitting, onClose]);
+
   if (!isOpen) return null;
 
   const validate = (): boolean => {
     setClientError(null);
-
     if (!recordedAtLocal || !recordedAtLocal.trim()) {
-      setClientError('Recorded at date and time is required.');
+      setClientError('Please select the date and time of the reading.');
       return false;
     }
-    const dateObj = new Date(recordedAtLocal.trim());
-    if (isNaN(dateObj.getTime())) {
-      setClientError('Recorded at date and time is invalid.');
+    if (isNaN(new Date(recordedAtLocal.trim()).getTime())) {
+      setClientError('Date and time is not valid.');
       return false;
     }
-
     if (!pressureUnit.trim()) {
-      setClientError('Pressure engineering unit is required (e.g. bar, kg/cm², psi).');
+      setClientError('Please pick or enter a pressure unit (bar, kg/cm², or psi).');
       return false;
     }
 
@@ -100,47 +103,35 @@ export const CngPressureModal: React.FC<CngPressureModalProps> = ({
     const hasCascade = cascadePressure.trim() !== '';
 
     if (!hasSuction && !hasDischarge && !hasCascade) {
-      setClientError('At least one pressure reading (suction, discharge, or cascade) must be entered.');
+      setClientError('Enter at least one value: Suction, Discharge, or Cascade pressure.');
       return false;
     }
-
     if (hasSuction && !decimalRegex.test(suctionPressure.trim())) {
-      setClientError('Suction pressure must be a non-negative decimal with up to 3 decimal places.');
+      setClientError('Suction pressure must be a number with up to 3 decimal places.');
       return false;
     }
     if (hasDischarge && !decimalRegex.test(dischargePressure.trim())) {
-      setClientError('Discharge pressure must be a non-negative decimal with up to 3 decimal places.');
+      setClientError('Discharge pressure must be a number with up to 3 decimal places.');
       return false;
     }
     if (hasCascade && !decimalRegex.test(cascadePressure.trim())) {
-      setClientError('Cascade / LCNG pressure must be a non-negative decimal with up to 3 decimal places.');
+      setClientError('Cascade pressure must be a number with up to 3 decimal places.');
       return false;
     }
-
     return true;
   };
 
   const mapBackendError = (code?: string, defaultMsg?: string): string => {
-    if (code === 'SHIFT_CLOSED') {
-      return 'Cannot modify pressure readings because this shift is no longer open.';
-    }
-    if (code === 'CNG_NOT_AVAILABLE_AT_OUTLET') {
-      return 'CNG operations are not currently available for this outlet.';
-    }
-    if (code === 'NOT_FOUND') {
-      return 'Pressure reading no longer exists.';
-    }
-    if (code === 'VALIDATION_ERROR') {
-      return defaultMsg || 'Invalid pressure reading data entered.';
-    }
-    return defaultMsg || 'Operation failed.';
+    if (code === 'SHIFT_CLOSED') return 'This shift is closed, so pressure readings cannot be changed.';
+    if (code === 'CNG_NOT_AVAILABLE_AT_OUTLET') return 'CNG is not enabled for this outlet.';
+    if (code === 'NOT_FOUND') return 'This pressure reading no longer exists.';
+    if (code === 'VALIDATION_ERROR') return defaultMsg || 'Please check the entered values.';
+    return defaultMsg || 'Could not save pressure reading.';
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
-
-    if (!validate()) return;
+    if (submitting || !validate()) return;
 
     setSubmitting(true);
     try {
@@ -153,192 +144,190 @@ export const CngPressureModal: React.FC<CngPressureModalProps> = ({
         notes: notes.trim() ? notes.trim() : null,
       };
 
-      if (initialData) {
-        // Edit existing reading: PUT /api/v1/cng-pressure-readings/:id
-        const res = await apiFetch<CngPressureReading>(`/api/v1/cng-pressure-readings/${initialData.id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
+      const url = initialData
+        ? `/api/v1/cng-pressure-readings/${initialData.id}`
+        : `/api/v1/shifts/${shiftId}/cng-pressure-readings`;
+      const method = initialData ? 'PUT' : 'POST';
 
-        if (res.success && res.data) {
-          onSuccess('Pressure reading updated successfully.');
-          onSaved(res.data);
-          onClose();
-        } else {
-          setClientError(mapBackendError(res.error?.code, res.error?.message));
-        }
+      const res = await apiFetch<CngPressureReading>(url, {
+        method,
+        body: JSON.stringify(payload),
+      });
+
+      if (res.success && res.data) {
+        onSuccess(initialData ? 'Pressure reading updated.' : 'Pressure reading added.');
+        onSaved(res.data);
+        onClose();
       } else {
-        // Create new reading: POST /api/v1/shifts/:shiftId/cng-pressure-readings
-        const res = await apiFetch<CngPressureReading>(`/api/v1/shifts/${shiftId}/cng-pressure-readings`, {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-
-        if (res.success && res.data) {
-          onSuccess('Pressure reading added successfully.');
-          onSaved(res.data);
-          onClose();
-        } else {
-          setClientError(mapBackendError(res.error?.code, res.error?.message));
-        }
+        setClientError(mapBackendError(res.error?.code, res.error?.message));
       }
     } catch (err: any) {
-      setClientError(err.message || 'An unexpected network error occurred.');
+      setClientError(err.message || 'Network error saving pressure reading.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm" onClick={onClose} />
-      
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
+    >
       <form
-        role="dialog" aria-modal="true" aria-labelledby="cng-pressure-modal-title"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cng-pressure-modal-title"
         onSubmit={handleSubmit}
-        className="cng-modal relative z-10 w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl"
       >
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-orange-500/10 text-orange-500 rounded-lg border border-orange-500/20">
-              <Gauge className="w-5 h-5" />
-            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+              <Gauge className="h-5 w-5" aria-hidden="true" />
+            </span>
             <div>
-              <h2 id="cng-pressure-modal-title" className="text-base font-bold text-white">
-                {initialData ? 'Edit Compressor Pressure Reading' : 'Add Compressor Pressure Reading'}
+              <h2 id="cng-pressure-modal-title" className="text-base font-bold text-[#17365D]">
+                {initialData ? 'Edit Pressure Reading' : 'Add Pressure Reading'}
               </h2>
-              <p className="text-xs text-slate-400">
-                Log suction, discharge, and cascade manifold pressure states
-              </p>
+              <p className="text-xs text-slate-600">Enter at least one pressure value below</p>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Close pressure reading"
+            aria-label="Close pressure reading dialog"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            disabled={submitting}
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50"
           >
-            <X className="w-5 h-5" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {clientError && (
-          <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center gap-2 text-xs text-rose-400">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{clientError}</span>
-          </div>
-        )}
+        <div className="p-5 space-y-4">
+          {clientError && (
+            <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{clientError}</span>
+            </div>
+          )}
 
-        <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Timestamp Recorded <span className="text-orange-500">*</span>
-              </label>
+            <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
+              <span>
+                Time recorded <span className="text-[#C45E15]">*</span>
+              </span>
               <input
                 type="datetime-local"
                 value={recordedAtLocal}
                 onChange={(e) => setRecordedAtLocal(e.target.value)}
                 required
-                className="w-full bg-slate-950 border border-slate-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-white font-mono"
+                className={fieldClass}
               />
-            </div>
+            </label>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Pressure Unit <span className="text-orange-500">*</span>
+            <div className="space-y-1.5">
+              <label htmlFor="cng-pressure-unit" className="block text-xs font-semibold text-slate-700">
+                Unit <span className="text-[#C45E15]">*</span>
               </label>
+              <div className="flex items-center gap-1.5">
+                {COMMON_UNITS.map((unit) => (
+                  <button
+                    key={unit}
+                    type="button"
+                    onClick={() => setPressureUnit(unit)}
+                    className={`min-h-[42px] flex-1 rounded-lg border px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      pressureUnit === unit
+                        ? 'border-[#17365D] bg-[#17365D] text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {unit}
+                  </button>
+                ))}
+              </div>
               <input
+                id="cng-pressure-unit"
                 type="text"
                 value={pressureUnit}
                 onChange={(e) => setPressureUnit(e.target.value)}
                 required
-                placeholder="e.g. bar, kg/cm², psi"
-                className="w-full bg-slate-950 border border-slate-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-white"
+                placeholder="Or type unit"
+                className={`${fieldClass} text-xs`}
               />
             </div>
           </div>
 
-          <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-3">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider font-mono">
-              Pressure Values (At least one required)
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-slate-200 pt-4">
+            <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
+              <span>Suction</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={suctionPressure}
+                onChange={(e) => setSuctionPressure(e.target.value)}
+                placeholder="e.g. 16.5"
+                className={fieldClass}
+              />
+            </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1 font-mono">
-                  Suction Pressure
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={suctionPressure}
-                  onChange={(e) => setSuctionPressure(e.target.value)}
-                  placeholder="e.g. 16.500"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-orange-500 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono placeholder:text-slate-600"
-                />
-              </div>
+            <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
+              <span>Discharge</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={dischargePressure}
+                onChange={(e) => setDischargePressure(e.target.value)}
+                placeholder="e.g. 245"
+                className={fieldClass}
+              />
+            </label>
 
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1 font-mono">
-                  Discharge Pressure
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={dischargePressure}
-                  onChange={(e) => setDischargePressure(e.target.value)}
-                  placeholder="e.g. 245.000"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-orange-500 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono placeholder:text-slate-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1 font-mono">
-                  Cascade / LCNG
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={cascadePressure}
-                  onChange={(e) => setCascadePressure(e.target.value)}
-                  placeholder="e.g. 210.000"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-orange-500 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono placeholder:text-slate-600"
-                />
-              </div>
-            </div>
+            <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
+              <span>Cascade</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={cascadePressure}
+                onChange={(e) => setCascadePressure(e.target.value)}
+                placeholder="e.g. 210"
+                className={fieldClass}
+              />
+            </label>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Remarks / Stage Notes <span className="text-slate-500">(Optional)</span>
-            </label>
+          <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
+            <span>
+              Notes <span className="font-normal text-slate-500">· Optional</span>
+            </span>
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={2}
-              placeholder="e.g. Stage 2 compressor cooling normal..."
-              className="w-full bg-slate-950 border border-slate-800 focus:border-orange-500 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600"
+              placeholder="e.g. Compressor running normal"
+              className={fieldClass}
             />
-          </div>
+          </label>
         </div>
 
-        <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-800">
+        <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 rounded-b-xl">
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition-colors"
+            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center gap-2 px-5 py-2 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-orange-500/20 disabled:opacity-50 transition-all"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#C45E15] px-5 py-2 text-sm font-semibold text-white hover:bg-[#a94f10] disabled:opacity-50"
           >
-            <Save className="w-3.5 h-3.5" />
-            <span>{submitting ? 'Saving...' : initialData ? 'Update Reading' : 'Save Reading'}</span>
+            <Save className="h-4 w-4" aria-hidden="true" />
+            <span>{submitting ? 'Saving…' : initialData ? 'Update Reading' : 'Save Reading'}</span>
           </button>
         </div>
       </form>

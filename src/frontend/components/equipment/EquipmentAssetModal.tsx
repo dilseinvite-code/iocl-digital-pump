@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { X, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { apiFetch } from '../../services/api';
 import { EquipmentAsset, EquipmentAssetType, EquipmentAssetStatus } from '../../../shared/types';
+import { getLocalDateInputValue } from '../../../shared/utils/dateUtils';
 import { getEquipmentErrorMessage } from './equipmentUi';
 
 interface EquipmentAssetModalProps {
@@ -17,14 +18,14 @@ const ASSET_TYPES: { value: EquipmentAssetType; label: string }[] = [
   { value: 'AIR_COMPRESSOR', label: 'Air Compressor' },
   { value: 'CNG_COMPRESSOR', label: 'CNG Compressor' },
   { value: 'DG_SET', label: 'Diesel Generator Set (DG Set)' },
-  { value: 'OTHER', label: 'Other Equipment' }
+  { value: 'OTHER', label: 'Other Equipment' },
 ];
 
 const ASSET_STATUSES: { value: EquipmentAssetStatus; label: string }[] = [
   { value: 'ACTIVE', label: 'Active' },
   { value: 'MAINTENANCE', label: 'Maintenance' },
   { value: 'INACTIVE', label: 'Inactive' },
-  { value: 'DECOMMISSIONED', label: 'Decommissioned' }
+  { value: 'DECOMMISSIONED', label: 'Decommissioned' },
 ];
 
 export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
@@ -32,7 +33,7 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
   onClose,
   outletId,
   assetToEdit,
-  onAssetSaved
+  onAssetSaved,
 }) => {
   const isEditing = !!assetToEdit;
 
@@ -64,13 +65,8 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
       setSerial(assetToEdit.serialNumber || '');
       setStatus(assetToEdit.status);
       if (assetToEdit.commissionedAt) {
-        // format YYYY-MM-DD for date input
         const d = new Date(assetToEdit.commissionedAt);
-        if (!isNaN(d.getTime())) {
-          setCommissionedDate(d.toISOString().slice(0, 10));
-        } else {
-          setCommissionedDate('');
-        }
+        setCommissionedDate(!isNaN(d.getTime()) ? getLocalDateInputValue(d) : '');
       } else {
         setCommissionedDate('');
       }
@@ -88,6 +84,15 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
     }
     setError(null);
   }, [isOpen, assetToEdit]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen) return null;
 
@@ -118,8 +123,6 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
 
     try {
       if (isEditing && assetToEdit) {
-        // PUT /api/v1/equipment/assets/:id
-        // Allowed fields ONLY: name, manufacturer, model, serialNumber, status, commissionedAt, notes
         const payload: Record<string, any> = {
           name: name.trim(),
           manufacturer: manufacturer.trim() || undefined,
@@ -127,20 +130,21 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
           serialNumber: serialNumber.trim() || undefined,
           status,
           commissionedAt: commissionedAtIso,
-          notes: notes.trim() || undefined
+          notes: notes.trim() || undefined,
         };
 
         const res = await apiFetch<EquipmentAsset>(`/api/v1/equipment/assets/${assetToEdit.id}`, {
           method: 'PUT',
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
         });
 
-        if (res.data) {
+        if (res.success && res.data) {
           onAssetSaved(res.data);
           onClose();
+        } else {
+          setError(getEquipmentErrorMessage(res.error || 'Failed to update equipment asset.'));
         }
       } else {
-        // POST /api/v1/outlets/:outletId/equipment/assets
         const payload: Record<string, any> = {
           assetCode: assetCode.trim().toUpperCase(),
           equipmentType,
@@ -150,65 +154,80 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
           serialNumber: serialNumber.trim() || undefined,
           status,
           commissionedAt: commissionedAtIso,
-          notes: notes.trim() || undefined
+          notes: notes.trim() || undefined,
         };
 
         const res = await apiFetch<EquipmentAsset>(`/api/v1/outlets/${outletId}/equipment/assets`, {
           method: 'POST',
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
         });
 
-        if (res.data) {
+        if (res.success && res.data) {
           onAssetSaved(res.data);
           onClose();
+        } else {
+          setError(getEquipmentErrorMessage(res.error || 'Failed to register equipment asset.'));
         }
       }
     } catch (err: any) {
-      console.error('Failed to save equipment asset:', err);
-      const msg = getEquipmentErrorMessage(err);
-      setError(msg);
+      setError(getEquipmentErrorMessage(err));
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const inputClass =
+    'w-full px-3.5 py-2 bg-white border border-[#CBD5E1] rounded-lg text-sm text-[#17365D] placeholder-[#94A3B8] focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 transition-colors';
+  const disabledClass =
+    'w-full px-3.5 py-2 bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg text-sm text-[#64748B] cursor-not-allowed';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-8">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/80">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 overflow-y-auto"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white border border-[#E2E8F0] rounded-xl w-full max-w-2xl overflow-hidden shadow-xl my-8"
+      >
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0]">
           <div>
-            <h2 className="text-lg font-semibold text-white">
-              {isEditing ? 'Edit Auxiliary Asset' : 'Register Auxiliary Equipment Asset'}
+            <h2 className="text-base font-bold text-[#17365D]">
+              {isEditing ? 'Edit Auxiliary Asset' : 'Register Auxiliary Asset'}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-[#64748B] mt-0.5">
               {isEditing
-                ? `Updating equipment asset ${assetToEdit?.assetCode}`
-                : 'Add ATG, Compressor, DG Set or auxiliary equipment asset'}
+                ? `Updating ${assetToEdit?.assetCode}`
+                : 'Add ATG, Air Compressor, DG Set, CNG Compressor, or other outlet equipment'}
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            disabled={isSubmitting}
+            aria-label="Close modal"
+            className="p-1.5 text-[#64748B] hover:text-[#17365D] rounded-lg hover:bg-[#F1F5F9] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {error && (
-            <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-400 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Asset Code */}
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Asset Code <span className="text-amber-500">*</span>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">
+                Asset Code <span className="text-rose-600">*</span>
               </label>
               <input
                 type="text"
@@ -217,27 +236,22 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
                 value={assetCode}
                 onChange={(e) => setAssetCode(e.target.value.toUpperCase())}
                 placeholder="e.g. EQ-ATG-01"
-                className={`w-full px-3 py-2 bg-slate-800 border ${
-                  isEditing ? 'border-slate-800 text-slate-400 cursor-not-allowed' : 'border-slate-700 text-white focus:border-amber-500'
-                } rounded-xl text-sm font-mono focus:outline-none transition-colors`}
+                className={`${isEditing ? disabledClass : inputClass} tabular-nums`}
               />
               {isEditing && (
-                <p className="text-[11px] text-slate-400 mt-1">Asset code cannot be modified once created.</p>
+                <p className="text-[11px] text-[#64748B] mt-1">Fixed after creation.</p>
               )}
             </div>
 
-            {/* Equipment Type */}
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Equipment Type <span className="text-amber-500">*</span>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">
+                Equipment Type <span className="text-rose-600">*</span>
               </label>
               <select
                 disabled={isEditing}
                 value={equipmentType}
                 onChange={(e) => setEquipmentType(e.target.value as EquipmentAssetType)}
-                className={`w-full px-3 py-2 bg-slate-800 border ${
-                  isEditing ? 'border-slate-800 text-slate-400 cursor-not-allowed' : 'border-slate-700 text-white focus:border-amber-500'
-                } rounded-xl text-sm focus:outline-none transition-colors`}
+                className={isEditing ? disabledClass : inputClass}
               >
                 {ASSET_TYPES.map((t) => (
                   <option key={t.value} value={t.value}>
@@ -246,14 +260,13 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
                 ))}
               </select>
               {isEditing && (
-                <p className="text-[11px] text-slate-400 mt-1">Equipment type is immutable.</p>
+                <p className="text-[11px] text-[#64748B] mt-1">Fixed after creation.</p>
               )}
             </div>
 
-            {/* Name */}
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Asset Name / Description <span className="text-amber-500">*</span>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">
+                Asset Name <span className="text-rose-600">*</span>
               </label>
               <input
                 type="text"
@@ -261,61 +274,51 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Forecourt Veeder-Root ATG Console"
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-amber-500 transition-colors"
+                className={inputClass}
               />
             </div>
 
-            {/* Manufacturer */}
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Manufacturer
-              </label>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">Manufacturer</label>
               <input
                 type="text"
                 value={manufacturer}
                 onChange={(e) => setManufacturer(e.target.value)}
                 placeholder="e.g. Veeder-Root / Kirloskar"
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-amber-500 transition-colors"
+                className={inputClass}
               />
             </div>
 
-            {/* Model */}
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Model
-              </label>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">Model</label>
               <input
                 type="text"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
                 placeholder="e.g. TLS-450 Plus"
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-amber-500 transition-colors"
+                className={inputClass}
               />
             </div>
 
-            {/* Serial Number */}
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Serial Number
-              </label>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">Serial Number</label>
               <input
                 type="text"
                 value={serialNumber}
                 onChange={(e) => setSerial(e.target.value)}
                 placeholder="e.g. VR-88921-X"
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-mono focus:outline-none focus:border-amber-500 transition-colors"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
 
-            {/* Status */}
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-[#334155] mb-1">
                 Operational Status
               </label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as EquipmentAssetStatus)}
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-amber-500 transition-colors"
+                className={inputClass}
               >
                 {ASSET_STATUSES.map((s) => (
                   <option key={s.value} value={s.value}>
@@ -325,52 +328,49 @@ export const EquipmentAssetModal: React.FC<EquipmentAssetModalProps> = ({
               </select>
             </div>
 
-            {/* Commissioned Date */}
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-[#334155] mb-1">
                 Commissioned Date
               </label>
               <input
                 type="date"
                 value={commissionedDate}
                 onChange={(e) => setCommissionedDate(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-amber-500 transition-colors"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
 
-            {/* Notes */}
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Notes / Location Information
+              <label className="block text-xs font-semibold text-[#334155] mb-1">
+                Notes / Location
               </label>
               <textarea
                 rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="e.g. Located inside Manager Cabin electrical rack."
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-amber-500 transition-colors resize-none"
+                className={`${inputClass} resize-none`}
               />
             </div>
           </div>
 
-          {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-[#E2E8F0]">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium transition-colors"
+              className="px-4 py-2 bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#334155] border border-[#CBD5E1] rounded-lg text-xs font-semibold transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors shadow-lg shadow-amber-600/20 disabled:opacity-50"
+              className="px-4 py-2 bg-[#C45E15] hover:bg-[#A64F11] text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting ? (
                 <>
-                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Saving...</span>
                 </>
               ) : (

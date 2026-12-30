@@ -355,10 +355,38 @@ export async function apiFetchBlob(
 }
 
 export async function fetchDailyOperationsBootstrap(outletId: string, businessDate: string) {
-  return apiFetch<import('../../shared/types').DailyOperationsBootstrapResponse>(
+  const res = await apiFetch<import('../../shared/types').DailyOperationsBootstrapResponse>(
     `/api/v1/outlets/${outletId}/daily-operations?businessDate=${encodeURIComponent(businessDate)}`,
     { cache: 'no-store', dedupeFreshRead: true }
   );
+  if (res.success && res.data) {
+    const seenWorkspaces = new Set<string>();
+    const shifts = (res.data.shifts || []).filter((ws) => {
+      const id = ws?.shift?.id;
+      if (!id || seenWorkspaces.has(id)) return false;
+      seenWorkspaces.add(id);
+      return true;
+    });
+    const seenSummaryShifts = new Set<string>();
+    const summaryShifts = (res.data.dailySummary?.shifts || []).filter((s) => {
+      const id = s?.id;
+      if (!id || seenSummaryShifts.has(id)) return false;
+      seenSummaryShifts.add(id);
+      return true;
+    });
+    return {
+      ...res,
+      data: {
+        ...res.data,
+        shifts,
+        dailySummary: {
+          ...res.data.dailySummary,
+          shifts: summaryShifts,
+        },
+      },
+    };
+  }
+  return res;
 }
 
 export async function fetchDailyFuelSummary(outletId: string, businessDate: string) {

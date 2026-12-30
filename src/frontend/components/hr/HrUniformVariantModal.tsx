@@ -19,6 +19,8 @@ interface HrUniformVariantModalProps {
   onSuccess: (savedVariant: HrUniformVariant, mode: 'create' | 'edit') => void;
 }
 
+const QUICK_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '30', '32', '34', '36', '38', '40'];
+
 export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
   isOpen,
   mode,
@@ -47,11 +49,7 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
         setReorderLevel(variant.reorderLevel);
         setStatus(variant.status);
       } else {
-        // In CREATE mode: selectable items must be ACTIVE only.
-        // If initialItemId references an active item, preselect it.
-        // If initialItemId references an inactive item or none: select first ACTIVE item, or empty if none.
         const defaultItemId = resolveInitialVariantItemId(items, initialItemId);
-
         setUniformItemId(defaultItemId);
         setSizeLabel('');
         setSizeSortOrder(0);
@@ -63,14 +61,21 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
     }
   }, [isOpen, mode, variant, items, initialItemId]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
+
   if (!isOpen) return null;
 
-  // For CREATE mode, selectable Uniform Items must be ACTIVE only.
-  // In EDIT mode, existing variant's item is displayed (association is immutable).
   const selectableItems =
-    mode === 'edit'
-      ? items
-      : items.filter(item => item.status === 'ACTIVE');
+    mode === 'edit' ? items : items.filter(item => item.status === 'ACTIVE');
 
   const selectedItem = items.find(i => i.id === uniformItemId);
 
@@ -156,29 +161,41 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden my-8">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-[2px] overflow-y-auto"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg shadow-xl overflow-hidden my-8"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-900/50">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/70">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+            <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-800">
               <Layers className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-white">
+              <h2 className="text-sm font-bold text-[#17365D]">
                 {mode === 'create' ? 'Add Size Variant' : 'Edit Size Variant'}
               </h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-500">
                 {mode === 'create'
-                  ? 'Define a new size/SKU variant for an active uniform item'
-                  : `Update reorder threshold or sort order for size ${variant?.sizeLabel || ''}`}
+                  ? 'Add a new size option for an active uniform item'
+                  : `Update reorder level or display order for size ${variant?.sizeLabel || ''}`}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition disabled:opacity-50"
+            aria-label="Close modal"
+            className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-200/70 transition disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -187,7 +204,7 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {formError && (
-            <div className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-400 text-xs">
+            <div className="flex items-center gap-2 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{formError}</span>
             </div>
@@ -195,15 +212,15 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
 
           {/* Uniform Item */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Uniform Item <span className="text-orange-400">*</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Uniform Item <span className="text-[#C45E15]">*</span>
             </label>
             {mode === 'create' ? (
               <select
                 value={uniformItemId}
                 onChange={e => setUniformItemId(e.target.value)}
                 disabled={isSubmitting}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60 cursor-pointer"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60 cursor-pointer"
               >
                 <option value="">Select Item...</option>
                 {selectableItems.map(item => (
@@ -213,14 +230,16 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
                 ))}
               </select>
             ) : (
-              <div className="px-3 py-2 bg-slate-950/60 border border-slate-800 rounded-xl text-xs text-slate-300">
-                {selectedItem
-                  ? `${selectedItem.itemName} (${selectedItem.itemCode})`
-                  : variant?.itemName
-                  ? `${variant.itemName} (${variant.itemCode || ''})`
-                  : uniformItemId}
-                <span className="text-[10px] text-slate-500 block mt-0.5">
-                  Item association cannot be altered.
+              <div className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800">
+                <div className="font-semibold">
+                  {selectedItem
+                    ? `${selectedItem.itemName} (${selectedItem.itemCode})`
+                    : variant?.itemName
+                    ? `${variant.itemName} (${variant.itemCode || ''})`
+                    : uniformItemId}
+                </div>
+                <span className="text-xs text-slate-500 block mt-0.5">
+                  Item link cannot be changed.
                 </span>
               </div>
             )}
@@ -228,23 +247,45 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
 
           {/* Size Label */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Size Label <span className="text-orange-400">*</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Size Label <span className="text-[#C45E15]">*</span>
             </label>
             {mode === 'create' ? (
-              <input
-                type="text"
-                value={sizeLabel}
-                onChange={e => setSizeLabel(e.target.value)}
-                disabled={isSubmitting}
-                placeholder="e.g. M, L, XL, 32, 34, 40"
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60"
-              />
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={sizeLabel}
+                  onChange={e => setSizeLabel(e.target.value)}
+                  disabled={isSubmitting}
+                  placeholder="e.g. M, L, XL, 32, 34, 40"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 font-mono focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_SIZES.map((sz, idx) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setSizeLabel(sz);
+                        setSizeSortOrder(idx + 1);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                        sizeLabel === sz
+                          ? 'bg-[#17365D] text-white border-[#17365D]'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ) : (
-              <div className="px-3 py-2 bg-slate-950/60 border border-slate-800 rounded-xl text-xs font-mono font-bold text-amber-300">
+              <div className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-amber-800">
                 {sizeLabel}
-                <span className="text-[10px] text-slate-500 font-sans font-normal block mt-0.5">
-                  Size label is immutable once created.
+                <span className="text-xs text-slate-500 font-sans font-normal block mt-0.5">
+                  Size label cannot be changed once created.
                 </span>
               </div>
             )}
@@ -253,50 +294,52 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Size Sort Order */}
             <div>
-              <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                Sort Order <span className="text-orange-400">*</span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Sort Order <span className="text-[#C45E15]">*</span>
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 step="1"
                 value={sizeSortOrder}
                 onChange={e => setSizeSortOrder(e.target.value)}
                 disabled={isSubmitting}
                 placeholder="0"
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 tabular-nums focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60"
               />
-              <p className="text-[10px] text-slate-500 mt-1">Numerical order for sizing display</p>
+              <p className="text-xs text-slate-500 mt-1">Display order in size lists</p>
             </div>
 
             {/* Reorder Level */}
             <div>
-              <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                Reorder Level <span className="text-orange-400">*</span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Reorder Level <span className="text-[#C45E15]">*</span>
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 step="1"
                 min="0"
                 value={reorderLevel}
                 onChange={e => setReorderLevel(e.target.value)}
                 disabled={isSubmitting}
-                placeholder="0"
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60"
+                placeholder="5"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 tabular-nums focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60"
               />
-              <p className="text-[10px] text-slate-500 mt-1">Triggers low stock alert at or below this</p>
+              <p className="text-xs text-slate-500 mt-1">Shows Low Stock alert at or below this</p>
             </div>
           </div>
 
           {/* Status */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Status <span className="text-orange-400">*</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Status <span className="text-[#C45E15]">*</span>
             </label>
             <select
               value={status}
               onChange={e => setStatus(e.target.value as HrUniformStatus)}
               disabled={isSubmitting}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60 cursor-pointer"
             >
               <option value="ACTIVE">Active</option>
               <option value="INACTIVE">Inactive</option>
@@ -304,22 +347,22 @@ export const HrUniformVariantModal: React.FC<HrUniformVariantModalProps> = ({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800/80">
+          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition disabled:opacity-50"
+              className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-xl transition disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold rounded-xl shadow-lg shadow-orange-500/20 transition disabled:opacity-50 flex items-center gap-2"
+              className="px-5 py-2 bg-[#C45E15] hover:bg-[#a84f11] text-white text-xs font-semibold rounded-xl shadow-sm transition disabled:opacity-50 flex items-center gap-2"
             >
               {isSubmitting && (
-                <div className="w-3 h-3 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               )}
               <span>{mode === 'create' ? 'Create Variant' : 'Save Changes'}</span>
             </button>

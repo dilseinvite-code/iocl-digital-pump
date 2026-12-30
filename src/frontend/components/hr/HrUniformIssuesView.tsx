@@ -1,9 +1,6 @@
 import React from 'react';
 import {
   Shirt,
-  User,
-  Filter,
-  Calendar,
   AlertCircle,
   RefreshCw,
   CheckCircle2,
@@ -21,7 +18,6 @@ import {
   formatUniformCondition,
   formatUniformReplacementReason,
   formatDisplayDate,
-  formatDisplayDateTime,
   validateUniformDateRange,
 } from './hrUniformUi';
 
@@ -47,7 +43,12 @@ interface HrUniformIssuesViewProps {
   onReplaceUniform?: (issue: HrUniformIssue) => void;
 }
 
-const ISSUE_STATUSES = ['ISSUED', 'RETURNED', 'REPLACED'];
+const STATUS_CHIPS = [
+  { value: '', label: 'All Statuses' },
+  { value: 'ISSUED', label: 'Issued' },
+  { value: 'RETURNED', label: 'Returned' },
+  { value: 'REPLACED', label: 'Replaced' },
+];
 
 export const HrUniformIssuesView: React.FC<HrUniformIssuesViewProps> = ({
   issues,
@@ -72,17 +73,27 @@ export const HrUniformIssuesView: React.FC<HrUniformIssuesViewProps> = ({
     ? variants.filter(v => v.uniformItemId === filters.itemId)
     : variants;
 
+  const hasActiveFilters = Boolean(
+    filters.staffId ||
+      filters.itemId ||
+      filters.variantId ||
+      filters.status ||
+      filters.fromDate ||
+      filters.toDate
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Filters Toolbar */}
-      <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {/* Staff Filter */}
           <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Staff Member</label>
             <select
               value={filters.staffId}
               onChange={e => onFilterChange('staffId', e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 cursor-pointer"
             >
               <option value="">All Staff Members</option>
               {staffList.map(s => (
@@ -95,11 +106,11 @@ export const HrUniformIssuesView: React.FC<HrUniformIssuesViewProps> = ({
 
           {/* Item Filter */}
           <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Uniform Item</label>
             <select
               value={filters.itemId}
               onChange={e => {
                 onFilterChange('itemId', e.target.value);
-                // Reset variantId if it doesn't belong to selected item
                 if (e.target.value && filters.variantId) {
                   const matches = variants.some(
                     v => v.id === filters.variantId && v.uniformItemId === e.target.value
@@ -107,7 +118,7 @@ export const HrUniformIssuesView: React.FC<HrUniformIssuesViewProps> = ({
                   if (!matches) onFilterChange('variantId', '');
                 }
               }}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 cursor-pointer"
             >
               <option value="">All Items</option>
               {items.map(item => (
@@ -120,10 +131,11 @@ export const HrUniformIssuesView: React.FC<HrUniformIssuesViewProps> = ({
 
           {/* Variant Filter */}
           <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Size</label>
             <select
               value={filters.variantId}
               onChange={e => onFilterChange('variantId', e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 cursor-pointer"
             >
               <option value="">All Sizes</option>
               {filteredVariants.map(v => (
@@ -134,90 +146,93 @@ export const HrUniformIssuesView: React.FC<HrUniformIssuesViewProps> = ({
             </select>
           </div>
 
-          {/* Status Filter */}
-          <div>
-            <select
-              value={filters.status}
-              onChange={e => onFilterChange('status', e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer"
-            >
-              <option value="">All Statuses</option>
-              {ISSUE_STATUSES.map(s => (
-                <option key={s} value={s}>
-                  {formatUniformIssueStatus(s).label}
-                </option>
-              ))}
-            </select>
-          </div>
-
           {/* From Date */}
           <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">From Date</label>
             <input
               type="date"
               value={filters.fromDate}
               onChange={e => onFilterChange('fromDate', e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 cursor-pointer"
             />
           </div>
 
           {/* To Date */}
           <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">To Date</label>
             <input
               type="date"
               value={filters.toDate}
               onChange={e => onFilterChange('toDate', e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 cursor-pointer"
             />
           </div>
         </div>
 
         {dateValidation.error && (
-          <div className="flex items-center gap-2 text-rose-400 text-xs py-1">
+          <div className="flex items-center gap-2 text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 text-xs">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{dateValidation.error}</span>
           </div>
         )}
 
-        {(filters.staffId ||
-          filters.itemId ||
-          filters.variantId ||
-          filters.status ||
-          filters.fromDate ||
-          filters.toDate) && (
-          <div className="flex items-center justify-between pt-1 border-t border-slate-800/60 text-xs">
-            <span className="text-slate-400 text-[11px]">Issue filters active</span>
+        {/* Quick Status Chips */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {STATUS_CHIPS.map(chip => {
+              const active = filters.status === chip.value;
+              return (
+                <button
+                  key={chip.value || 'ALL'}
+                  type="button"
+                  onClick={() => onFilterChange('status', chip.value)}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium border transition ${
+                    active
+                      ? 'bg-[#17365D] text-white border-[#17365D]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {hasActiveFilters && (
             <button
+              type="button"
               onClick={onClearFilters}
-              className="text-orange-400 hover:text-orange-300 font-semibold text-[11px] transition"
+              className="text-[#C45E15] hover:underline font-semibold text-xs transition"
             >
               Reset Filters
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Issues Table Section */}
-      <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3.5">
-        <div className="flex items-center justify-between">
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400">
+            <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-700 shrink-0">
               <Shirt className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">Staff Uniform Issues</h3>
-              <p className="text-[11px] text-slate-400">
-                Active issues, return processing and replacement records
+              <h3 className="text-sm font-bold text-[#17365D]">Staff Uniform Issues</h3>
+              <p className="text-xs text-slate-500">
+                Active issues, return processing, and replacement records
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
-            <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-slate-800 text-slate-300 border border-slate-700">
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
               {issues.length} Records
             </span>
             {canWriteIssue && onIssueUniform && (
               <button
+                type="button"
                 onClick={onIssueUniform}
-                className="px-3.5 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-orange-500/20"
+                className="px-3.5 py-1.5 rounded-xl bg-[#C45E15] hover:bg-[#a84f11] text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Issue Uniform</span>
@@ -227,165 +242,224 @@ export const HrUniformIssuesView: React.FC<HrUniformIssuesViewProps> = ({
         </div>
 
         {isLoading ? (
-          <div className="h-48 bg-slate-950/40 rounded-xl border border-slate-800/60 animate-pulse" />
+          <div className="h-44 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-center text-sm text-slate-500">
+            Loading uniform issues...
+          </div>
         ) : issues.length === 0 ? (
-          <div className="py-10 text-center rounded-xl bg-slate-950/30 border border-slate-800/60">
-            <Shirt className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-            <p className="text-xs font-semibold text-slate-300">No staff uniform issues found</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
+          <div className="py-10 text-center rounded-xl bg-slate-50 border border-slate-200">
+            <Shirt className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+            <p className="text-sm font-semibold text-[#17365D]">No staff uniform issues found</p>
+            <p className="text-xs text-slate-500 mt-1">
               No issuance records match your active filter criteria.
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-800">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-950/80 text-slate-400 font-semibold border-b border-slate-800">
-                <tr>
-                  <th className="py-2.5 px-3.5">Staff Member</th>
-                  <th className="py-2.5 px-3.5">Item & Size</th>
-                  <th className="py-2.5 px-3.5 text-center">Qty</th>
-                  <th className="py-2.5 px-3.5">Issued Date</th>
-                  <th className="py-2.5 px-3.5 text-center">Condition</th>
-                  <th className="py-2.5 px-3.5 text-center">Status</th>
-                  <th className="py-2.5 px-3.5">Closed / Notes</th>
-                  {canWriteIssue && (
-                    <th className="py-2.5 px-3.5 text-right">Actions</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-[11px]">
-                {issues.map(issue => {
-                  const statusStyle = formatUniformIssueStatus(issue.status);
-                  const issueConditionStyle = formatUniformCondition(issue.conditionAtIssue);
-                  const staff = staffMap.get(issue.staffId);
-                  const staffName = issue.staffName || staff?.fullName || 'Staff Member';
-                  const empCode = issue.employeeCode || staff?.employeeCode || '—';
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                  <tr>
+                    <th className="py-2.5 px-3.5">Staff Member</th>
+                    <th className="py-2.5 px-3.5">Item & Size</th>
+                    <th className="py-2.5 px-3.5 text-center">Qty</th>
+                    <th className="py-2.5 px-3.5">Issued Date</th>
+                    <th className="py-2.5 px-3.5 text-center">Condition</th>
+                    <th className="py-2.5 px-3.5 text-center">Status</th>
+                    <th className="py-2.5 px-3.5">Closed / Notes</th>
+                    {canWriteIssue && (
+                      <th className="py-2.5 px-3.5 text-right">Actions</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-xs">
+                  {issues.map(issue => {
+                    const statusStyle = formatUniformIssueStatus(issue.status);
+                    const issueConditionStyle = formatUniformCondition(issue.conditionAtIssue);
+                    const staff = staffMap.get(issue.staffId);
+                    const staffName = issue.staffName || staff?.fullName || 'Staff Member';
+                    const empCode = issue.employeeCode || staff?.employeeCode || '—';
 
-                  return (
-                    <tr
-                      key={issue.id}
-                      className="hover:bg-slate-800/40 transition bg-slate-950/20"
-                    >
-                      {/* Staff Member */}
-                      <td className="py-2.5 px-3.5">
-                        <div className="font-medium text-white">{staffName}</div>
-                        <div className="font-mono text-[10px] text-slate-400">{empCode}</div>
-                      </td>
-
-                      {/* Item & Size */}
-                      <td className="py-2.5 px-3.5">
-                        <div className="text-slate-200 font-medium">
-                          {issue.itemName || 'Uniform Item'}
-                        </div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <span className="font-mono font-bold text-amber-300 text-[10px]">
-                            Size {issue.sizeLabel || '—'}
-                          </span>
-                          {issue.replacesIssueId && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                              <RefreshCw className="w-2.5 h-2.5" />
-                              Replacement
+                    return (
+                      <tr key={issue.id} className="hover:bg-slate-50 transition bg-white">
+                        <td className="py-2.5 px-3.5">
+                          <div className="font-semibold text-[#17365D]">{staffName}</div>
+                          <div className="font-mono text-xs text-slate-500">{empCode}</div>
+                        </td>
+                        <td className="py-2.5 px-3.5">
+                          <div className="text-slate-900 font-medium">
+                            {issue.itemName || 'Uniform Item'}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="font-semibold text-amber-800 text-xs">
+                              Size {issue.sizeLabel || '—'}
                             </span>
+                            {issue.replacesIssueId && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-medium bg-purple-50 text-purple-800 border border-purple-200">
+                                <RefreshCw className="w-2.5 h-2.5" />
+                                Replacement
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3.5 text-center font-bold text-[#17365D] tabular-nums">
+                          {issue.quantity}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-slate-700 whitespace-nowrap tabular-nums">
+                          {formatDisplayDate(issue.issuedAt)}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium border ${issueConditionStyle.bgClass} ${issueConditionStyle.textClass} ${issueConditionStyle.borderClass}`}
+                          >
+                            {issueConditionStyle.label}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3.5 text-center">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border ${statusStyle.bgClass} ${statusStyle.textClass} ${statusStyle.borderClass}`}
+                          >
+                            {issue.status === 'ISSUED' && <Clock className="w-3 h-3" />}
+                            {issue.status === 'RETURNED' && <CheckCircle2 className="w-3 h-3" />}
+                            {issue.status === 'REPLACED' && <RefreshCw className="w-3 h-3" />}
+                            {statusStyle.label}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3.5 text-slate-600">
+                          {issue.closedAt ? (
+                            <div className="space-y-0.5 text-xs">
+                              <div className="text-slate-700 tabular-nums">
+                                Closed: {formatDisplayDate(issue.closedAt)}
+                              </div>
+                              {issue.conditionOnClose && (
+                                <div>
+                                  Return state:{' '}
+                                  <span className="font-semibold text-slate-800">
+                                    {formatUniformCondition(issue.conditionOnClose).label}
+                                  </span>
+                                </div>
+                              )}
+                              {issue.replacementReason && (
+                                <div className="text-purple-800 font-medium">
+                                  Reason:{' '}
+                                  {formatUniformReplacementReason(issue.replacementReason).label}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-500 text-xs">Active issue</span>
                           )}
-                        </div>
-                      </td>
+                          {issue.notes && (
+                            <div className="text-xs text-slate-500 mt-1 truncate max-w-xs">
+                              {issue.notes}
+                            </div>
+                          )}
+                        </td>
+                        {canWriteIssue && (
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            {issue.status === 'ISSUED' ? (
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onReturnUniform?.(issue)}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-medium transition inline-flex items-center gap-1"
+                                  title="Process return"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>Return</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onReplaceUniform?.(issue)}
+                                  className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-xs font-medium transition inline-flex items-center gap-1"
+                                  title="Process replacement"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  <span>Replace</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
 
-                      {/* Quantity */}
-                      <td className="py-2.5 px-3.5 text-center font-mono font-black text-white">
-                        {issue.quantity}
-                      </td>
+            {/* Mobile Cards */}
+            <div className="md:hidden space-y-2.5">
+              {issues.map(issue => {
+                const statusStyle = formatUniformIssueStatus(issue.status);
+                const issueConditionStyle = formatUniformCondition(issue.conditionAtIssue);
+                const staff = staffMap.get(issue.staffId);
+                const staffName = issue.staffName || staff?.fullName || 'Staff Member';
+                const empCode = issue.employeeCode || staff?.employeeCode || '—';
 
-                      {/* Issued Date */}
-                      <td className="py-2.5 px-3.5 font-mono text-slate-300 whitespace-nowrap">
-                        {formatDisplayDate(issue.issuedAt)}
-                      </td>
+                return (
+                  <div
+                    key={issue.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-[#17365D]">{staffName}</div>
+                        <div className="text-xs text-slate-500 font-mono">{empCode}</div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border shrink-0 ${statusStyle.bgClass} ${statusStyle.textClass} ${statusStyle.borderClass}`}
+                      >
+                        {statusStyle.label}
+                      </span>
+                    </div>
 
-                      {/* Issue Condition */}
-                      <td className="py-2.5 px-3.5 text-center">
+                    <div className="text-xs text-slate-700 space-y-1">
+                      <div>
+                        <span className="font-semibold text-slate-900">
+                          {issue.itemName || 'Uniform Item'}
+                        </span>{' '}
+                        · Size <span className="font-semibold text-amber-800">{issue.sizeLabel || '—'}</span>{' '}
+                        · Qty <span className="font-bold tabular-nums">{issue.quantity}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-slate-500">
+                        <span className="tabular-nums">Issued: {formatDisplayDate(issue.issuedAt)}</span>
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${issueConditionStyle.bgClass} ${issueConditionStyle.textClass} ${issueConditionStyle.borderClass}`}
+                          className={`px-2 py-0.5 rounded-full text-xs font-medium border ${issueConditionStyle.bgClass} ${issueConditionStyle.textClass} ${issueConditionStyle.borderClass}`}
                         >
                           {issueConditionStyle.label}
                         </span>
-                      </td>
+                      </div>
+                      {issue.notes && <p className="text-slate-600">{issue.notes}</p>}
+                    </div>
 
-                      {/* Status */}
-                      <td className="py-2.5 px-3.5 text-center">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${statusStyle.bgClass} ${statusStyle.textClass} ${statusStyle.borderClass}`}
+                    {canWriteIssue && issue.status === 'ISSUED' && (
+                      <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onReturnUniform?.(issue)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium inline-flex items-center gap-1"
                         >
-                          {issue.status === 'ISSUED' && <Clock className="w-3 h-3" />}
-                          {issue.status === 'RETURNED' && <CheckCircle2 className="w-3 h-3" />}
-                          {issue.status === 'REPLACED' && <RefreshCw className="w-3 h-3" />}
-                          {statusStyle.label}
-                        </span>
-                      </td>
-
-                      {/* Closed Info & Notes */}
-                      <td className="py-2.5 px-3.5 text-slate-400">
-                        {issue.closedAt ? (
-                          <div className="space-y-0.5 text-[10px]">
-                            <div className="font-mono text-slate-300">
-                              Closed: {formatDisplayDate(issue.closedAt)}
-                            </div>
-                            {issue.conditionOnClose && (
-                              <div>
-                                Return state:{' '}
-                                <span className="font-semibold text-slate-300">
-                                  {formatUniformCondition(issue.conditionOnClose).label}
-                                </span>
-                              </div>
-                            )}
-                            {issue.replacementReason && (
-                              <div className="text-purple-300">
-                                Reason:{' '}
-                                {formatUniformReplacementReason(issue.replacementReason).label}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-slate-500 italic text-[10px]">Active issue</span>
-                        )}
-                        {issue.notes && (
-                          <div className="text-[10px] text-slate-400 mt-1 truncate max-w-xs">
-                            {issue.notes}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Actions (Gated by canWriteIssue) */}
-                      {canWriteIssue && (
-                        <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                          {issue.status === 'ISSUED' ? (
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => onReturnUniform?.(issue)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold transition flex items-center gap-1"
-                                title="Process return"
-                              >
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Return</span>
-                              </button>
-                              <button
-                                onClick={() => onReplaceUniform?.(issue)}
-                                className="px-2.5 py-1 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-400 border border-purple-500/30 text-[10px] font-semibold transition flex items-center gap-1"
-                                title="Process replacement"
-                              >
-                                <RefreshCw className="w-3 h-3" />
-                                <span>Replace</span>
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[10px] text-slate-600">—</span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Return</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onReplaceUniform?.(issue)}
+                          className="px-3 py-1.5 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 text-xs font-medium inline-flex items-center gap-1"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Replace</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
     </div>

@@ -12,8 +12,6 @@ import {
   Loader2,
   TrendingDown,
   TrendingUp,
-  Minus,
-  CheckCircle2,
 } from 'lucide-react';
 
 export interface HrManpowerPanelProps {
@@ -37,28 +35,30 @@ export const HrManpowerPanel: React.FC<HrManpowerPanelProps> = ({
   onEditSanction,
   onSetSanctionForDesignation,
 }) => {
+  void designations;
   const designationSummaries = summary?.byDesignation || [];
 
   return (
     <div className="space-y-4">
       {/* Header Bar */}
-      <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <div className="p-2 rounded-xl bg-orange-500/10 text-orange-400">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-lg bg-orange-50 border border-orange-200 text-[#C45E15]">
             <Layers className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Manpower Allocation Matrix</h3>
-            <p className="text-xs text-slate-400">
-              Sanctioned headcount vs active actual staff deployment by designation
+            <h3 className="text-sm font-bold text-[#17365D]">Manpower Allocation</h3>
+            <p className="text-xs text-slate-600">
+              Approved headcount compared with active staff by role
             </p>
           </div>
         </div>
 
         {canWriteManpower && (
           <button
+            type="button"
             onClick={onAddSanction}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-bold shadow-lg shadow-orange-500/20 transition flex items-center justify-center gap-1.5 shrink-0"
+            className="min-h-[40px] px-4 py-2 rounded-lg bg-[#C45E15] hover:bg-[#a94f10] text-white text-xs font-semibold shadow-sm transition flex items-center justify-center gap-1.5 shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Set Sanction</span>
@@ -66,147 +66,142 @@ export const HrManpowerPanel: React.FC<HrManpowerPanelProps> = ({
         )}
       </div>
 
-      {/* Designation Headcount Table */}
+      {/* Table / Mobile Cards */}
       {isLoading ? (
-        <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-3">
-          <Loader2 className="w-8 h-8 text-orange-500 animate-spin" />
-          <span className="text-xs text-slate-400">Loading manpower data...</span>
+        <div className="bg-white border border-slate-200 rounded-xl p-12 flex flex-col items-center justify-center gap-3 shadow-sm">
+          <Loader2 className="w-7 h-7 text-[#C45E15] animate-spin" />
+          <span className="text-xs text-slate-600">Loading manpower data…</span>
         </div>
       ) : designationSummaries.length === 0 ? (
-        <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-12 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-slate-800/80 flex items-center justify-center text-slate-500 mx-auto">
+        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3 shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-slate-500 mx-auto">
             <Layers className="w-6 h-6" />
           </div>
-          <h4 className="text-sm font-bold text-slate-200">No designation summaries found</h4>
-          <p className="text-xs text-slate-400 max-w-sm mx-auto">
-            Create designations and set approved manpower sanctions to track staffing variance.
+          <h4 className="text-sm font-bold text-[#17365D]">No manpower data yet</h4>
+          <p className="text-xs text-slate-600 max-w-sm mx-auto">
+            Create designations and set approved sanctions to track staffing shortages or surplus.
           </p>
           {canWriteManpower && (
             <button
+              type="button"
               onClick={onAddSanction}
-              className="mt-2 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition"
+              className="mt-2 min-h-[40px] px-4 py-2 rounded-lg bg-[#C45E15] hover:bg-[#a94f10] text-white text-xs font-semibold transition"
             >
               Set First Sanction
             </button>
           )}
         </div>
       ) : (
-        <div className="bg-slate-900/80 border border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
           {/* Desktop Table */}
           <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-800/50 text-slate-400 font-semibold border-b border-slate-800">
+            <table className="w-full text-left text-xs text-slate-700">
+              <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                 <tr>
-                  <th className="py-3.5 px-4">Designation & Skill</th>
-                  <th className="py-3.5 px-4 text-center">Sanctioned</th>
-                  <th className="py-3.5 px-4 text-center">Actual Active</th>
-                  <th className="py-3.5 px-4 text-center">Variance</th>
-                  <th className="py-3.5 px-4 text-center">Shortage</th>
-                  <th className="py-3.5 px-4 text-center">Excess</th>
-                  <th className="py-3.5 px-4">Effective Date</th>
-                  <th className="py-3.5 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">Designation &amp; Skill</th>
+                  <th className="py-3 px-4 text-center">Sanctioned</th>
+                  <th className="py-3 px-4 text-center">Active</th>
+                  <th className="py-3 px-4 text-center">Variance</th>
+                  <th className="py-3 px-4 text-center">Shortage</th>
+                  <th className="py-3 px-4 text-center">Excess</th>
+                  <th className="py-3 px-4">Effective From</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {designationSummaries.map(item => {
-                  const sanction = sanctions.find(s => s.designationId === item.designationId);
-                  const skillCategory = item.skillCategory ?? sanction?.designationSkillCategory ?? null;
+              <tbody className="divide-y divide-slate-200">
+                {designationSummaries.map((item) => {
+                  const sanction = sanctions.find((s) => s.designationId === item.designationId);
+                  const skillCategory =
+                    item.skillCategory ?? sanction?.designationSkillCategory ?? null;
                   const skillDisplay = formatHrSkillCategory(skillCategory);
 
                   return (
-                    <tr key={item.designationId} className="hover:bg-slate-800/30 transition">
-                      {/* Designation */}
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-white">{item.designationName}</div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <span className="text-[10px] text-slate-400 font-mono">
+                    <tr key={item.designationId} className="hover:bg-slate-50 transition">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#17365D]">{item.designationName}</div>
+                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          <span className="text-[11px] text-slate-500 tabular-nums">
                             {item.designationCode}
                           </span>
                           <span
-                            className={`px-1.5 py-0.2 rounded text-[9px] font-semibold border ${skillDisplay.badgeClass}`}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${skillDisplay.badgeClass}`}
                           >
                             {skillDisplay.label}
                           </span>
                         </div>
                       </td>
 
-                      {/* Sanctioned */}
-                      <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-200">
+                      <td className="py-3 px-4 text-center tabular-nums font-bold text-slate-900">
                         {item.sanctionedCount}
                       </td>
 
-                      {/* Actual */}
-                      <td className="py-3.5 px-4 text-center font-mono font-bold text-emerald-400">
+                      <td className="py-3 px-4 text-center tabular-nums font-bold text-emerald-700">
                         {item.actualCount}
                       </td>
 
-                      {/* Variance */}
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3 px-4 text-center">
                         <span
-                          className={`font-mono font-bold px-2 py-0.5 rounded text-[11px] ${
+                          className={`inline-block tabular-nums font-bold px-2 py-0.5 rounded-md text-[11px] border ${
                             item.varianceCount < 0
-                              ? 'bg-rose-500/10 text-rose-400'
+                              ? 'bg-rose-50 text-rose-800 border-rose-200'
                               : item.varianceCount > 0
-                              ? 'bg-sky-500/10 text-sky-400'
-                              : 'bg-slate-800 text-slate-400'
+                              ? 'bg-sky-50 text-sky-800 border-sky-200'
+                              : 'bg-slate-100 text-slate-700 border-slate-200'
                           }`}
                         >
                           {item.varianceCount > 0 ? `+${item.varianceCount}` : item.varianceCount}
                         </span>
                       </td>
 
-                      {/* Shortage */}
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3 px-4 text-center tabular-nums">
                         {item.shortageCount > 0 ? (
-                          <span className="font-mono font-bold text-rose-400 flex items-center justify-center gap-1">
+                          <span className="font-bold text-rose-700 inline-flex items-center gap-1">
                             <TrendingDown className="w-3.5 h-3.5" />
                             <span>{item.shortageCount}</span>
                           </span>
                         ) : (
-                          <span className="text-slate-600 font-mono">0</span>
+                          <span className="text-slate-400">0</span>
                         )}
                       </td>
 
-                      {/* Excess */}
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3 px-4 text-center tabular-nums">
                         {item.excessCount > 0 ? (
-                          <span className="font-mono font-bold text-sky-400 flex items-center justify-center gap-1">
+                          <span className="font-bold text-sky-700 inline-flex items-center gap-1">
                             <TrendingUp className="w-3.5 h-3.5" />
                             <span>{item.excessCount}</span>
                           </span>
                         ) : (
-                          <span className="text-slate-600 font-mono">0</span>
+                          <span className="text-slate-400">0</span>
                         )}
                       </td>
 
-                      {/* Effective From */}
-                      <td className="py-3.5 px-4 font-mono text-slate-400">
+                      <td className="py-3 px-4 tabular-nums text-slate-600 whitespace-nowrap">
                         {sanction?.effectiveFrom ? formatDisplayDate(sanction.effectiveFrom) : '—'}
                       </td>
 
-                      {/* Actions */}
-                      <td className="py-3.5 px-4 text-right">
-                        {canWriteManpower && (
-                          sanction ? (
+                      <td className="py-3 px-4 text-right">
+                        {canWriteManpower &&
+                          (sanction ? (
                             <button
+                              type="button"
                               onClick={() => onEditSanction(sanction)}
-                              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-orange-400 text-xs font-semibold inline-flex items-center gap-1"
-                              title="Edit Sanction"
+                              className="px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 border border-orange-200 text-[#C45E15] text-xs font-semibold inline-flex items-center gap-1 transition"
+                              title="Edit sanction"
                             >
                               <Edit className="w-3.5 h-3.5" />
                               <span>Edit</span>
                             </button>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => onSetSanctionForDesignation(item.designationId)}
-                              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1"
-                              title="Set Sanction"
+                              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[#17365D] text-xs font-semibold inline-flex items-center gap-1 transition"
+                              title="Set sanction"
                             >
-                              <Plus className="w-3.5 h-3.5 text-orange-400" />
+                              <Plus className="w-3.5 h-3.5 text-[#C45E15]" />
                               <span>Set</span>
                             </button>
-                          )
-                        )}
+                          ))}
                       </td>
                     </tr>
                   );
@@ -216,57 +211,58 @@ export const HrManpowerPanel: React.FC<HrManpowerPanelProps> = ({
           </div>
 
           {/* Mobile Cards */}
-          <div className="md:hidden divide-y divide-slate-800">
-            {designationSummaries.map(item => {
-              const sanction = sanctions.find(s => s.designationId === item.designationId);
-              const skillCategory = item.skillCategory ?? sanction?.designationSkillCategory ?? null;
+          <div className="md:hidden divide-y divide-slate-200">
+            {designationSummaries.map((item) => {
+              const sanction = sanctions.find((s) => s.designationId === item.designationId);
+              const skillCategory =
+                item.skillCategory ?? sanction?.designationSkillCategory ?? null;
               const skillDisplay = formatHrSkillCategory(skillCategory);
 
               return (
                 <div key={item.designationId} className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-bold text-white text-sm">{item.designationName}</div>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-xs text-slate-400 font-mono">
+                      <div className="font-bold text-[#17365D] text-sm">{item.designationName}</div>
+                      <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                        <span className="text-xs text-slate-500 tabular-nums">
                           {item.designationCode}
                         </span>
                         <span
-                          className={`px-1.5 py-0.2 rounded text-[9px] font-semibold border ${skillDisplay.badgeClass}`}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${skillDisplay.badgeClass}`}
                         >
                           {skillDisplay.label}
                         </span>
                       </div>
                     </div>
                     {sanction?.effectiveFrom && (
-                      <span className="text-[10px] text-slate-400 font-mono bg-slate-800 px-2 py-0.5 rounded">
+                      <span className="text-[11px] text-slate-600 tabular-nums bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
                         Eff: {formatDisplayDate(sanction.effectiveFrom)}
                       </span>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 bg-slate-800/40 p-2.5 rounded-xl border border-slate-800 text-center">
+                  <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-center">
                     <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Sanctioned</div>
-                      <div className="font-mono font-bold text-white text-sm">
+                      <div className="text-[11px] text-slate-500">Sanctioned</div>
+                      <div className="tabular-nums font-bold text-[#17365D] text-sm">
                         {item.sanctionedCount}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Actual</div>
-                      <div className="font-mono font-bold text-emerald-400 text-sm">
+                      <div className="text-[11px] text-slate-500">Active</div>
+                      <div className="tabular-nums font-bold text-emerald-700 text-sm">
                         {item.actualCount}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Variance</div>
+                      <div className="text-[11px] text-slate-500">Variance</div>
                       <div
-                        className={`font-mono font-bold text-sm ${
+                        className={`tabular-nums font-bold text-sm ${
                           item.varianceCount < 0
-                            ? 'text-rose-400'
+                            ? 'text-rose-700'
                             : item.varianceCount > 0
-                            ? 'text-sky-400'
-                            : 'text-slate-400'
+                            ? 'text-sky-700'
+                            : 'text-slate-600'
                         }`}
                       >
                         {item.varianceCount > 0 ? `+${item.varianceCount}` : item.varianceCount}
@@ -275,21 +271,23 @@ export const HrManpowerPanel: React.FC<HrManpowerPanelProps> = ({
                   </div>
 
                   {canWriteManpower && (
-                    <div className="flex items-center justify-end pt-1">
+                    <div className="flex justify-end">
                       {sanction ? (
                         <button
+                          type="button"
                           onClick={() => onEditSanction(sanction)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 text-orange-400 text-xs font-semibold flex items-center gap-1"
+                          className="min-h-[34px] px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-200 text-[#C45E15] text-xs font-semibold flex items-center gap-1"
                         >
                           <Edit className="w-3.5 h-3.5" />
                           <span>Edit Sanction</span>
                         </button>
                       ) : (
                         <button
+                          type="button"
                           onClick={() => onSetSanctionForDesignation(item.designationId)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold flex items-center gap-1"
+                          className="min-h-[34px] px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[#17365D] text-xs font-semibold flex items-center gap-1"
                         >
-                          <Plus className="w-3.5 h-3.5 text-orange-400" />
+                          <Plus className="w-3.5 h-3.5 text-[#C45E15]" />
                           <span>Set Sanction</span>
                         </button>
                       )}

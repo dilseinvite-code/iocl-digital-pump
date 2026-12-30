@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { X, MapPin, Crosshair, AlertCircle, Clock, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, MapPin, Crosshair, AlertCircle, ShieldCheck, Loader2 } from 'lucide-react';
 import { HrRosterAssignment, HrAttendanceRecord } from '../../../shared/types';
 import { apiFetch } from '../../services/api';
-import { formatGeolocationError, getHrErrorMessage } from './hrUi';
+import { formatDisplayDate, formatGeolocationError, getHrErrorMessage } from './hrUi';
 
 interface HrAttendanceCheckInModalProps {
   isOpen: boolean;
@@ -29,6 +29,23 @@ export const HrAttendanceCheckInModal: React.FC<HrAttendanceCheckInModalProps> =
   const [notes, setNotes] = useState<string>('');
   const [isAcquiring, setIsAcquiring] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedRosterId('');
+      setNotes('');
+      setError(null);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isAcquiring) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isAcquiring, onClose]);
 
   if (!isOpen) return null;
 
@@ -68,21 +85,26 @@ export const HrAttendanceCheckInModal: React.FC<HrAttendanceCheckInModalProps> =
               }),
             });
           } else if (attendanceRecord) {
-            res = await apiFetch(`/api/v1/outlets/${outletId}/hr/attendance/${attendanceRecord.id}/check-out`, {
-              method: 'POST',
-              body: JSON.stringify({
-                latitude,
-                longitude,
-                accuracyMetres,
-                notes: notes.trim() || undefined,
-              }),
-            });
+            res = await apiFetch(
+              `/api/v1/outlets/${outletId}/hr/attendance/${attendanceRecord.id}/check-out`,
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  latitude,
+                  longitude,
+                  accuracyMetres,
+                  notes: notes.trim() || undefined,
+                }),
+              }
+            );
           }
 
           if (res && res.success) {
             showFeedback(
               'success',
-              mode === 'check-in' ? 'Attendance checked in successfully.' : 'Attendance checked out successfully.'
+              mode === 'check-in'
+                ? 'Attendance checked in successfully.'
+                : 'Attendance checked out successfully.'
             );
             onSuccess();
             onClose();
@@ -109,58 +131,79 @@ export const HrAttendanceCheckInModal: React.FC<HrAttendanceCheckInModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden p-6 space-y-5">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-orange-500/15 text-orange-400">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="attendance-modal-title"
+      onClick={() => {
+        if (!isAcquiring) onClose();
+      }}
+    >
+      <div
+        className="relative w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-6 py-4 flex items-center justify-between border-b border-slate-200 bg-slate-50">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-orange-50 border border-orange-200 text-[#C45E15]">
               <Crosshair className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">
-                {mode === 'check-in' ? 'Staff Attendance Check-In' : 'Staff Attendance Check-Out'}
+              <h3 id="attendance-modal-title" className="text-base font-bold text-[#17365D]">
+                {mode === 'check-in' ? 'Staff Check-In' : 'Staff Check-Out'}
               </h3>
-              <p className="text-xs text-slate-400 font-mono">
-                {mode === 'check-in' ? 'Capture GPS location and verify geofence' : 'Record check-out location & time'}
+              <p className="text-xs text-slate-600">
+                {mode === 'check-in'
+                  ? 'Capture GPS location and verify geofence'
+                  : 'Record check-out location and time'}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            disabled={isAcquiring}
+            aria-label="Close modal"
+            className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-200/70 transition disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {error && (
-          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {error && (
+            <div
+              role="alert"
+              className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'check-in' && (
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Select Scheduled Roster Assignment *
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Scheduled Roster Assignment <span className="text-rose-600">*</span>
               </label>
               {scheduledRosters.length === 0 ? (
-                <div className="p-3 rounded-lg bg-slate-800/80 border border-slate-700 text-xs text-amber-400">
-                  No SCHEDULED roster assignments available for check-in at this outlet.
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                  No scheduled roster assignments available for check-in at this outlet.
                 </div>
               ) : (
                 <select
                   required
                   value={selectedRosterId}
                   onChange={(e) => setSelectedRosterId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-full min-h-[42px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
                 >
-                  <option value="">-- Select Staff Roster --</option>
+                  <option value="">Select staff shift…</option>
                   {scheduledRosters.map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.staffName || r.staffId} ({r.employeeCode || 'EMP'}) • {r.rosterDate} • {r.shiftTemplateName || r.shiftTemplateCode || 'Shift'}
+                      {r.staffName || r.staffId} ({r.employeeCode || 'EMP'}) •{' '}
+                      {formatDisplayDate(r.rosterDate)} •{' '}
+                      {r.shiftTemplateName || r.shiftTemplateCode || 'Shift'}
                     </option>
                   ))}
                 </select>
@@ -169,56 +212,81 @@ export const HrAttendanceCheckInModal: React.FC<HrAttendanceCheckInModalProps> =
           )}
 
           {mode === 'check-out' && attendanceRecord && (
-            <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700 text-xs space-y-1 font-mono">
-              <div><strong className="text-white">Staff:</strong> {attendanceRecord.staffName || attendanceRecord.staffId}</div>
-              <div><strong className="text-white">Date:</strong> {attendanceRecord.attendanceDate}</div>
-              <div><strong className="text-white">Check-in Time:</strong> {new Date(attendanceRecord.checkInAt).toLocaleTimeString()}</div>
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Staff</span>
+                <span className="font-semibold text-[#17365D]">
+                  {attendanceRecord.staffName || attendanceRecord.staffId}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Date</span>
+                <span className="font-medium text-slate-800 tabular-nums">
+                  {formatDisplayDate(attendanceRecord.attendanceDate)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Check-In Time</span>
+                <span className="font-medium text-slate-800 tabular-nums">
+                  {new Date(attendanceRecord.checkInAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Notes (Optional)
             </label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Add any remarks or observations..."
-              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-orange-500 resize-none"
+              placeholder="Add any remarks or observations…"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D] resize-none"
             />
           </div>
 
-          <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-300 flex items-start gap-2.5">
-            <MapPin className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 flex items-start gap-2.5">
+            <MapPin className="w-4 h-4 shrink-0 mt-0.5 text-sky-700" />
             <span>
-              Clicking below will prompt your browser to acquire your precise GPS location for compliance verification.
+              Your browser will ask for GPS location permission to verify you are at the outlet.
             </span>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200">
             <button
               type="button"
               onClick={onClose}
               disabled={isAcquiring}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors"
+              className="min-h-[40px] px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold transition disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={isAcquiring || (mode === 'check-in' && (!selectedRosterId || scheduledRosters.length === 0))}
-              className="px-5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-bold shadow-lg shadow-orange-500/20 flex items-center gap-2 transition-all disabled:opacity-50"
+              disabled={
+                isAcquiring ||
+                (mode === 'check-in' && (!selectedRosterId || scheduledRosters.length === 0))
+              }
+              className="min-h-[40px] px-5 py-2 rounded-lg bg-[#C45E15] hover:bg-[#a94f10] text-white text-xs font-semibold shadow-sm flex items-center gap-2 transition disabled:opacity-50"
             >
               {isAcquiring ? (
                 <>
-                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Acquiring GPS location...</span>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Getting GPS…</span>
                 </>
               ) : (
                 <>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{mode === 'check-in' ? 'Capture Location & Check In' : 'Capture Location & Check Out'}</span>
+                  <span>
+                    {mode === 'check-in'
+                      ? 'Capture Location & Check In'
+                      : 'Capture Location & Check Out'}
+                  </span>
                 </>
               )}
             </button>

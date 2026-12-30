@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { MessageCircle, ShieldCheck, RefreshCw } from 'lucide-react';
+import { MessageCircle, ShieldCheck, RefreshCw, Copy, Check } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { apiFetch } from '../services/api';
@@ -44,6 +44,7 @@ export function WhatsAppAlertsPanel() {
   const [page, setPage] = useState(0);
   const [includeOperations, setIncludeOperations] = useState(true);
   const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [copied, setCopied] = useState(false);
   const requestId = useRef(0);
   const reportDate = todayInIST();
   const businessDate = previousBusinessDate(reportDate);
@@ -109,12 +110,12 @@ export function WhatsAppAlertsPanel() {
 
   return (
     <section className="space-y-4" aria-label="WhatsApp alert preview">
-      <div className="rounded-2xl bg-[#17365D] p-5 text-white flex flex-wrap gap-4 items-start justify-between">
-        <div className="flex gap-3">
-          <div className="rounded-xl bg-white/10 p-3 self-start"><MessageCircle className="h-6 w-6" /></div>
-          <div><h2 className="text-xl font-bold">WhatsApp Alerts</h2><p className="mt-1 text-sm text-slate-200">Actionable compliance and operational exception briefs for your authorised hierarchy.</p></div>
+      <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 flex flex-wrap gap-4 items-center justify-between">
+        <div className="flex gap-3 items-start">
+          <div className="rounded-lg bg-[#EFF6FF] p-2.5 text-[#17365D] shrink-0"><MessageCircle className="h-5 w-5" /></div>
+          <div><h2 className="text-lg font-semibold text-[#17365D]">WhatsApp Alerts</h2><p className="mt-0.5 text-sm text-slate-600">Actionable compliance and operational exception briefs for your authorised hierarchy.</p></div>
         </div>
-        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">Draft only · Not connected</span>
+        <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900">Draft only · Not connected</span>
       </div>
       <div className="flex gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-[#17365D]">
         <ShieldCheck className="h-5 w-5 shrink-0" /><p>No messages are sent or records changed. Drafts contain controlled labels, dates and counts only; custom notes, personal data and financial amounts remain in the portal.</p>
@@ -184,11 +185,31 @@ export function WhatsAppAlertsPanel() {
             </details>
           ))}
         </div>
-        {complete && affectedOutlets > 0 && <div className={card}>
-          <h3 className="mb-1 font-semibold text-[#17365D]">Example {summary ? audience + ' exception brief' : 'outlet action brief'}</h3>
-          <p className="mb-3 text-xs text-slate-500">Illustrative draft only. Recipient mapping, consent and approved templates are not configured.</p>
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm whitespace-pre-line text-slate-800">{formatExpandedWhatsAppDraft({ reportDate, businessDate, audience, outlets: selection.length, affectedOutlets, counts, rows, operations: operationsEnabled ? operations : null })}</div>
-        </div>}
+        {complete && affectedOutlets > 0 && (() => {
+          const draftText = formatExpandedWhatsAppDraft({ reportDate, businessDate, audience, outlets: selection.length, affectedOutlets, counts, rows, operations: operationsEnabled ? operations : null });
+          const handleCopy = async () => {
+            try {
+              await navigator.clipboard.writeText(draftText);
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 2500);
+            } catch { /* Clipboard permission blocked — user can still select text manually. */ }
+          };
+          return (
+            <div className={card}>
+              <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="font-semibold text-[#17365D]">Example {summary ? audience + ' exception brief' : 'outlet action brief'}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Illustrative draft only. Recipient mapping, consent and approved templates are not configured.</p>
+                </div>
+                <button type="button" onClick={() => void handleCopy()} className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#17365D] hover:bg-slate-50 cursor-pointer">
+                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? 'Copied' : 'Copy Draft'}
+                </button>
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm whitespace-pre-line text-slate-800">{draftText}</div>
+            </div>
+          );
+        })()}
         {complete && affectedOutlets === 0 && <p className="text-sm text-slate-600">No matching actionable reminders in the loaded scope. Review any incomplete or unavailable evidence separately.</p>}
       </>}
     </section>

@@ -51,7 +51,6 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
 }) => {
   const activeItems = items.filter(i => i.status === 'ACTIVE');
 
-  // Stock lookup from authoritative stockSummary
   const stockMap = new Map<string, number>();
   stockSummary.forEach(s => stockMap.set(s.variantId, s.currentStock));
 
@@ -66,17 +65,14 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Available replacement variants for the chosen replacement item
   const availableVariants = variants.filter(
     v => v.uniformItemId === replacementItemId && v.status === 'ACTIVE'
   );
 
   const currentVariantStock = replacementVariantId ? (stockMap.get(replacementVariantId) ?? 0) : 0;
 
-  // Initialize form when modal opens
   useEffect(() => {
     if (isOpen && issue) {
-      // Authoritatively resolve original item or active fallback
       const initialItemId = resolveOriginalReplacementItemId({
         issue,
         items,
@@ -88,7 +84,6 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
         const itemVariants = variants.filter(
           v => v.uniformItemId === initialItemId && v.status === 'ACTIVE'
         );
-        // Prefer variant matching the original size if available and in stock, or first in stock
         const matchingSizeVariant = itemVariants.find(
           v => v.sizeLabel === issue.sizeLabel && (stockMap.get(v.id) ?? 0) > 0
         );
@@ -108,6 +103,17 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
       setIsSubmitting(false);
     }
   }, [isOpen, issue, outletId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen || !issue) return null;
 
@@ -187,25 +193,37 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
   const origConditionStyle = formatUniformCondition(issue.conditionAtIssue);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-[2px]"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="relative w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden max-h-[90vh] flex flex-col"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/50">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/70">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400">
+            <div className="w-9 h-9 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-center text-purple-800">
               <RefreshCw className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">Process Uniform Replacement</h3>
-              <p className="text-[11px] text-slate-400">
-                Replace uniform, handle old garment state and issue replacement stock
+              <h3 className="text-sm font-bold text-[#17365D]">Process Uniform Replacement</h3>
+              <p className="text-xs text-slate-500">
+                Close old garment and issue replacement stock in one step
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-50"
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -214,48 +232,44 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
           {formError && (
-            <div className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-400 text-xs">
+            <div className="flex items-center gap-2 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{formError}</span>
             </div>
           )}
 
           {/* Original Issue Summary (Read-Only) */}
-          <div className="p-3.5 bg-slate-950/60 border border-slate-800/80 rounded-xl space-y-2 text-xs">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-              Original Issue Information
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
+            <div className="font-semibold text-[#17365D]">Original Issue Details</div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
-                <span className="text-slate-500">Staff:</span>{' '}
-                <span className="text-white font-medium">{issue.staffName || 'Staff Member'}</span>
-                <span className="text-slate-400 font-mono text-[10px] ml-1">
+                <span className="text-slate-500">Staff: </span>
+                <span className="text-slate-900 font-semibold">{issue.staffName || 'Staff Member'}</span>
+                <span className="text-slate-500 font-mono ml-1">
                   ({issue.employeeCode || '—'})
                 </span>
               </div>
               <div>
-                <span className="text-slate-500">Original Item:</span>{' '}
-                <span className="text-white font-medium">
+                <span className="text-slate-500">Original Item: </span>
+                <span className="text-slate-900 font-semibold">
                   {issue.itemName || issue.itemCode || 'Uniform Item'}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500">Original Size:</span>{' '}
-                <span className="text-amber-300 font-mono font-bold">
-                  {issue.sizeLabel || '—'}
-                </span>{' '}
-                <span className="text-slate-500 font-mono">({issue.quantity} unit)</span>
+                <span className="text-slate-500">Original Size: </span>
+                <span className="text-amber-800 font-bold">{issue.sizeLabel || '—'}</span>{' '}
+                <span className="text-slate-600 tabular-nums">({issue.quantity} unit)</span>
               </div>
               <div>
-                <span className="text-slate-500">Issued Date:</span>{' '}
-                <span className="text-slate-300 font-mono">
+                <span className="text-slate-500">Issued Date: </span>
+                <span className="text-slate-800 tabular-nums">
                   {formatDisplayDate(issue.issuedAt)}
                 </span>
               </div>
-              <div>
-                <span className="text-slate-500">Issued Condition:</span>{' '}
+              <div className="col-span-2">
+                <span className="text-slate-500">Issued Condition: </span>
                 <span
-                  className={`inline-block px-1.5 py-0.2 rounded text-[10px] font-semibold border ${origConditionStyle.bgClass} ${origConditionStyle.textClass} ${origConditionStyle.borderClass}`}
+                  className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium border ${origConditionStyle.bgClass} ${origConditionStyle.textClass} ${origConditionStyle.borderClass}`}
                 >
                   {origConditionStyle.label}
                 </span>
@@ -265,14 +279,14 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
 
           {/* Replacement Item */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Replacement Item <span className="text-orange-400">*</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Replacement Item <span className="text-[#C45E15]">*</span>
             </label>
             <select
               value={replacementItemId}
               onChange={e => handleItemChange(e.target.value)}
               disabled={isSubmitting}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60 cursor-pointer"
             >
               <option value="">Select Replacement Item...</option>
               {activeItems.map(item => (
@@ -285,14 +299,14 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
 
           {/* Replacement Size / Variant */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Replacement Size / Variant <span className="text-orange-400">*</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Replacement Size / Variant <span className="text-[#C45E15]">*</span>
             </label>
             <select
               value={replacementVariantId}
               onChange={e => setReplacementVariantId(e.target.value)}
               disabled={isSubmitting || !replacementItemId}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60 cursor-pointer"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60 cursor-pointer"
             >
               <option value="">Select Size / Variant...</option>
               {availableVariants.map(v => {
@@ -305,11 +319,11 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
               })}
             </select>
             {replacementVariantId && (
-              <div className="flex items-center justify-between text-[11px] mt-1.5 px-2 py-1 bg-slate-950/60 rounded-lg border border-slate-800">
-                <span className="text-slate-400">Available Replacement Stock:</span>
+              <div className="flex items-center justify-between text-xs mt-1.5 px-3 py-1.5 bg-slate-50 rounded-lg border border-slate-200">
+                <span className="text-slate-600">Available Replacement Stock:</span>
                 <span
-                  className={`font-mono font-bold ${
-                    currentVariantStock > 0 ? 'text-emerald-400' : 'text-rose-400'
+                  className={`font-bold tabular-nums ${
+                    currentVariantStock > 0 ? 'text-emerald-700' : 'text-rose-700'
                   }`}
                 >
                   {currentVariantStock} units
@@ -320,31 +334,32 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
 
           {/* Replacement Quantity */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Replacement Quantity <span className="text-orange-400">*</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Replacement Quantity <span className="text-[#C45E15]">*</span>
             </label>
             <input
               type="number"
+              inputMode="numeric"
               min="1"
               max={currentVariantStock > 0 ? currentVariantStock : undefined}
               value={quantity}
               onChange={e => setQuantity(e.target.value)}
               disabled={isSubmitting}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 tabular-nums focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60"
             />
           </div>
 
           {/* Old Uniform Condition & Replacement Reason */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                Old Uniform Condition <span className="text-orange-400">*</span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Old Uniform Condition <span className="text-[#C45E15]">*</span>
               </label>
               <select
                 value={oldCondition}
                 onChange={e => handleOldConditionChange(e.target.value as HrUniformCondition)}
                 disabled={isSubmitting}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60 cursor-pointer"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60 cursor-pointer"
               >
                 {CONDITIONS.map(c => (
                   <option key={c} value={c}>
@@ -355,8 +370,8 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                Replacement Reason <span className="text-orange-400">*</span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Replacement Reason <span className="text-[#C45E15]">*</span>
               </label>
               <select
                 value={replacementReason}
@@ -364,7 +379,7 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
                   setReplacementReason(e.target.value as HrUniformReplacementReason)
                 }
                 disabled={isSubmitting}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60 cursor-pointer"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60 cursor-pointer"
               >
                 {REPLACEMENT_REASONS.map(r => (
                   <option key={r} value={r}>
@@ -376,10 +391,10 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
           </div>
 
           {/* Return Old Uniform to Stock Checkbox */}
-          <div className="p-3 bg-slate-950/40 border border-slate-800 rounded-xl space-y-1.5">
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
             <label
               className={`flex items-start gap-2.5 text-xs ${
-                isRestockProhibited ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                isRestockProhibited ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
               }`}
             >
               <input
@@ -387,18 +402,18 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
                 checked={returnOldToStock}
                 onChange={e => setReturnOldToStock(e.target.checked)}
                 disabled={isSubmitting || isRestockProhibited}
-                className="mt-0.5 rounded border-slate-700 bg-slate-900 text-orange-500 focus:ring-orange-500 focus:ring-offset-slate-950 disabled:opacity-50"
+                className="mt-0.5 rounded border-slate-300 text-[#C45E15] focus:ring-[#C45E15] disabled:opacity-50"
               />
               <div>
-                <span className="font-semibold text-white">Return Old Uniform to Stock</span>
-                <p className="text-[11px] text-slate-400">
-                  Credit old returned uniform into outlet usable stock.
+                <span className="font-semibold text-[#17365D]">Return Old Uniform to Stock</span>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Add the old returned uniform back into usable stock.
                 </p>
               </div>
             </label>
 
             {isRestockProhibited && (
-              <div className="flex items-center gap-1.5 text-[11px] text-amber-400 pt-1 border-t border-slate-800/60">
+              <div className="flex items-center gap-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
                 <Info className="w-3.5 h-3.5 shrink-0" />
                 <span>Damaged or lost uniforms cannot be returned to usable stock.</span>
               </div>
@@ -407,8 +422,8 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
 
           {/* Notes */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Replacement Notes <span className="text-slate-500 lowercase">(optional)</span>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Replacement Notes <span className="text-slate-500 font-normal">(optional)</span>
             </label>
             <textarea
               rows={2}
@@ -416,24 +431,24 @@ export const HrUniformReplacementModal: React.FC<HrUniformReplacementModalProps>
               onChange={e => setNotes(e.target.value)}
               disabled={isSubmitting}
               placeholder="e.g. Fabric tear on field duty, seasonal size adjustment"
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-60 resize-none"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#17365D] focus:ring-2 focus:ring-[#17365D]/10 disabled:opacity-60 resize-none"
             />
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition disabled:opacity-50"
+              className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl text-xs font-semibold transition disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting || currentVariantStock <= 0}
-              className="px-5 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-purple-600/20 disabled:opacity-50 flex items-center gap-2"
+              className="px-5 py-2 bg-purple-700 hover:bg-purple-800 text-white rounded-xl text-xs font-semibold transition shadow-sm disabled:opacity-50 flex items-center gap-2"
             >
               {isSubmitting ? (
                 <>

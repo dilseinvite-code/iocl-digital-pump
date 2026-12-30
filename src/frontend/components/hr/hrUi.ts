@@ -151,22 +151,22 @@ export function formatHrEmploymentStatus(status?: HrEmploymentStatus | string | 
     case 'ACTIVE':
       return {
         label: 'Active',
-        badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       };
     case 'INACTIVE':
       return {
         label: 'Inactive',
-        badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
     case 'EXITED':
       return {
         label: 'Exited',
-        badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/20',
+        badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
       };
     default:
       return {
         label: status || '—',
-        badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
   }
 }
@@ -182,17 +182,17 @@ export function formatHrDesignationStatus(status?: HrDesignationStatus | string 
     case 'ACTIVE':
       return {
         label: 'Active',
-        badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       };
     case 'INACTIVE':
       return {
         label: 'Inactive',
-        badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
     default:
       return {
         label: status || '—',
-        badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
   }
 }
@@ -208,17 +208,17 @@ export function formatHrRosterStatus(status?: HrRosterStatus | string | null): {
     case 'SCHEDULED':
       return {
         label: 'Scheduled',
-        badgeClass: 'bg-sky-500/10 text-sky-400 border-sky-500/20',
+        badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
       };
     case 'CANCELLED':
       return {
         label: 'Cancelled',
-        badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
     default:
       return {
         label: status || '—',
-        badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
   }
 }
@@ -246,27 +246,27 @@ export function formatHrSkillCategory(category?: HrSkillCategory | string | null
     case 'HIGHLY_SKILLED':
       return {
         label: 'Highly Skilled',
-        badgeClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
+        badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
       };
     case 'SKILLED':
       return {
         label: 'Skilled',
-        badgeClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+        badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
       };
     case 'SEMI_SKILLED':
       return {
         label: 'Semi-Skilled',
-        badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'UNSKILLED':
       return {
         label: 'Unskilled',
-        badgeClass: 'bg-slate-500/10 text-slate-300 border-slate-500/20',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
       };
     default:
       return {
         label: 'Not Classified',
-        badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/20',
+        badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
       };
   }
 }
@@ -441,24 +441,24 @@ export function buildHrNozzleAssignmentQueryParams(filters?: {
 export function formatHrAttendanceStatus(status?: string | null): { label: string; badgeClass: string } {
   switch (status) {
     case 'CHECKED_IN':
-      return { label: 'Checked In', badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20' };
+      return { label: 'Checked In', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' };
     case 'CHECKED_OUT':
-      return { label: 'Checked Out', badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' };
+      return { label: 'Checked Out', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
     case 'CANCELLED':
-      return { label: 'Cancelled', badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20' };
+      return { label: 'Cancelled', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
     default:
-      return { label: status || '—', badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20' };
+      return { label: status || '—', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
   }
 }
 
 export function formatHrNozzleStatus(status?: string | null): { label: string; badgeClass: string } {
   switch (status) {
     case 'ASSIGNED':
-      return { label: 'Assigned', badgeClass: 'bg-sky-500/10 text-sky-400 border-sky-500/20' };
+      return { label: 'Assigned', badgeClass: 'bg-sky-50 text-sky-800 border-sky-200' };
     case 'CANCELLED':
-      return { label: 'Cancelled', badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20' };
+      return { label: 'Cancelled', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
     default:
-      return { label: status || '—', badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20' };
+      return { label: status || '—', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
   }
 }
 
@@ -779,8 +779,8 @@ export function resolveHrDocument(
 export function formatGeofenceInside(inside?: boolean | number | null): { label: string; badgeClass: string } {
   const val = inside === true || inside === 1;
   return val
-    ? { label: 'Inside Geofence', badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25' }
-    : { label: 'Outside Geofence', badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/25' };
+    ? { label: 'Inside Geofence', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
+    : { label: 'Outside Geofence', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' };
 }
 
 export function formatDistanceMetres(metres?: number | null): string {

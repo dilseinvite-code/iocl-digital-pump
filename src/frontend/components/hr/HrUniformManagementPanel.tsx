@@ -768,14 +768,15 @@ export const HrUniformManagementPanel: React.FC<HrUniformManagementPanelProps> =
   return (
     <div className="space-y-6">
       {/* Sub-Tabs Navigation Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
           <button
+            type="button"
             onClick={() => setSubTab('overview')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 shrink-0 border ${
               subTab === 'overview'
-                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
-                : 'bg-slate-900/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                ? 'bg-[#17365D] text-white border-[#17365D] shadow-sm'
+                : 'bg-white text-slate-700 border-slate-200 hover:text-[#17365D] hover:bg-slate-50'
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
@@ -783,11 +784,12 @@ export const HrUniformManagementPanel: React.FC<HrUniformManagementPanelProps> =
           </button>
 
           <button
+            type="button"
             onClick={() => setSubTab('inventory')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 shrink-0 border ${
               subTab === 'inventory'
-                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
-                : 'bg-slate-900/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                ? 'bg-[#17365D] text-white border-[#17365D] shadow-sm'
+                : 'bg-white text-slate-700 border-slate-200 hover:text-[#17365D] hover:bg-slate-50'
             }`}
           >
             <Package className="w-3.5 h-3.5" />
@@ -795,11 +797,12 @@ export const HrUniformManagementPanel: React.FC<HrUniformManagementPanelProps> =
           </button>
 
           <button
+            type="button"
             onClick={() => setSubTab('ledger')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 shrink-0 border ${
               subTab === 'ledger'
-                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
-                : 'bg-slate-900/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                ? 'bg-[#17365D] text-white border-[#17365D] shadow-sm'
+                : 'bg-white text-slate-700 border-slate-200 hover:text-[#17365D] hover:bg-slate-50'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -807,11 +810,12 @@ export const HrUniformManagementPanel: React.FC<HrUniformManagementPanelProps> =
           </button>
 
           <button
+            type="button"
             onClick={() => setSubTab('issues')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 shrink-0 border ${
               subTab === 'issues'
-                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
-                : 'bg-slate-900/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                ? 'bg-[#17365D] text-white border-[#17365D] shadow-sm'
+                : 'bg-white text-slate-700 border-slate-200 hover:text-[#17365D] hover:bg-slate-50'
             }`}
           >
             <Shirt className="w-3.5 h-3.5" />
@@ -819,11 +823,12 @@ export const HrUniformManagementPanel: React.FC<HrUniformManagementPanelProps> =
           </button>
 
           <button
+            type="button"
             onClick={() => setSubTab('history')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 shrink-0 border ${
               subTab === 'history'
-                ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
-                : 'bg-slate-900/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                ? 'bg-[#17365D] text-white border-[#17365D] shadow-sm'
+                : 'bg-white text-slate-700 border-slate-200 hover:text-[#17365D] hover:bg-slate-50'
             }`}
           >
             <History className="w-3.5 h-3.5" />
@@ -834,15 +839,16 @@ export const HrUniformManagementPanel: React.FC<HrUniformManagementPanelProps> =
         {/* Quick Refresh Active Sub-Tab */}
         <div className="flex items-center gap-2 self-end sm:self-auto">
           <button
+            type="button"
             onClick={handleRefreshClick}
             disabled={isRefreshingActiveTab || !outletId}
-            className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800 transition flex items-center gap-1.5 text-xs disabled:opacity-50"
+            className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:text-[#17365D] hover:bg-slate-50 transition flex items-center gap-1.5 text-xs font-medium disabled:opacity-50"
             title="Refresh active view"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${isRefreshingActiveTab ? 'animate-spin text-orange-400' : ''}`}
+              className={`w-3.5 h-3.5 ${isRefreshingActiveTab ? 'animate-spin text-[#C45E15]' : ''}`}
             />
-            <span className="hidden sm:inline text-[11px] font-medium">Refresh</span>
+            <span>Refresh</span>
           </button>
         </div>
       </div>

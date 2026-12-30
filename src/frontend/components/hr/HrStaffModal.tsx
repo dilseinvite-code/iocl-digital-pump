@@ -52,7 +52,6 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Initialize or reset form fields
   useEffect(() => {
     if (isOpen) {
       setError(null);
@@ -86,6 +85,15 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
     }
   }, [isOpen, isEdit, staff]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, submitting, onClose]);
+
   if (!isOpen) return null;
 
   const eligibleDesignations = getEligibleStaffDesignations(
@@ -102,7 +110,6 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
   };
 
   const handleAadhaarChange = (val: string) => {
-    // Only allow up to 4 numeric digits
     const cleaned = val.replace(/\D/g, '').slice(0, 4);
     setAadhaarLast4(cleaned);
   };
@@ -130,8 +137,7 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
 
     try {
       if (isEdit && staff) {
-        // PUT /api/v1/hr/staff/:id
-        const payload: any = {
+        const payload = {
           fullName: fullName.trim(),
           designationId,
           aadhaarLast4,
@@ -157,8 +163,7 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
           setError(getHrErrorMessage(res.error));
         }
       } else {
-        // POST /api/v1/outlets/:outletId/hr/staff
-        const payload: any = {
+        const payload = {
           employeeCode: employeeCode.trim().toUpperCase(),
           fullName: fullName.trim(),
           designationId,
@@ -193,28 +198,42 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-8">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px] overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="staff-modal-title"
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
+    >
+      <div
+        className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl shadow-2xl max-h-[92dvh] overflow-y-auto my-6"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/50">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 rounded-t-2xl sticky top-0 z-10">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-orange-500/10 text-orange-400">
+            <div className="p-2 rounded-xl bg-orange-50 border border-orange-200 text-[#C45E15]">
               {isEdit ? <Edit className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">
+              <h3 id="staff-modal-title" className="text-base font-bold text-[#17365D]">
                 {isEdit ? 'Edit Staff Member' : 'Add Staff Member'}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600">
                 {isEdit
-                  ? `Update employee profile for ${staff?.fullName} (${staff?.employeeCode})`
-                  : 'Enroll new staff member into retail outlet roster'}
+                  ? `Update profile for ${staff?.fullName} (${staff?.employeeCode})`
+                  : 'Enroll a new employee into this outlet'}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+            disabled={submitting}
+            aria-label="Close modal"
+            className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-200/70 transition disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -222,189 +241,204 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
 
         {/* Error Alert */}
         {error && (
-          <div className="mx-6 mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-start gap-2.5 text-xs text-rose-400">
+          <div
+            role="alert"
+            className="mx-6 mt-4 p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800"
+          >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Employee Code */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Employee Code <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="text"
-                value={employeeCode}
-                onChange={e => setEmployeeCode(e.target.value.toUpperCase())}
-                disabled={isEdit}
-                placeholder="e.g. EMP-101"
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 disabled:opacity-50 font-mono"
-                required
-              />
-              {isEdit && (
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Employee code is immutable after enrollment.
-                </p>
-              )}
-            </div>
-
-            {/* Full Name */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Full Name <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="text"
-                value={fullName}
-                onChange={e => setFullName(e.target.value)}
-                placeholder="e.g. Ramesh Kumar"
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Designation */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Designation <span className="text-rose-400">*</span>
-              </label>
-              <select
-                value={designationId}
-                onChange={e => setDesignationId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
-                required
-              >
-                <option value="">-- Select Designation --</option>
-                {eligibleDesignations.map(d => {
-                  const skillLabel = formatHrSkillCategory(d.skillCategory).label;
-                  return (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.code}) • {skillLabel} {d.status === 'INACTIVE' ? '[Inactive]' : ''}
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            {/* Aadhaar Last 4 Digits — PRIVACY CRITICAL */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Aadhaar Last 4 Digits <span className="text-rose-400">*</span>
-              </label>
-              <div className="relative">
+        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          {/* Basic Details */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
+            <h4 className="text-xs font-bold text-[#17365D]">Basic Details</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Employee Code <span className="text-rose-600">*</span>
+                </label>
                 <input
                   type="text"
-                  maxLength={4}
-                  value={aadhaarLast4}
-                  onChange={e => handleAadhaarChange(e.target.value)}
-                  placeholder="1234"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 font-mono tracking-widest"
+                  value={employeeCode}
+                  onChange={(e) => setEmployeeCode(e.target.value.toUpperCase())}
+                  disabled={isEdit}
+                  placeholder="e.g. EMP-101"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D] disabled:bg-slate-100 disabled:text-slate-500"
                   required
                 />
-                <ShieldCheck className="w-4 h-4 text-emerald-500 absolute right-3 top-2.5" />
+                {isEdit && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Employee code cannot be changed after enrollment.
+                  </p>
+                )}
               </div>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
-                <span>Enter only the last 4 digits. Do not enter the full Aadhaar number.</span>
-              </p>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Emergency Contact Name */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Emergency Contact Name <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="text"
-                value={emergencyContactName}
-                onChange={e => setEmergencyContactName(e.target.value)}
-                placeholder="e.g. Sunita Devi (Spouse)"
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
-                required
-              />
-            </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Full Name <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="e.g. Ramesh Kumar"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
+                  required
+                />
+              </div>
 
-            {/* Emergency Contact Phone */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Emergency Contact Phone <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="text"
-                value={emergencyContactPhone}
-                onChange={e => setEmergencyContactPhone(e.target.value)}
-                placeholder="e.g. +91 98765 43210"
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
-                required
-              />
-            </div>
-          </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Designation <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  value={designationId}
+                  onChange={(e) => setDesignationId(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
+                  required
+                >
+                  <option value="">Select designation…</option>
+                  {eligibleDesignations.map((d) => {
+                    const skillLabel = formatHrSkillCategory(d.skillCategory).label;
+                    return (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.code}) • {skillLabel}{' '}
+                        {d.status === 'INACTIVE' ? '[Inactive]' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {/* Joining Date */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Joining Date <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="date"
-                value={joiningDate}
-                onChange={e => setJoiningDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
-                required
-              />
-            </div>
-
-            {/* Employment Status */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Employment Status <span className="text-rose-400">*</span>
-              </label>
-              <select
-                value={employmentStatus}
-                onChange={e => handleStatusChange(e.target.value as HrEmploymentStatus)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500"
-                required
-              >
-                <option value="ACTIVE">Active</option>
-                <option value="INACTIVE">Inactive</option>
-                <option value="EXITED">Exited</option>
-              </select>
-            </div>
-
-            {/* Exit Date (Conditional on EXITED) */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Exit Date {employmentStatus === 'EXITED' && <span className="text-rose-400">*</span>}
-              </label>
-              <input
-                type="date"
-                value={exitDate}
-                onChange={e => setExitDate(e.target.value)}
-                disabled={employmentStatus !== 'EXITED'}
-                min={joiningDate || undefined}
-                className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 disabled:opacity-30"
-                required={employmentStatus === 'EXITED'}
-              />
-              {employmentStatus === 'EXITED' && (
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Must be on or after joining date.
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Aadhaar Last 4 Digits <span className="text-rose-600">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={aadhaarLast4}
+                    onChange={(e) => handleAadhaarChange(e.target.value)}
+                    placeholder="1234"
+                    className="w-full min-h-[40px] px-3 pr-9 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 tabular-nums tracking-widest focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
+                    required
+                  />
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 absolute right-3 top-3" />
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Enter only the last 4 digits — never the full Aadhaar number.
                 </p>
-              )}
+              </div>
+            </div>
+          </div>
+
+          {/* Emergency Contact */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+            <h4 className="text-xs font-bold text-[#17365D]">Emergency Contact</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Contact Name <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={emergencyContactName}
+                  onChange={(e) => setEmergencyContactName(e.target.value)}
+                  placeholder="e.g. Sunita Devi (Spouse)"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Contact Phone <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="tel"
+                  value={emergencyContactPhone}
+                  onChange={(e) => setEmergencyContactPhone(e.target.value)}
+                  placeholder="e.g. +91 98765 43210"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
+                  required
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Joining & Status */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
+            <h4 className="text-xs font-bold text-[#17365D]">Joining &amp; Employment Status</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Joining Date <span className="text-rose-600">*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setJoiningDate(getLocalDateInputValue())}
+                    className="text-[11px] font-semibold text-[#17365D] hover:underline"
+                  >
+                    Today
+                  </button>
+                </div>
+                <input
+                  type="date"
+                  value={joiningDate}
+                  onChange={(e) => setJoiningDate(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Status <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  value={employmentStatus}
+                  onChange={(e) => handleStatusChange(e.target.value as HrEmploymentStatus)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D]"
+                  required
+                >
+                  <option value="ACTIVE">Active</option>
+                  <option value="INACTIVE">Inactive</option>
+                  <option value="EXITED">Exited</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Exit Date {employmentStatus === 'EXITED' && <span className="text-rose-600">*</span>}
+                </label>
+                <input
+                  type="date"
+                  value={exitDate}
+                  onChange={(e) => setExitDate(e.target.value)}
+                  disabled={employmentStatus !== 'EXITED'}
+                  min={joiningDate || undefined}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D] disabled:bg-slate-100 disabled:text-slate-400"
+                  required={employmentStatus === 'EXITED'}
+                />
+                {employmentStatus === 'EXITED' && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Must be on or after joining date.
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 
           {/* Document Vault Attachments */}
-          <div className="pt-2 border-t border-slate-800/80 space-y-4">
-            <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Document Vault Attachments (Optional)
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+            <h4 className="text-xs font-bold text-[#17365D]">
+              Documents &amp; Notes (Optional)
             </h4>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -412,52 +446,51 @@ export const HrStaffModal: React.FC<HrStaffModalProps> = ({
                 outletId={outletId}
                 selectedDocumentId={aadhaarDocumentId}
                 onSelectDocument={setAadhaarDocumentId}
-                label="Aadhaar / Identity Proof Document"
+                label="ID Proof Document"
                 mode="document"
-                helperText="Optional PDF/PNG/JPEG proof stored securely in Document Vault."
+                helperText="Optional PDF, PNG, or JPEG stored in Document Vault."
               />
 
               <HrDocumentPicker
                 outletId={outletId}
                 selectedDocumentId={photoDocumentId}
                 onSelectDocument={setPhotoDocumentId}
-                label="Staff Photo Document"
+                label="Staff Photo"
                 mode="photo"
-                helperText="Optional PNG/JPEG staff photo stored in Document Vault."
+                helperText="Optional PNG or JPEG photo stored in Document Vault."
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Notes (Optional)
+              </label>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={2}
+                placeholder="e.g. Uniform size L, prior outlet experience."
+                className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#17365D]/15 focus:border-[#17365D] resize-none"
               />
             </div>
           </div>
 
-          {/* Notes */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Operational Notes (Optional)
-            </label>
-            <textarea
-              value={notes}
-              onChange={e => setNotes(e.target.value)}
-              rows={2}
-              placeholder="e.g. Previous experience at IOCL COCO outlet, uniform size L."
-              className="w-full px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 resize-none"
-            />
-          </div>
-
           {/* Footer Actions */}
-          <div className="pt-4 border-t border-slate-800 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+              className="min-h-[42px] px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold transition disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!canSubmit || submitting}
-              className="px-5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-bold shadow-lg shadow-orange-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-2"
+              className="min-h-[42px] px-5 py-2 rounded-lg bg-[#C45E15] hover:bg-[#a94f10] text-white text-sm font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-2"
             >
-              {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{isEdit ? 'Update Staff Member' : 'Save Staff Member'}</span>
             </button>
           </div>

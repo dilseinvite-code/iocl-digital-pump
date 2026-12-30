@@ -1,6 +1,6 @@
-import { outletTypeDisplay } from '../../../shared/outletTypeDisplay';
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiFetch, clearApiCache } from '../../services/api';
+import { outletTypeDisplay } from '../../../shared/outletTypeDisplay';
 import {
   GlobalTankCalibrationTemplate,
   EligibleCocoTankItem,

@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { apiFetch, apiFetchBlob } from '../services/api';
 import { type LeaseTerms, formatLeaseDimension, displayMeasure, parseLeaseMeasure, parseMonthlyLeaseValue, isLeaseAgreement } from '../../shared/leaseTerms';
 import { useAuth } from '../context/AuthContext';
+import { useShiftWorkbench } from '../context/ShiftWorkbenchContext';
 import { PERMISSIONS } from '../../shared/constants';
+import { getLocalDateInputValue } from '../../shared/utils/dateUtils';
+import { ReceiptConfirmDialog, type ReceiptConfirmConfig } from './pump/ReceiptConfirmDialog';
 import type {DealerDraftRow} from '../../shared/dealerMasterDraft';
 import {dealerLeaseFormSuggestions} from '../../shared/dealerExcelLeasePrefill';
 import {getExcelLandLeaseRegisterPreview} from '../../shared/dealerExcelLeaseRegisterPreview';
@@ -78,9 +81,14 @@ export const CocoDocumentationMastersPanel: React.FC<{
   refreshRevision?: number;
 }> = ({ outletId, selectedRoCode = '', registeredAgreementNavigation = 0, vaultDocs, dealerSourceRow, onSaved, initialEditor = 'agreements', initialAgreementType = 'LAND_LEASE', initialClaimCategory, initialCreate = false, refreshRevision = 0 }) => {
   const { userCtx, hasPermission } = useAuth();
+  const { navigate } = useShiftWorkbench();
   const canWrite = hasPermission(PERMISSIONS.DOCUMENTS_WRITE);
   const canInspect = canWrite && hasPermission(PERMISSIONS.EQUIPMENT_ASSETS_WRITE);
   const canApprove = Boolean(userCtx?.isGlobalAdmin);
+  const [confirmConfig, setConfirmConfig] = useState<ReceiptConfirmConfig | null>(null);
+  const [claimInvoiceDocId, setClaimInvoiceDocId] = useState('');
+  const [settlementReceiptDocId, setSettlementReceiptDocId] = useState('');
+  const [inspectionEvidenceDocId, setInspectionEvidenceDocId] = useState('');
   const [data, setData] = useState<MasterResponse | null>(null);
   const [rev, setRev] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -252,12 +260,20 @@ export const CocoDocumentationMastersPanel: React.FC<{
       receiptDocumentId: f.get('receiptDocumentId'), remarks: f.get('remarks') || null,
     }, 'Payment evidence saved; outstanding claim balance recalculated.')) setSettleClaim(null);
   };
-  const onDecision = async (claim: Claim, decision: 'APPROVED'|'REJECTED') => {
-    if (!window.confirm(decision === 'APPROVED'
-      ? 'Approve this expense claim for settlement?'
-      : 'Reject this draft expense claim?')) return;
-    await submit(base + '/claims/' + claim.id + '/decision', 'POST', { decision },
-      decision === 'APPROVED' ? 'Claim approved.' : 'Claim rejected.');
+  const onDecision = (claim: Claim, decision: 'APPROVED'|'REJECTED') => {
+    setConfirmConfig({
+      title: decision === 'APPROVED' ? 'Approve Expense Claim' : 'Reject Expense Claim',
+      description: decision === 'APPROVED'
+        ? `Approve "${claim.title}" (${money(claim.amountPaise)}) for payment settlement?`
+        : `Reject draft claim "${claim.title}" (${money(claim.amountPaise)})? This locks the claim.`,
+      confirmLabel: decision === 'APPROVED' ? 'Approve Claim' : 'Reject Claim',
+      tone: decision === 'APPROVED' ? 'emerald' : 'danger',
+      onConfirm: async () => {
+        setConfirmConfig(null);
+        await submit(base + '/claims/' + claim.id + '/decision', 'POST', { decision },
+          decision === 'APPROVED' ? 'Claim approved.' : 'Claim rejected.');
+      },
+    });
   };
   const docs = Array.from(new Map([...vaultDocs,...uploadedContracts].filter(d=>d.outletId===outletId).map(d=>[d.id,d])).values());
   const linkedNfr=data?.nfrLeases.find(l=>l.id===linkedLeaseId);
@@ -284,11 +300,49 @@ export const CocoDocumentationMastersPanel: React.FC<{
     try{const res=await apiFetchBlob('/api/v1/documents/'+encodeURIComponent(id)+'/download');if(!res.success||!res.blob)throw Error(res.error?.message||'Contract download failed.');const url=URL.createObjectURL(res.blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=res.filename||docs.find(d=>d.id===id)?.name||'contract';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
     catch(err){setError(err instanceof Error?err.message:'Contract download failed.');}
   };
-  const docOptions = (name: string, required = false, selectedId = '') => (
-    <select name={name} required={required} className={inputStyle} defaultValue={selectedId}>
-      <option value="">{required ? 'Select uploaded receipt' : 'No document linked'}</option>
-      {docs.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-    </select>
+  const uploadInlineDoc = async (e: React.ChangeEvent<HTMLInputElement>, onUploaded: (id: string) => void, label: string) => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (!file || !canWrite || saving || contractLock.current) return;
+    if (!['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'].includes(file.type) || file.size === 0 || file.size > 5 * 1024 * 1024) {
+      setError('Select a non-empty PDF, JPG or PNG file up to 5 MB.');
+      return;
+    }
+    contractLock.current = true; setUploadingContract(true); setError(''); setSuccess('');
+    try {
+      const body = new FormData(); body.append('file', file); body.append('outletId', outletId);
+      const res = await apiFetch<VaultDocument>('/api/v1/documents', { method: 'POST', body });
+      if (!mounted.current) return;
+      if (res.success && res.data?.id && res.data.outletId === outletId) {
+        const doc = res.data;
+        setUploadedContracts(prev => [doc, ...prev]);
+        onUploaded(doc.id);
+        setSuccess(`${label} uploaded and selected. Save the form to link it.`);
+      } else setError(res.error?.message || 'File upload failed or could not be verified.');
+    } catch (err) {
+      if (mounted.current) setError(err instanceof Error ? err.message : 'File upload failed.');
+    } finally {
+      contractLock.current = false;
+      if (mounted.current) setUploadingContract(false);
+    }
+  };
+
+  const controlledDocPicker = (name: string, value: string, onChange: (id: string) => void, required: boolean, uploadLabel: string) => (
+    <div className="space-y-1.5">
+      <div className="flex gap-1.5 items-center">
+        <select name={name} required={required} value={value} onChange={e => onChange(e.target.value)} disabled={uploadingContract || saving} className={inputStyle}>
+          <option value="">{required ? 'Select uploaded receipt' : 'No document linked'}</option>
+          {value && !docs.some(d => d.id === value) && <option value={value}>Existing linked document</option>}
+          {docs.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        {canWrite && (
+          <label title={`Upload ${uploadLabel}`} className={'shrink-0 inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs font-medium text-[#17365D] hover:bg-slate-50 ' + (uploadingContract || saving ? 'opacity-50' : 'cursor-pointer')}>
+            <Upload className="w-3.5 h-3.5" />
+            <span>{uploadingContract ? '…' : 'Upload'}</span>
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={uploadingContract || saving} className="sr-only" onChange={e => void uploadInlineDoc(e, onChange, uploadLabel)} />
+          </label>
+        )}
+      </div>
+    </div>
   );
 
   return (
@@ -301,11 +355,15 @@ export const CocoDocumentationMastersPanel: React.FC<{
         {!canWrite && <div className="text-sm text-[#64748B]">You have read-only access; contact an authorized manager to update records.</div>}
       </div>
       <div className="flex flex-wrap gap-2">
-        {([['agreements', 'Lease & Agreements'], ['claims', 'Claims & Settlements'], ['inspections', 'Asset Inspections']] as const)
+        {([
+          ['agreements', `Lease & Agreements${data ? ` (${data.agreements.length})` : ''}`],
+          ['claims', `Claims & Settlements${data ? ` (${data.claims.length})` : ''}`],
+          ['inspections', `Asset Inspections${data ? ` (${data.inspections.length})` : ''}`],
+        ] as const)
           .map(([id, label]) => (
           <button key={id} type="button" disabled={saving||uploadingContract} onClick={() => setActiveEditor(id)}
-            className={'px-4 py-2 text-sm font-medium rounded-lg border ' +
-              (activeEditor === id ? 'bg-[#17365D] border-[#17365D] text-white' : 'bg-white text-[#17365D] border-[#CBD5E1]')}>
+            className={'px-4 py-2 text-sm font-medium rounded-lg border tabular-nums transition-colors cursor-pointer ' +
+              (activeEditor === id ? 'bg-[#17365D] border-[#17365D] text-white' : 'bg-white text-[#17365D] border-[#CBD5E1] hover:bg-slate-50')}>
             {label}
           </button>
         ))}
@@ -513,7 +571,7 @@ export const CocoDocumentationMastersPanel: React.FC<{
 
       {activeEditor === 'claims' && (
         <div className="space-y-4">
-          {canWrite && data && !showClaimForm && <button type="button" className={buttonStyle} onClick={() => { setClaimEdit(null); setShowClaimForm(true); }}>+ Add Expense Claim</button>}
+          {canWrite && data && !showClaimForm && <button type="button" className={buttonStyle} onClick={() => { setClaimEdit(null); setClaimInvoiceDocId(''); setShowClaimForm(true); }}>+ Add Expense Claim</button>}
           {canWrite && data && showClaimForm && (
             <form key={claimEdit?.id || 'new-claim'} onSubmit={onClaimSubmit} className={col}>
               <div className="flex items-center justify-between">
@@ -522,7 +580,7 @@ export const CocoDocumentationMastersPanel: React.FC<{
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 <Field label="Claim Category">
-                  <p className="mb-2 text-xs text-slate-600">Create new monthly wage and incentive statements in <a className="font-semibold text-blue-800 underline" href="/payroll">Payroll &amp; Wages</a>. Existing wage claims remain available for historical settlement.</p>
+                  <p className="mb-2 text-xs text-slate-600">Create new monthly wage and incentive statements in <button type="button" onClick={() => navigate('payroll')} className="font-semibold text-blue-800 underline cursor-pointer">Payroll &amp; Wages</button>. Existing wage claims remain available for historical settlement.</p>
                   <select className={inputStyle} name="claimCategory" defaultValue={claimEdit?.claimCategory || (initialClaimCategory==='WAGES_INCENTIVES_MISC'?undefined:initialClaimCategory) || categories[0][0]}>
                     {categories.filter(([id])=>id!=='WAGES_INCENTIVES_MISC'||claimEdit?.claimCategory===id).map(([id, name])=><option key={id} value={id}>{name}</option>)}
                   </select>
@@ -534,7 +592,7 @@ export const CocoDocumentationMastersPanel: React.FC<{
                 <Field label="Period From"><input name="periodStart" type="date" className={inputStyle} defaultValue={dateValue(claimEdit?.periodStart)}/></Field>
                 <Field label="Period To"><input name="periodEnd" type="date" className={inputStyle} defaultValue={dateValue(claimEdit?.periodEnd)}/></Field>
                 <Field label="Due Date"><input name="dueDate" type="date" className={inputStyle} defaultValue={dateValue(claimEdit?.dueDate)}/></Field>
-                <Field label="Invoice Attachment">{docOptions('invoiceDocumentId', false, claimEdit?.invoiceDocumentId || '')}</Field>
+                <Field label="Invoice Attachment">{controlledDocPicker('invoiceDocumentId', claimInvoiceDocId, setClaimInvoiceDocId, false, 'Invoice')}</Field>
               </div>
               <Field label="Remarks"><textarea name="remarks" className={inputStyle} defaultValue={claimEdit?.remarks || ''} rows={2}/></Field>
               <p className="text-xs text-[#64748B]">Every new claim starts as Draft. A different global administrator must approve it before recording payment.</p>
@@ -554,15 +612,15 @@ export const CocoDocumentationMastersPanel: React.FC<{
                   <td className="p-2 whitespace-nowrap">{money(c.outstandingPaise)}</td>
                   <td className="p-2">{c.approvalStatus}</td><td className="p-2">{c.settlementStatus}</td>
                   <td className="p-2"><div className="flex items-center gap-3">
-                    {canWrite && c.approvalStatus === 'DRAFT' && <button className="text-[#B8530D]" onClick={()=>{setClaimEdit(c);setShowClaimForm(true);}}>Edit</button>}
+                    {canWrite && c.approvalStatus === 'DRAFT' && <button className="text-[#B8530D] cursor-pointer" onClick={()=>{setClaimEdit(c);setClaimInvoiceDocId(c.invoiceDocumentId || '');setShowClaimForm(true);}}>Edit</button>}
                     {canApprove && c.approvalStatus === 'DRAFT' && c.createdBy !== userCtx?.user.id && (
                       <>
-                        <button className="text-emerald-700 font-semibold" onClick={()=>onDecision(c,'APPROVED')}>Approve</button>
-                        <button className="text-rose-700" onClick={()=>onDecision(c,'REJECTED')}>Reject</button>
+                        <button className="text-emerald-700 font-semibold cursor-pointer" onClick={()=>onDecision(c,'APPROVED')}>Approve</button>
+                        <button className="text-rose-700 cursor-pointer" onClick={()=>onDecision(c,'REJECTED')}>Reject</button>
                       </>
                     )}
                     {canWrite && c.approvalStatus === 'APPROVED' && c.outstandingPaise > 0 && (
-                      <button className="text-[#17365D] font-semibold" onClick={()=>setSettleClaim(c)}>Record Payment</button>
+                      <button className="text-[#17365D] font-semibold cursor-pointer" onClick={()=>{setSettlementReceiptDocId('');setSettleClaim(c);}}>Record Payment</button>
                     )}
                   </div></td>
                 </tr>
@@ -576,12 +634,12 @@ export const CocoDocumentationMastersPanel: React.FC<{
               <p className="text-xs text-[#64748B]">Outstanding: {money(settleClaim.outstandingPaise)}. Settlement requires a receipt linked to this outlet.</p>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 <Field label="Amount (₹)"><input required name="amount" inputMode="decimal" className={inputStyle} defaultValue={(settleClaim.outstandingPaise / 100).toFixed(2)}/></Field>
-                <Field label="Payment Date"><input required name="paymentDate" type="date" className={inputStyle} defaultValue={new Date().toISOString().slice(0,10)}/></Field>
+                <Field label="Payment Date"><input required name="paymentDate" type="date" className={inputStyle} defaultValue={getLocalDateInputValue()}/></Field>
                 <Field label="Payment Method"><select className={inputStyle} name="paymentMethod">
                   {['BANK_TRANSFER','UPI','CHEQUE','CASH','OTHER'].map(x=><option key={x} value={x}>{x.replaceAll('_',' ')}</option>)}
                 </select></Field>
                 <Field label="UTR / Cheque / Reference Number"><input name="referenceNumber" required className={inputStyle}/></Field>
-                <Field label="Payment Receipt">{docOptions('receiptDocumentId', true)}</Field>
+                <Field label="Payment Receipt *">{controlledDocPicker('receiptDocumentId', settlementReceiptDocId, setSettlementReceiptDocId, true, 'Payment Receipt')}</Field>
               </div>
               <Field label="Payment Remarks"><textarea name="remarks" rows={2} className={inputStyle}/></Field>
               <div className="flex gap-2">
@@ -595,7 +653,7 @@ export const CocoDocumentationMastersPanel: React.FC<{
 
       {activeEditor === 'inspections' && (
         <div className="space-y-4">
-          {canInspect && data && !showInspectionForm && <button type="button" className={buttonStyle} onClick={() => setShowInspectionForm(true)}>+ Record Inspection</button>}
+          {canInspect && data && !showInspectionForm && <button type="button" className={buttonStyle} onClick={() => { setInspectionEvidenceDocId(''); setShowInspectionForm(true); }}>+ Record Inspection</button>}
           {canInspect && data && showInspectionForm && (
             <form onSubmit={onInspectionSubmit} className={col}>
               <div className="flex items-center justify-between"><h4 className="font-bold text-[#17365D]">Record Equipment Condition</h4><button type="button" disabled={saving} onClick={() => setShowInspectionForm(false)} className="text-sm underline text-[#64748B]">Cancel</button></div>
@@ -604,12 +662,12 @@ export const CocoDocumentationMastersPanel: React.FC<{
                 <Field label="Registered Equipment Asset"><select name="equipmentAssetId" required className={inputStyle}>
                   <option value="">Select asset</option>{data?.assets.map(a=><option key={a.id} value={a.id}>{a.assetCode} — {a.name}</option>)}
                 </select></Field>
-                <Field label="Inspected On"><input name="inspectedOn" type="date" required className={inputStyle} defaultValue={new Date().toISOString().slice(0, 10)}/></Field>
+                <Field label="Inspected On"><input name="inspectedOn" type="date" required className={inputStyle} defaultValue={getLocalDateInputValue()}/></Field>
                 <Field label="Condition"><select name="condition" required className={inputStyle}>
                   <option value="WORKING">Working</option><option value="NOT_WORKING">Not Working</option><option value="SCRAPPED">Scrapped</option>
                 </select></Field>
                 <Field label="Next Service Due"><input name="nextServiceDate" type="date" className={inputStyle}/></Field>
-                <Field label="Evidence / Photo">{docOptions('evidenceDocumentId')}</Field>
+                <Field label="Evidence / Photo">{controlledDocPicker('evidenceDocumentId', inspectionEvidenceDocId, setInspectionEvidenceDocId, false, 'Inspection Evidence')}</Field>
               </div>
               <Field label="Inspection Notes"><textarea name="remarks" className={inputStyle} rows={2}/></Field>
               <button className={buttonStyle} disabled={saving || !data?.assets.length} type="submit"><ClipboardList className="w-4 h-4"/> Save Inspection</button>
@@ -633,6 +691,7 @@ export const CocoDocumentationMastersPanel: React.FC<{
       <div className="flex items-center gap-2 text-xs text-[#64748B]">
         <ShieldCheck className="w-4 h-4"/> Entries are outlet-scoped, audited and reflected in the section-wise report after refresh.
       </div>
+      <ReceiptConfirmDialog config={confirmConfig} busy={saving} onClose={() => setConfirmConfig(null)} />
     </div>
   );
 };

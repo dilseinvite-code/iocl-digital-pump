@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   X,
-  Clock,
   Wrench,
   User,
   Phone,
@@ -15,8 +14,6 @@ import {
   UserCog,
   RefreshCw,
   Loader2,
-  FileText,
-  Layers,
   Activity,
 } from 'lucide-react';
 import {
@@ -50,6 +47,13 @@ interface EquipmentTicketDetailPanelProps {
   onTicketUpdated: () => void;
 }
 
+const NEXT_STEP_HINTS: Record<string, string> = {
+  OPEN: 'Next step: Assign a technician to investigate this breakdown.',
+  ASSIGNED: 'Next step: Start repair work once the technician begins on-site.',
+  IN_PROGRESS: 'Next step: Mark as resolved with repair notes when equipment is back in service.',
+  RESOLVED: 'Next step: Officer verifies repair and signs off to close the ticket.',
+};
+
 export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProps> = ({
   isOpen,
   onClose,
@@ -63,8 +67,6 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-
-  // Action Modal State
   const [activeActionModal, setActiveActionModal] = useState<TicketActionType | null>(null);
 
   const fetchTicketDetails = useCallback(async (id: string) => {
@@ -90,7 +92,7 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
         setEvents([]);
       }
     } catch (err: any) {
-      setError(err.message || 'Error loading breakdown ticket.');
+      setError(getEquipmentErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -105,6 +107,17 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
       setError(null);
     }
   }, [isOpen, ticketId, fetchTicketDetails]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !activeActionModal && !actionLoading) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, activeActionModal, actionLoading, onClose]);
 
   if (!isOpen) return null;
 
@@ -132,7 +145,7 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
         }
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to start repair work.');
+      setError(getEquipmentErrorMessage(err));
       await fetchTicketDetails(ticket.id);
       onTicketUpdated();
     } finally {
@@ -191,93 +204,105 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
         canCancel: false,
       };
 
+  const hasActions =
+    actions.canAssign ||
+    actions.canReassign ||
+    actions.canStart ||
+    actions.canResolve ||
+    actions.canSignoff ||
+    actions.canCancel;
+
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-slate-900 border-l border-slate-800 h-full shadow-2xl flex flex-col text-slate-200">
-        {/* Panel Header */}
-        <div className="p-5 border-b border-slate-800 flex items-start justify-between bg-slate-900/95 sticky top-0 z-10">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-orange-400 font-mono">
-                Breakdown Ticket
-              </span>
+    <div
+      className="fixed inset-0 z-40 flex justify-end bg-slate-900/45 backdrop-blur-xs"
+      onClick={() => {
+        if (!activeActionModal && !actionLoading) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl bg-white border-l border-[#E2E8F0] h-full shadow-2xl flex flex-col text-[#1E293B]"
+      >
+        {/* Header */}
+        <div className="p-5 border-b border-[#E2E8F0] flex items-start justify-between bg-white sticky top-0 z-10">
+          <div className="min-w-0 pr-3">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-semibold text-[#C45E15]">Breakdown Ticket</span>
               {ticket && (
-                <span className="text-xs font-mono text-slate-400">
-                  #{ticket.id.slice(0, 8)}
-                </span>
+                <span className="text-[#64748B] tabular-nums">#{ticket.id.slice(0, 8)}</span>
               )}
             </div>
-            <h2 className="text-lg font-extrabold text-white mt-0.5 tracking-tight">
+            <h2 className="text-lg font-bold text-[#17365D] mt-0.5 truncate">
               {ticket ? ticket.equipmentLabelSnapshot : 'Loading Ticket...'}
             </h2>
             {ticket && (
-              <p className="text-xs text-slate-400 mt-0.5">
-                {formatEquipmentType(ticket.equipmentTypeSnapshot)} • {formatFailureCategory(ticket.failureCategory)}
+              <p className="text-xs text-[#64748B] mt-0.5">
+                {formatEquipmentType(ticket.equipmentTypeSnapshot)} · {formatFailureCategory(ticket.failureCategory)}
               </p>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => ticketId && fetchTicketDetails(ticketId)}
               disabled={loading || actionLoading}
-              title="Refresh Ticket Data"
-              className="p-2 text-slate-400 hover:text-white rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors disabled:opacity-50"
+              title="Refresh Ticket"
+              aria-label="Refresh ticket"
+              className="p-2 text-[#475569] hover:text-[#17365D] rounded-lg bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#CBD5E1] transition-colors disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-white rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
+              aria-label="Close ticket drawer"
+              className="p-2 text-[#475569] hover:text-[#17365D] rounded-lg bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#CBD5E1] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Action Error Banner */}
+        {/* Error Banner */}
         {error && (
-          <div className="mx-5 mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <div className="mx-5 mt-4 p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             <div className="leading-relaxed">{error}</div>
           </div>
         )}
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-[#F8FAFC]">
           {loading && !ticket ? (
-            <div className="flex flex-col items-center justify-center py-20 text-slate-400">
-              <Loader2 className="w-8 h-8 animate-spin text-orange-500 mb-3" />
-              <p className="text-xs font-mono">Fetching ticket details & audit history...</p>
+            <div className="flex flex-col items-center justify-center py-20 text-[#64748B]">
+              <Loader2 className="w-7 h-7 animate-spin text-[#17365D] mb-3" />
+              <p className="text-xs">Loading ticket details and audit history...</p>
             </div>
           ) : ticket ? (
             <>
-              {/* Primary Status & Priority Header Card */}
-              <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 flex flex-wrap items-center justify-between gap-4">
+              {/* Status Summary */}
+              <div className="p-4 rounded-xl bg-white border border-[#E2E8F0] grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="space-y-1">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 font-mono">
-                    Current Status
-                  </div>
-                  <span className={`inline-flex items-center px-3 py-1 rounded-lg text-xs font-bold font-mono ${getStatusBadgeClass(ticket.status)}`}>
+                  <div className="text-[11px] font-medium text-[#64748B]">Status</div>
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold ${getStatusBadgeClass(ticket.status)}`}>
                     {formatTicketStatus(ticket.status)}
                   </span>
                 </div>
 
                 <div className="space-y-1">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 font-mono">
-                    Priority Level
-                  </div>
-                  <span className={`inline-flex items-center px-3 py-1 rounded-lg text-xs font-bold font-mono ${getPriorityBadgeClass(ticket.priority)}`}>
+                  <div className="text-[11px] font-medium text-[#64748B]">Priority</div>
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold ${getPriorityBadgeClass(ticket.priority)}`}>
                     {formatPriority(ticket.priority)}
                   </span>
                 </div>
 
                 <div className="space-y-1">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 font-mono">
-                    Reported Breakdown
-                  </div>
-                  <div className="text-xs text-white font-mono flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  <div className="text-[11px] font-medium text-[#64748B]">Reported At</div>
+                  <div className="text-xs font-semibold text-[#17365D] flex items-center gap-1.5 tabular-nums">
+                    <Calendar className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
                     <span>
                       {new Date(ticket.breakdownAt).toLocaleString(undefined, {
                         dateStyle: 'medium',
@@ -287,36 +312,34 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
                   </div>
                 </div>
 
-                {ticket.downtimeSeconds !== null && ticket.downtimeSeconds !== undefined && (
-                  <div className="space-y-1">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 font-mono">
-                      Total Downtime
-                    </div>
-                    <div className="text-xs font-bold text-amber-400 font-mono">
-                      {formatDowntime(ticket.downtimeSeconds)}
-                    </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-[#64748B]">Downtime</div>
+                  <div className="text-xs font-bold text-[#C45E15] tabular-nums">
+                    {formatDowntime(ticket.downtimeSeconds)}
                   </div>
-                )}
+                </div>
               </div>
 
-              {/* Lifecycle Actions Bar */}
-              {(actions.canAssign ||
-                actions.canReassign ||
-                actions.canStart ||
-                actions.canResolve ||
-                actions.canSignoff ||
-                actions.canCancel) && (
-                <div className="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 border border-slate-700/80 space-y-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400 font-mono flex items-center gap-1.5">
-                    <Wrench className="w-3.5 h-3.5" />
-                    <span>Available Lifecycle Actions</span>
+              {/* Next Step & Available Actions */}
+              {hasActions && (
+                <div className="p-4 rounded-xl bg-white border border-[#CBD5E1] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#17365D] flex items-center gap-1.5">
+                      <Wrench className="w-4 h-4 text-[#C45E15]" />
+                      <span>Actions</span>
+                    </div>
+                    {NEXT_STEP_HINTS[ticket.status] && (
+                      <span className="text-[11px] text-[#475569]">{NEXT_STEP_HINTS[ticket.status]}</span>
+                    )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
+
+                  <div className="flex flex-wrap items-center gap-2">
                     {actions.canAssign && (
                       <button
+                        type="button"
                         onClick={() => setActiveActionModal('assign')}
                         disabled={actionLoading}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 flex items-center gap-2 transition-all"
+                        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-700 hover:bg-indigo-800 text-white flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <UserCheck className="w-4 h-4" />
                         <span>Assign Technician</span>
@@ -325,9 +348,10 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
 
                     {actions.canReassign && (
                       <button
+                        type="button"
                         onClick={() => setActiveActionModal('reassign')}
                         disabled={actionLoading}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-lg shadow-amber-600/30 flex items-center gap-2 transition-all"
+                        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#C45E15] hover:bg-[#A64F11] text-white flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <UserCog className="w-4 h-4" />
                         <span>Reassign Technician</span>
@@ -336,20 +360,22 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
 
                     {actions.canStart && (
                       <button
+                        type="button"
                         onClick={handleStartWork}
                         disabled={actionLoading}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 flex items-center gap-2 transition-all disabled:opacity-50"
+                        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#17365D] hover:bg-[#102642] text-white flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                       >
                         {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                        <span>Start Work</span>
+                        <span>Start Repair Work</span>
                       </button>
                     )}
 
                     {actions.canResolve && (
                       <button
+                        type="button"
                         onClick={() => setActiveActionModal('resolve')}
                         disabled={actionLoading}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30 flex items-center gap-2 transition-all"
+                        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>Resolve Breakdown</span>
@@ -358,9 +384,10 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
 
                     {actions.canSignoff && (
                       <button
+                        type="button"
                         onClick={() => setActiveActionModal('signoff')}
                         disabled={actionLoading}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30 flex items-center gap-2 transition-all"
+                        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <ShieldCheck className="w-4 h-4" />
                         <span>Sign Off & Close</span>
@@ -369,9 +396,10 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
 
                     {actions.canCancel && (
                       <button
+                        type="button"
                         onClick={() => setActiveActionModal('cancel')}
                         disabled={actionLoading}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center gap-2 transition-all ml-auto"
+                        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1.5 transition-colors ml-auto cursor-pointer"
                       >
                         <XCircle className="w-4 h-4" />
                         <span>Cancel Ticket</span>
@@ -381,74 +409,75 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
                 </div>
               )}
 
-              {/* Description Section */}
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 font-mono">
-                  Fault Description
-                </h4>
-                <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
+              {/* Fault Description */}
+              <div className="p-4 rounded-xl bg-white border border-[#E2E8F0] space-y-2">
+                <h4 className="text-xs font-bold text-[#17365D]">Fault Description</h4>
+                <div className="text-sm text-[#334155] leading-relaxed whitespace-pre-wrap">
                   {ticket.description}
                 </div>
               </div>
 
-              {/* Technician & Assignment Section */}
-              <div className="p-4 rounded-2xl bg-slate-950/40 border border-slate-800 space-y-3">
-                <h4 className="text-xs font-bold text-white font-mono flex items-center gap-2">
-                  <User className="w-4 h-4 text-indigo-400" />
-                  <span>Technician & Assignment Details</span>
+              {/* Technician Assignment */}
+              <div className="p-4 rounded-xl bg-white border border-[#E2E8F0] space-y-3">
+                <h4 className="text-xs font-bold text-[#17365D] flex items-center gap-2">
+                  <User className="w-4 h-4 text-indigo-700" />
+                  <span>Technician & Assignment</span>
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
-                    <span className="text-slate-400">Assigned Technician:</span>
-                    <p className="font-semibold text-white mt-0.5 font-mono">
-                      {ticket.technicianName || '— Not assigned —'}
+                    <span className="text-[#64748B]">Assigned Technician</span>
+                    <p className="font-semibold text-[#17365D] mt-0.5">
+                      {ticket.technicianName || 'Not assigned yet'}
                     </p>
                   </div>
                   <div>
-                    <span className="text-slate-400">Technician Phone:</span>
-                    <p className="font-semibold text-white mt-0.5 font-mono flex items-center gap-1.5">
+                    <span className="text-[#64748B]">Contact Phone</span>
+                    <p className="font-semibold text-[#17365D] mt-0.5 tabular-nums">
                       {ticket.technicianPhone ? (
-                        <>
-                          <Phone className="w-3.5 h-3.5 text-slate-400" />
+                        <a
+                          href={`tel:${ticket.technicianPhone}`}
+                          className="inline-flex items-center gap-1.5 text-[#2563EB] hover:underline"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
                           <span>{ticket.technicianPhone}</span>
-                        </>
+                        </a>
                       ) : (
                         '—'
                       )}
                     </p>
                   </div>
                   <div>
-                    <span className="text-slate-400">Assigned At:</span>
-                    <p className="font-mono text-slate-300 mt-0.5">
+                    <span className="text-[#64748B]">Assigned At</span>
+                    <p className="text-[#334155] mt-0.5 tabular-nums">
                       {ticket.assignedAt ? new Date(ticket.assignedAt).toLocaleString() : '—'}
                     </p>
                   </div>
                   <div>
-                    <span className="text-slate-400">Assigned By:</span>
-                    <p className="font-mono text-slate-300 mt-0.5">
+                    <span className="text-[#64748B]">Assigned By</span>
+                    <p className="text-[#334155] mt-0.5 truncate" title={ticket.assignedByUserId || ''}>
                       {ticket.assignedByUserId || '—'}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Resolution & Signoff Details (if available) */}
+              {/* Resolution / Sign-off / Cancel Notes */}
               {(ticket.resolutionNotes || ticket.signoffNotes || ticket.cancelReason) && (
-                <div className="p-4 rounded-2xl bg-slate-950/40 border border-slate-800 space-y-4">
+                <div className="p-4 rounded-xl bg-white border border-[#E2E8F0] space-y-4">
                   {ticket.resolutionNotes && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-emerald-400 font-mono flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700" />
                           <span>Resolution Notes</span>
                         </span>
                         {ticket.resolvedAt && (
-                          <span className="text-[11px] text-slate-400 font-mono">
+                          <span className="text-[11px] text-[#64748B] tabular-nums">
                             {new Date(ticket.resolvedAt).toLocaleString()}
                           </span>
                         )}
                       </div>
-                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+                      <div className="p-3 rounded-lg bg-emerald-50/50 border border-emerald-200 text-xs text-[#1E293B] whitespace-pre-wrap leading-relaxed">
                         {ticket.resolutionNotes}
                       </div>
                     </div>
@@ -456,18 +485,18 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
 
                   {ticket.signoffNotes && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-emerald-300 font-mono flex items-center gap-1.5">
-                          <ShieldCheck className="w-3.5 h-3.5" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#17365D] flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-emerald-700" />
                           <span>Officer Sign-off Remarks</span>
                         </span>
                         {ticket.signedOffAt && (
-                          <span className="text-[11px] text-slate-400 font-mono">
+                          <span className="text-[11px] text-[#64748B] tabular-nums">
                             {new Date(ticket.signedOffAt).toLocaleString()}
                           </span>
                         )}
                       </div>
-                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+                      <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#1E293B] whitespace-pre-wrap leading-relaxed">
                         {ticket.signoffNotes}
                       </div>
                     </div>
@@ -475,18 +504,18 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
 
                   {ticket.cancelReason && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-rose-400 font-mono flex items-center gap-1.5">
-                          <XCircle className="w-3.5 h-3.5" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-rose-800 flex items-center gap-1.5">
+                          <XCircle className="w-4 h-4 text-rose-700" />
                           <span>Cancellation Reason</span>
                         </span>
                         {ticket.cancelledAt && (
-                          <span className="text-[11px] text-slate-400 font-mono">
+                          <span className="text-[11px] text-[#64748B] tabular-nums">
                             {new Date(ticket.cancelledAt).toLocaleString()}
                           </span>
                         )}
                       </div>
-                      <div className="p-3 rounded-xl bg-rose-950/20 border border-rose-900/40 text-xs text-rose-200 whitespace-pre-wrap leading-relaxed">
+                      <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 whitespace-pre-wrap leading-relaxed">
                         {ticket.cancelReason}
                       </div>
                     </div>
@@ -494,16 +523,14 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
                 </div>
               )}
 
-              {/* Audit Event Timeline */}
-              <div className="space-y-3 pt-2">
+              {/* Audit Timeline */}
+              <div className="p-4 rounded-xl bg-white border border-[#E2E8F0] space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 font-mono flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-orange-400" />
-                    <span>Audit Event Ledger ({events.length})</span>
+                  <h4 className="text-xs font-bold text-[#17365D] flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-[#C45E15]" />
+                    <span>Activity History ({events.length})</span>
                   </h4>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    Immutable Audit Trail
-                  </span>
+                  <span className="text-[11px] text-[#64748B]">Read-only audit trail</span>
                 </div>
                 <EquipmentEventTimeline events={events} loading={loading} />
               </div>
@@ -511,7 +538,6 @@ export const EquipmentTicketDetailPanel: React.FC<EquipmentTicketDetailPanelProp
           ) : null}
         </div>
 
-        {/* Action Modal instance */}
         {ticket && activeActionModal && (
           <EquipmentTicketActionModal
             isOpen={!!activeActionModal}
