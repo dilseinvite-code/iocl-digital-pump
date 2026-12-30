@@ -1,3 +1,4 @@
+import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
 import { documentRecordSource, documentRecordGroup, assetInspectionCategory } from './documentRecordSources';
@@ -856,7 +857,7 @@ export const DocumentsPage: React.FC = () => {
                 ) : (
                   displayedOutlets.map((o) => (
                     <option key={o.id} value={o.id}>
-                      {o.name} — {o.roCode} {o.outletType ? `(${o.outletType})` : ''}
+                      {o.name} — {o.roCode} {o.outletType ? `(${outletTypeDisplay(o.outletType)})` : ''}
                     </option>
                   ))
                 )}

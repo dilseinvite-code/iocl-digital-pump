@@ -1,3 +1,4 @@
+import { outletTypeDisplay } from '../../../shared/outletTypeDisplay';
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -354,7 +355,7 @@ export const DailyOperationsTestDataResetPanel: React.FC<
                 >
                   {outlets.map((o) => (
                     <option key={o.id} value={o.id}>
-                      {o.name} — RO Code {o.roCode} ({o.outletType})
+                      {o.name} — RO Code {o.roCode} ({outletTypeDisplay(o.outletType)})
                     </option>
                   ))}
                 </select>

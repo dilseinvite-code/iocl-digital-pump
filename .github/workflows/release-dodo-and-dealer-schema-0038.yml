@@ -1,0 +1,56 @@
+name: Release DODO display and approved Dealer Master 0038 schema
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-dodo-and-dealer-schema-0038.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iocl-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Typecheck, regression and production build
+        run: |
+          node --check scripts/dealer-master-0038/activate-schema.mjs
+          bun run typecheck
+          bun test --timeout 30000
+          bun run build
+      - name: Local-only disposable D1 SQL rehearsal
+        run: bash scripts/dealer-master-stage5/rehearse-local.sh
+      - name: Activate exact approved 0038 schema (no business record writes)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/dealer-master-0038/activate-schema.mjs
+      - name: Deploy validated Worker for DODO report display
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]
+          ./node_modules/.bin/wrangler deploy --config wrangler.jsonc
+      - name: Verify Worker health and protected route
+        run: |
+          set -euo pipefail
+          api='https://iocl-digital-pump-manager.goyalaclasses.workers.dev'
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$api/api/health" | jq -e '.status == "HEALTHY"' >/dev/null &&
+               [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/api/v1/outlets/release-probe/dealer-compliance-reference")" = 401 ]; then
+              echo 'Dealer 0038 schema and Worker verified; no bulk import or business record migration.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1

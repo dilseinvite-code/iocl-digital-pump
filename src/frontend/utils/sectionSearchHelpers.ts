@@ -1,3 +1,4 @@
+import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import { matchesSearch } from './searchUtils';
 
 export function filterOutletsForSearch(outlets: any[], query: string, showHidden: boolean): any[] {
@@ -15,6 +16,7 @@ export function filterOutletsForSearch(outlets: any[], query: string, showHidden
       ro.name,
       ro.roCode,
       ro.outletType,
+      outletTypeDisplay(ro.outletType),
       ro.stateName,
       ro.stateId,
       ro.divisionName,

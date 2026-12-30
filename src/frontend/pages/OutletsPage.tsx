@@ -1,3 +1,4 @@
+import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import { hasSubordinateRole } from '../../shared/constants';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
@@ -824,7 +825,7 @@ export const OutletsPage: React.FC = () => {
                           <span className="option4-outlet-icon flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-[#FF7139]" aria-hidden="true"><Building2 className="h-5 w-5" /></span>
                           <span className="font-extrabold text-sm text-[#17365D]">{ro.name}</span>
                           <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-orange-500/10 text-[#B8530D] border border-orange-500/30">
-                            {ro.outletType}
+                            {outletTypeDisplay(ro.outletType)}
                           </span>
                           {isOutletArchived(ro) && (
                             <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-500/20 text-rose-700 border border-rose-500/40">
@@ -995,7 +996,7 @@ export const OutletsPage: React.FC = () => {
                     <option value="">-- Select Outlet Type --</option>
                     <option value="COCO">COCO (Company Owned)</option>
                     <option value="CODO">CODO (Company Owned Dealer Operated)</option>
-                    <option value="A_SITE">A-Site (A-Site Franchisee)</option>
+                    <option value="A_SITE">DODO</option>
                   </select>
                 </div>
               </div>
@@ -1223,7 +1224,7 @@ export const OutletsPage: React.FC = () => {
                   >
                     <option value="COCO">COCO (Company Owned)</option>
                     <option value="CODO">CODO (Company Owned Dealer Operated)</option>
-                    <option value="A_SITE">A-Site (A-Site Franchisee)</option>
+                    <option value="A_SITE">DODO</option>
                   </select>
                 </div>
 
@@ -1558,7 +1559,7 @@ export const OutletsPage: React.FC = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#64748B] font-medium">Type:</span>
-                <span className="text-[#B8530D] font-mono font-bold">{outletToHide.outletType}</span>
+                <span className="text-[#B8530D] font-mono font-bold">{outletTypeDisplay(outletToHide.outletType)}</span>
               </div>
             </div>
 
