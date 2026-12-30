@@ -40,10 +40,16 @@ jobs:
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
-          QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/responsive-browser-smoke.cjs
-          QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/forecourt-browser-smoke.cjs
-          QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/public-fuel-browser-smoke.cjs
-          QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node scripts/qa/receipt-operator-browser-smoke.cjs
+          failed=0
+          for suite in responsive forecourt public-fuel receipt-operator; do
+            echo "::group::${suite} browser smoke"
+            if ! QA_SCREENSHOT_DIR="$RUNNER_TEMP/iocl-ui-screenshots" node "scripts/qa/${suite}-browser-smoke.cjs"; then
+              echo "::error::${suite} browser smoke failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
       - name: Upload fixture UI screenshots
         if: always()
         uses: actions/upload-artifact@v4
