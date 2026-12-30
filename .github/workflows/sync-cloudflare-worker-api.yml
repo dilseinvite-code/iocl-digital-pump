@@ -71,6 +71,16 @@ jobs:
             exit 1
           }
           echo "Schema compatible. No database rows were touched."
+      - name: Read-only shift identity and business-key diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          RESULT=$(npx wrangler d1 execute iocl-pump-manager-d1 --remote --json --yes --command "SELECT 'shift_id' AS check_name, COUNT(*) AS duplicate_groups FROM (SELECT id FROM operational_shifts GROUP BY id HAVING COUNT(*)>1) UNION ALL SELECT 'outlet_date_template', COUNT(*) FROM (SELECT outlet_id,business_date,shift_template_id FROM operational_shifts GROUP BY outlet_id,business_date,shift_template_id HAVING COUNT(*)>1) UNION ALL SELECT '24h_shift_id', COUNT(*) FROM (SELECT shift_id FROM outlet_24h_shift_records GROUP BY shift_id HAVING COUNT(*)>1) UNION ALL SELECT 'multiple_active_shifts', COUNT(*) FROM (SELECT outlet_id FROM operational_shifts WHERE status IN ('OPEN','CLOSING') GROUP BY outlet_id HAVING COUNT(*)>1);")
+          printf '%s\n' "$RESULT" | jq -e '.[0].results | length == 4'
+          printf '%s\n' "$RESULT" | jq '.[0].results' | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! printf '%s\n' "$RESULT" | jq -e '.[0].results | all(.duplicate_groups == 0)' >/dev/null; then
+            echo "::warning::Duplicate business keys require manual evidence review; no records were altered."
+          fi
       - name: Deploy Cloudflare Worker code only
         run: npx wrangler deploy
       - name: Summarize production boundary

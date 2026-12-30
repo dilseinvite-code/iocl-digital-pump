@@ -154,7 +154,7 @@ function dailyCoreForShifts(core:DailyCoreReads,shiftIds:string[]):DailyCoreRead
 }
 
 async function loadDailyShiftRows(db:DrizzleD1Database<typeof schema>,outletId:string,dates:readonly string[]) {
-  const rows=await db.select({
+  const rows=await db.selectDistinct({
     shift:operationalShifts,globalName:schema.globalShiftTemplates.name,localName:schema.shiftTemplates.name,fullDayRecordSource:schema.outlet24hShiftRecords.source,
   }).from(operationalShifts)
     .leftJoin(schema.globalShiftTemplates,eq(operationalShifts.shiftTemplateId,schema.globalShiftTemplates.id))

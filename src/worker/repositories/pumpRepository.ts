@@ -103,8 +103,24 @@ export class PumpRepository {
     status: 'ACTIVE' | 'INACTIVE';
     updatedAt: string;
   }>): Promise<Product | null> {
-    await this.db.update(schema.products).set(data).where(eq(schema.products.id, id));
-    return this.findProductById(id);
+    // A unit change may invalidate historic quantities. Keep the reference check
+    // in the same SQL statement as the update, including inactive mappings.
+    const allowed = data.unit === undefined ? eq(schema.products.id, id) : and(
+      eq(schema.products.id, id),
+      or(eq(schema.products.unit, data.unit), sql`NOT EXISTS (SELECT 1 FROM outlet_products WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM tanks WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM nozzles WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM operational_shift_nozzles WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM operational_shift_tanks WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM tank_stock_readings WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM fuel_receipt_tank_lines WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM shift_stock_reconciliations WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM outlet_product_prices WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM operational_shift_product_prices WHERE product_id = ${id})
+        AND NOT EXISTS (SELECT 1 FROM quality_tolerance_settings WHERE product_id = ${id})`)
+    );
+    const [updated] = await this.db.update(schema.products).set(data).where(allowed).returning();
+    return (updated as Product | undefined) ?? null;
   }
 
   // ==========================================
@@ -1139,7 +1155,7 @@ export class PumpRepository {
 
   async listOperationalShiftsByOutlet(outletId: string, limit = 50): Promise<OperationalShift[]> {
     const rows = await this.db
-      .select({
+      .selectDistinct({
         shift: schema.operationalShifts,
         template: schema.shiftTemplates,
         globalTemplate: schema.globalShiftTemplates,
@@ -1174,7 +1190,7 @@ export class PumpRepository {
 
   async listOperationalShiftsByOutletAndDate(outletId: string, businessDate: string): Promise<OperationalShift[]> {
     const rows = await this.db
-      .select({
+      .selectDistinct({
         shift: schema.operationalShifts,
         template: schema.shiftTemplates,
         globalTemplate: schema.globalShiftTemplates,

@@ -163,6 +163,13 @@ products.put('/:id', requirePermission(PERMISSIONS.PRODUCTS_MANAGE_GLOBAL) as an
     updatedAt: nowIso,
   });
 
+  if (!updated) {
+    return c.json({ success: false, data: null, error: {
+      code: 'PRODUCT_UNIT_IN_USE',
+      message: 'Measurement unit cannot change after a product is linked to outlet configuration or historical records. Create a new product instead.',
+    } }, 409);
+  }
+
   await auditRepo.logAction({
     id: `aud-${crypto.randomUUID()}`,
     userId: c.var.user.user.id,

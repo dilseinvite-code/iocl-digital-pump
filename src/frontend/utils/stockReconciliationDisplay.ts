@@ -28,6 +28,7 @@ export interface VarianceDisplay {
   shortLabel: string;
   amountLabel: string;
   tone: VarianceTone;
+  statusMismatch?: boolean;
 }
 
 export interface StockSummaryTotals {
@@ -123,21 +124,26 @@ export function formatVarianceDisplay(
     };
   }
   const normalizedStatus = (status || '').toUpperCase();
-  if (varianceMilliunits === 0 || normalizedStatus === 'BALANCED') {
+  const expectedStatus = varianceMilliunits === 0 ? 'BALANCED' : varianceMilliunits > 0 ? 'GAIN' : 'LOSS';
+  const statusMismatch = Boolean(normalizedStatus && normalizedStatus !== expectedStatus);
+  const warning = statusMismatch ? { statusMismatch: true as const, tone: 'warning' as const } : {};
+  if (varianceMilliunits === 0) {
     return {
       label: 'Balanced',
       shortLabel: 'Balanced',
       amountLabel: '0 L',
       tone: 'success',
+      ...warning,
     };
   }
-  if (varianceMilliunits > 0 || normalizedStatus === 'GAIN') {
+  if (varianceMilliunits > 0) {
     const amt = formatSignedLitresClean(Math.abs(varianceMilliunits));
     return {
       label: `Excess ${amt}`,
       shortLabel: 'Excess',
       amountLabel: amt,
       tone: 'success',
+      ...warning,
     };
   }
   const amt = formatSignedLitresClean(-Math.abs(varianceMilliunits));
@@ -146,6 +152,7 @@ export function formatVarianceDisplay(
     shortLabel: 'Shortage',
     amountLabel: amt,
     tone: 'error',
+    ...warning,
   };
 }
 
@@ -300,13 +307,15 @@ export function summarizeShiftReconciliation(report: ShiftStockSummary | null): 
 export function formatPlainStockCheckProgress(
   tanks: DailyStockTankRow[] | null,
   report: ShiftStockSummary | null,
-  reportAvailable: boolean
+  reportAvailable: boolean,
+  independentDay = false
 ): string {
   if (tanks && tanks.length > 0) {
     const totals = summarizeDailyTanks(tanks);
     if (totals.missingCount > 0) return `${totals.missingCount} tank dip missing`;
     return formatVarianceDisplay(totals.varianceMilliunits).label;
   }
+  if (independentDay) return 'Daily stock pending / not verified';
   if (!reportAvailable) return 'Not checked yet';
   const shiftTotals = summarizeShiftReconciliation(report);
   if (!shiftTotals) return 'Not checked yet';
@@ -321,4 +330,9 @@ export function formatStringLitres(raw?: string | null): string {
   const parsed = parseDecimalToMilliunitsSafe(raw);
   if (parsed === null) return '—';
   return `${formatMilliunits(parsed)} L`;
+}
+
+/** Daily verification and historical shift reconciliation must never be interchangeable. */
+export function selectPrimaryStockTotals(independentDay: boolean, daily: StockSummaryTotals | null, historical: StockSummaryTotals | null): StockSummaryTotals | null {
+  return independentDay ? daily : historical;
 }
