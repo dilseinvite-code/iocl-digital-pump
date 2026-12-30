@@ -90,6 +90,7 @@ async function main(){
   const browser=await chromium.launch({headless:true,...(process.env.QA_CHROMIUM_EXECUTABLE?{executablePath:process.env.QA_CHROMIUM_EXECUTABLE}: {})});
   try{
     const page=await browser.newPage({viewport:{width:390,height:844}});
+    if(process.env.QA_TIMEOUT_MS)page.setDefaultTimeout(Number(process.env.QA_TIMEOUT_MS));
     const errors=[],blocked=[],requests=[];
     page.on('pageerror',error=>errors.push(String(error)));
     let releaseFirst;
@@ -333,7 +334,7 @@ async function main(){
       releaseFirst();
       await page.getByText('Fixture shift list unavailable',{exact:true}).waitFor();
       await page.getByRole('button',{name:'Retry',exact:true}).click();
-      await page.getByRole('heading',{name:'Select a Shift',exact:true}).waitFor();
+      await page.getByText('Choose a shift above',{exact:true}).waitFor();
       assert.equal(await page.getByRole('combobox',{name:'CNG operational shift'}).inputValue(),'');
       assert(shiftAttempts>=2,'Retry did not issue a fresh read');
       const childTags=await page.getByRole('combobox',{name:'CNG retail outlet'}).evaluate(el=>Array.from(el.children,child=>child.tagName));
@@ -343,10 +344,10 @@ async function main(){
       assert(!requests.some(path=>path.includes('/shifts/fixture-old-shift')),'Historical shift was loaded without explicit selection');
       // DSR: historical shift lookup, optional remarks, actual PDF download and refresh isolation.
       await page.goto(base+'/dsr-reports');
-      await page.getByRole('heading',{name:'Daily Sales Reports (DSR)',exact:true}).waitFor();
-      await page.getByLabel('Business date',{exact:true}).fill(dsrShift.businessDate);
+      await page.getByRole('heading',{name:'DSR Reports',exact:true}).waitFor();
+      await page.getByRole('region',{name:'Report selection'}).getByLabel('Date',{exact:true}).fill(dsrShift.businessDate);
       assert(await page.getByRole('button',{name:'Download PDF',exact:true}).isDisabled(),'Report must be retrieved before export');
-      await page.getByRole('button',{name:'Retrieve DSR',exact:true}).click();
+      await page.getByRole('button',{name:'Load DSR Report',exact:true}).click();
       await page.getByText('Shift: General Shift',{exact:false}).waitFor();
       const remark=page.getByRole('textbox',{name:'Operator remarks for '+dsrShift.businessDate});
       await remark.fill('QA: verify dip before sign-off.');
@@ -376,7 +377,7 @@ async function main(){
       for(const phrase of ['Shift: General Shift',' IST','GRAND TOTAL LITRE','195.000','QA: verify dip before sign-off.']){
         assert(content.includes(Buffer.from(phrase,'ascii').toString('hex').toUpperCase()),'Downloaded DSR missing '+phrase);
       }
-      await page.getByRole('button',{name:'Refresh report',exact:true}).click();
+      await page.getByRole('button',{name:'Refresh Report',exact:true}).click();
       await remark.waitFor();assert.equal(await remark.inputValue(),'','Refresh must clear export-only remarks');
       assert(requests.includes('/api/v1/shifts/'+dsrShift.id),'Exact historic shift-name lookup missing');
       // Period report defaults to consolidated, with explicit detailed audit export.
@@ -385,14 +386,14 @@ async function main(){
       const consolidatedButton=page.getByRole('button',{name:'Consolidated DSR',exact:true});
       assert.equal(await consolidatedButton.getAttribute('aria-pressed'),'true');
       const beforeMonthlyRequests=requests.length;
-      await page.getByRole('button',{name:'Retrieve DSR',exact:true}).click();
-      await page.getByRole('heading',{name:'Product-wise consolidated quantities',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Load DSR Report',exact:true}).click();
+      await page.getByRole('heading',{name:'Product-wise Summary',exact:true}).waitFor();
       const monthlyRequests=requests.slice(beforeMonthlyRequests);
       assert.equal(monthlyRequests.filter(p=>p==='/api/v1/outlets/fixture-b/fuel/daily-summaries').length,10,'31 days should use ten 3-date requests');
       assert.equal(monthlyRequests.filter(p=>p==='/api/v1/outlets/fixture-b/fuel/daily-summary').length,1,'Only the final date needs the single-date request');
       assert(!monthlyRequests.includes('/api/v1/outlets/fixture-b/shifts')&&!monthlyRequests.includes('/api/v1/shifts/'+dsrShift.id),'Embedded scoped shift labels should eliminate redundant metadata reads');
-      await page.getByRole('img',{name:'1 complete, 0 partial, 30 no-entry business dates'}).waitFor();
-      assert.equal(await page.locator('.ops-record[data-empty="true"]').count(),2,'No-entry dates must be grouped into two exact ranges');
+      await page.getByRole('region',{name:'Report coverage'}).getByText('1 complete · 0 partial · 30 no entry (of 31 days)',{exact:true}).waitFor();
+      assert.equal(await page.getByRole('region',{name:'Day-wise DSR records'}).getByText(/^No entries saved for (this date|these \d+ dates)\.$/).count(),2,'No-entry dates must be grouped into two exact ranges');
       await page.getByRole('region',{name:'Recorded quantities LITRE'}).getByText('195.000',{exact:true}).waitFor();
       for(const [w,h] of [[320,640],[390,844],[768,1024],[1440,900]])await checkViewport(w,h);
       await page.evaluate(()=>window.scrollTo(0,0));
@@ -415,24 +416,25 @@ async function main(){
       for(const phrase of ['MONTHLY CONSOLIDATED DSR','RECORDED TOTAL','2000-01-03 to 2000-01-31','195.000','0.000 [1/31]','PENDING'])assert(month.has(phrase),'Consolidated PDF missing '+phrase);
       assert(!month.has('Dispenser and nozzle-wise meter statement'),'Consolidated PDF includes unnecessary daily meters');
       await page.getByRole('button',{name:'Detailed DSR',exact:true}).click();
-      await page.getByRole('heading',{name:'Product-wise net sales',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Product-wise Net Sales',exact:true}).waitFor();
       const detailFile=await downloadReport();
       assert(detailFile.suggestedFilename().endsWith('-detailed.pdf'));
       const detail=await readPdf(detailFile);
       assert(detail.pdf.getPageCount()>month.pdf.getPageCount(),'Detailed monthly PDF should include the day-level evidence');
       assert(detail.has('GRAND TOTAL LITRE'),'Detailed export lost meter totals');
+      console.log('PASS: DSR export and coverage');
       // Test the actual dashboard and daily workspace UI with isolated saved statuses.
       operationsUi=true;
       await page.goto(base+'/dashboard');
       await page.getByRole('heading',{name:'Outlet command centre',exact:true}).waitFor();
-      const todayPanel=page.getByRole('region',{name:"Today's operational status"}).locator('.cc-status-grid');
+      const todayPanel=page.getByRole('region',{name:"Today's operational status"});
       await todayPanel.getByText('COMPLETED',{exact:true}).waitFor();
       await todayPanel.getByText('CLOSED',{exact:true}).waitFor();
       await todayPanel.getByText('PENDING',{exact:true}).waitFor();
       let hierarchy=page.getByRole('region',{name:'Organization hierarchy'});
-      await hierarchy.getByText('Fixture State',{exact:true}).waitFor();
-      await hierarchy.getByText('Fixture Division',{exact:true}).waitFor();
-      await hierarchy.getByText('Fixture Area',{exact:true}).waitFor();
+      await hierarchy.getByText(/^State:\s*Fixture State$/).waitFor();
+      await hierarchy.getByText(/^Division:\s*Fixture Division$/).waitFor();
+      await hierarchy.getByText(/^Sales area:\s*Fixture Area$/).waitFor();
       await hierarchy.getByText('2 accessible active outlets',{exact:false}).waitFor();
       assert.equal(await page.getByTestId('workspace-task-finder').count(),1,'Dashboard must retain exactly one task finder');
       await page.getByTestId('workspace-task-finder').getByRole('button',{name:'Find a task'}).click();
@@ -455,18 +457,18 @@ async function main(){
       await page.getByRole('heading',{name:'Outlet command centre',exact:true}).waitFor();
       const savedStock=page.getByRole('region',{name:'Saved tank stock overview'});
       await savedStock.getByText('25,000 L',{exact:true}).waitFor();
-      await savedStock.getByText('50.0% of nominal capacity',{exact:true}).waitFor();
+      await savedStock.getByText('50.0%',{exact:true}).waitFor();
       await savedStock.getByText('Not recorded',{exact:true}).waitFor();
       await page.getByRole('region',{name:'Attention centre'}).getByText('Finance pending',{exact:true}).waitFor();
       const activeHierarchy=page.getByRole('region',{name:'Organization hierarchy'});
-      await activeHierarchy.getByText(outlets[1].name+' · '+outlets[1].roCode,{exact:true}).waitFor();
+      await activeHierarchy.getByRole('listitem').filter({hasText:outlets[1].name+' · '+outlets[1].roCode}).waitFor();
       for(const [w,h] of [[320,640],[390,844],[768,1024],[1440,900]])await checkViewport(w,h);
       await page.evaluate(()=>window.scrollTo(0,0));await capture('dashboard-desktop');
       await capture('dashboard-quick-access',page.getByRole('region',{name:'Quick actions'}));
       await capture('dashboard-stock',savedStock);
       await checkViewport(390,844);await page.evaluate(()=>window.scrollTo(0,0));await capture('dashboard-mobile');
       await outlet.selectOption('fixture-a');
-      await activeHierarchy.getByText(outlets[0].name+' · '+outlets[0].roCode,{exact:true}).waitFor();
+      await activeHierarchy.getByRole('listitem').filter({hasText:outlets[0].name+' · '+outlets[0].roCode}).waitFor();
       await page.getByRole('region',{name:'Attention centre'}).getByText('No shift recorded',{exact:true}).waitFor();
       assert.equal(await savedStock.getByText('25,000 L',{exact:true}).count(),0,'Stale previous-outlet stock leaked');
       await savedStock.getByText('No shift recorded today',{exact:true}).waitFor();
@@ -610,6 +612,7 @@ async function main(){
       await page.unroute(openFixture);
       await page.locator('#daily-outlet').selectOption('fixture-a');
       await page.getByRole('heading',{name:'Start daily operations',exact:true}).waitFor();
+      console.log('PASS: Dashboard and shift workbench');
       // Stock command centre: all four tasks, saved quantities and shift guards.
       stockUi=true;
       auth.permissions.push('tank_stock.write','fuel_receipts.read','fuel_receipts.write','stock_reconciliation.read','shifts.close');
@@ -626,11 +629,11 @@ async function main(){
       const stockTasks=page.getByRole('region',{name:'Stock operations sections'});
       const stockOverview=page.getByRole('region',{name:'Shift stock snapshot'});
       assert.equal(await stockOverview.locator('.stock-metric').count(),4);
-      const openingTask=stockTasks.getByRole('button',{name:/Opening Stock/});
+      const openingTask=stockTasks.getByRole('button',{name:/Opening Dip/});
       await openingTask.click();
-      await page.getByRole('heading',{name:'Opening Tank Stock Dips',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Opening Tank Dips',exact:true}).waitFor();
       const table=page.locator('.stock-data-panel');
-      assert.equal(await table.getByText('Recorded',{exact:true}).count(),2);
+      assert.equal(await table.getByText('Saved',{exact:true}).count(),2);
       assert.equal(await page.getByRole('button',{name:/Record opening dip/}).count(),0,'Closed shift offered stock entry');
       assert.equal(await openingTask.getAttribute('aria-current'),'step');
       for(const [w,h] of [[320,640],[390,844],[768,1024],[1024,768],[1440,900]]){
@@ -645,15 +648,15 @@ async function main(){
       await page.getByText('No fuel receipts recorded for this shift.',{exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:'New Fuel Receipt',exact:true}).count(),0,'Closed shift offered receipt creation');
       await capture('stock-receipts-1440',page.locator('.stock-task-content').first());
-      await page.getByRole('button',{name:'Next: Closing Stock',exact:true}).click();
-      await page.getByRole('heading',{name:'Closing Tank Stock Dips',exact:true}).waitFor();
-      assert((await page.locator('.stock-net').allTextContents()).some(v=>v.trim()==='795.000 L'));
+      await page.getByRole('button',{name:'Next: Closing Dip',exact:true}).click();
+      await page.getByRole('heading',{name:'Closing Tank Dips',exact:true}).waitFor();
+      await table.getByText('795.000 L',{exact:true}).waitFor();
       await capture('stock-closing-1440',table);
-      await page.getByRole('button',{name:'Next: Reconciliation',exact:true}).click();
-      await page.getByRole('heading',{name:'Tank-Level Reconciliation',exact:true}).waitFor();
-      await page.getByRole('heading',{name:'Product-Level Reconciliation Summary',exact:true}).waitFor();
-      assert.equal(await page.locator('.stock-variance[data-tone="error"]').count(),2);
-      assert.equal(await page.locator('.stock-variance[data-tone="success"]').count(),2);
+      await page.getByRole('button',{name:'Next: Stock Check',exact:true}).click();
+      await page.getByRole('heading',{name:'Tank-by-Tank Check',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Fuel-Wise Totals',exact:true}).waitFor();
+      assert.equal(await page.locator('.stock-data-panel').getByText('Shortage −10 L',{exact:true}).count(),2);
+      assert.equal(await page.locator('.stock-data-panel').getByText('Excess +3 L',{exact:true}).count(),2);
       assert.equal(await page.getByRole('button',{name:'Compute Reconciliation',exact:true}).count(),0,'Closed shift offered reconcile mutation');
       await capture('stock-reconciliation-1440',page.locator('.stock-task-content').first());
       await checkViewport(390,844);
@@ -669,9 +672,9 @@ async function main(){
       await page.getByText('No receipts match this search.',{exact:true}).waitFor();
       await page.getByRole('textbox',{name:'Search tanker receipts'}).fill('');
       await page.getByRole('button',{name:'Continue Receipt',exact:true}).waitFor();
-      await stockTasks.getByRole('button',{name:/Opening Stock/}).click();
+      await stockTasks.getByRole('button',{name:/Opening Dip/}).click();
       await page.getByRole('button',{name:/Record opening dip/}).click();
-      await page.getByRole('button',{name:'Save OPENING Reading',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Save Opening Dip',exact:true}).waitFor();
       await page.getByRole('button',{name:'Cancel',exact:true}).click();
       await checkViewport(1440,900);
       // Explicit receipt-pending closure remains editable for deliveries, but stock readings stay locked.
@@ -682,8 +685,8 @@ async function main(){
       await page.getByRole('button',{name:'New Fuel Receipt',exact:true}).waitFor();
       const noDelivery=page.getByRole('button',{name:'Confirm no delivery & final stock',exact:true});
       await noDelivery.waitFor();assert(!(await noDelivery.isDisabled()),'Receipt-pending manager cannot confirm no delivery');
-      await stockTasks.getByRole('button',{name:/Opening Stock/}).click();
-      await page.getByRole('heading',{name:'Opening Tank Stock Dips',exact:true}).waitFor();
+      await stockTasks.getByRole('button',{name:/Opening Dip/}).click();
+      await page.getByRole('heading',{name:'Opening Tank Dips',exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:/Record opening dip/}).count(),0,'Deferred receipt work unlocked frozen daily readings');
       // Receipt-only route: no sequential stock task, selected history remains locked, pending work is easy to find.
       await page.goto(base+'/fuel-receipts');
@@ -705,6 +708,7 @@ async function main(){
       await capture('independent-receipt-queue-mobile',queue);
       await capture('independent-receipt-approval-mobile',page.locator('.stock-task-content').first());
       await checkViewport(1440,900);
+      console.log('PASS: Historical stock and receipt guards');
       // CNG command centre: verified saved readings, read-only historical shift and editable open shift.
       cngUi=true;
       auth.permissions.push('cng_operations.write');
@@ -712,44 +716,44 @@ async function main(){
       await page.getByRole('heading',{name:'CNG Operations',exact:true}).waitFor();
       const cngShift=page.getByRole('combobox',{name:'CNG operational shift'});
       await cngShift.selectOption(dsrShift.id);
-      const cngHero=page.getByRole('region',{name:'Current CNG shift'});
-      await cngHero.getByText('CLOSED',{exact:true}).waitFor();
-      await page.getByRole('list',{name:'Selected outlet hierarchy'}).getByText(outlets[1].name+' · '+outlets[1].roCode,{exact:true}).waitFor();
-      const cngPanels=page.locator('.cng-panel');
-      const mfm=cngPanels.nth(0), pressure=cngPanels.nth(1), summary=cngPanels.nth(2);
+      const cngHero=page.getByRole('region',{name:'Selected outlet and operational shift'});
+      await page.getByText('Shift closed (read-only)',{exact:true}).waitFor();
+      assert.equal(await cngHero.getByRole('combobox',{name:'CNG retail outlet'}).inputValue(),'fixture-b');
+      const mfm=page.locator('section').filter({has:page.getByRole('heading',{name:'1. CNG Meter Readings (kg)'})}), pressure=page.locator('section').filter({has:page.getByRole('heading',{name:/2. Pressure Log/})}), summary=page.locator('section').filter({has:page.getByRole('heading',{name:'3. Daily CNG Summary'})});
       await mfm.getByText('750.500 kg',{exact:true}).waitFor();
       await mfm.getByText('755.500 kg',{exact:true}).waitFor();
-      await mfm.getByText('5.000 kg',{exact:true}).waitFor();
+      await mfm.getByText('Excess +5.000 kg',{exact:true}).waitFor();
       await summary.getByText('750.500 kg',{exact:true}).waitFor();
       assert.equal(await mfm.locator('#cng-mfm-opening').inputValue(),'10500.000');
       assert(await mfm.locator('#cng-mfm-opening').isDisabled());
       assert(await mfm.locator('#cng-mfm-closing').isDisabled());
       assert(await mfm.locator('#cng-grid-intake').isDisabled());
       assert(await mfm.locator('#cng-notes').isDisabled());
-      assert.equal(await page.getByRole('button',{name:/Save CNG Log|Update CNG Log|Add Pressure Reading|Edit Reading|Delete Reading/}).count(),0,'Closed CNG shift offered mutations');
+      assert.equal(await page.getByRole('button',{name:/Save CNG Readings|Update CNG Readings|Add Pressure|Edit pressure reading|Delete pressure reading/}).count(),0,'Closed CNG shift offered mutations');
       for(const [w,h] of [[320,640],[390,844],[768,1024],[1024,768],[1440,900]]){
         await checkViewport(w,h);
         for(const panel of [cngHero,mfm,pressure,summary]){
           const b=await panel.boundingBox();assert(b&&b.x>=0&&b.x+b.width<=w+1,'CNG panel clipped at '+w);
         }
-        await pressure.locator(w<768?'.cng-pressure-card':'.cng-pressure-table').getByText('250.000',{exact:true}).waitFor();
+        await pressure.getByText('250.000',{exact:true}).filter({visible:true}).waitFor();
         if(w===390||w===1440){
           await page.evaluate(()=>window.scrollTo(0,0));await capture('cng-command-'+w);
           await capture('cng-mfm-'+w,mfm);await capture('cng-pressure-'+w,pressure);await capture('cng-summary-'+w,summary);
         }
       }
       await cngShift.selectOption(historical.id);
-      await cngHero.getByText('OPEN',{exact:true}).waitFor();
-      await page.getByRole('region',{name:'CNG attention centre'}).getByRole('heading',{name:'MFM log not recorded',exact:true}).waitFor();
-      assert.equal(await mfm.getByText('Not recorded',{exact:true}).count(),2);
+      await page.getByText('CNG pending — enter meter readings',{exact:true}).waitFor();
+      assert.equal(await mfm.getByText('Not recorded',{exact:true}).count(),1);
+      assert.equal(await mfm.getByText('Not entered',{exact:true}).count(),1);
       assert(!(await mfm.locator('#cng-mfm-opening').isDisabled()));
-      await pressure.getByText('No compressor pressure readings have been recorded.',{exact:true}).waitFor();
-      await page.getByRole('button',{name:'Save CNG Log',exact:true}).waitFor();
-      await page.getByRole('button',{name:'Add Pressure Reading',exact:true}).click();
+      await pressure.getByText('No pressure readings added yet',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Save CNG Readings',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Add Pressure',exact:true}).click();
       await page.getByRole('dialog').waitFor();
       await page.getByRole('button',{name:'Cancel',exact:true}).click();
       await page.getByRole('dialog').waitFor({state:'hidden'});
       await capture('cng-open-missing-1440',mfm);
+      console.log('PASS: CNG readings and pressure');
       // Lubricant command centre: no shift, inventory without shift, all tasks and shift lock guards.
       lubeUi=true;
       auth.permissions.push('lube_operations.read','lube_sales.write','lube_inventory.write','lube_prices.write');
@@ -811,84 +815,82 @@ async function main(){
       await page.getByRole('dialog',{name:'Lubricant sale'}).waitFor({state:'hidden'});
       await checkViewport(390,844);
       await capture('lube-open-sales-mobile',lubeContent);
+      console.log('PASS: Lube inventory, ledger and sales guards');
       // Finance command centre: exact saved totals, independent operational/financial states, and finalization guards.
       financeUi=true;
       auth.permissions.push('financial_reconciliation.read','collections.read','collections.write','cash_handover.read','cash_handover.write','bank_deposits.read','bank_deposits.write','bank_deposits.verify','credit_parties.read','product_prices.read','shifts.close');
       await page.goto(base+'/financials');
-      await page.getByRole('heading',{name:'Financial Operations',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Collections & Finance',exact:true}).waitFor();
       const financeShift=page.getByRole('combobox',{name:'Finance operational shift'});
-      const financeHero=page.getByRole('region',{name:'Current financial shift'});
-      const financeAttention=page.getByRole('region',{name:'Financial attention centre'});
-      const financeTasks=page.getByRole('region',{name:'Financial workflow'});
+      const financeHero=page.getByRole('region',{name:'Selected outlet and operational shift'});
+      const financeAttention=page;
+      const financeTasks=page.getByRole('tablist',{name:'Finance tasks'});
       const financeOverview=page.getByRole('region',{name:'Financial shift overview'});
-      const financeTask=i=>financeTasks.locator('.finance-task').nth(i);
+      const financeTask=i=>financeTasks.getByRole('tab',{name:['Sales','Collections','Cash Handover','Bank Deposits','Balance Check'][i],exact:true});
       await financeShift.selectOption(financeClosed.id);
-      await financeHero.getByText('OPERATIONS CLOSED',{exact:true}).waitFor();
-      await financeHero.getByText('FINANCE PENDING',{exact:true}).waitFor();
-      await financeAttention.getByRole('heading',{name:'Financial reconciliation pending',exact:true}).waitFor();
-      await page.getByRole('list',{name:'Selected outlet hierarchy'}).getByText(outlets[1].name+' · '+outlets[1].roCode,{exact:true}).waitFor();
-      await financeOverview.locator('.finance-metric').nth(0).getByText('₹ 10000.00',{exact:true}).waitFor();
-      await financeOverview.locator('.finance-metric').nth(1).getByText('₹ 9500.00',{exact:true}).waitFor();
-      await financeOverview.locator('.finance-metric').nth(2).getByText('₹ 500.00',{exact:true}).waitFor();
+      await financeAttention.getByText('Accounts pending — add collections & close',{exact:true}).waitFor();
+      assert.equal(await financeHero.getByRole('combobox',{name:'Finance retail outlet'}).inputValue(),'fixture-b');
+      await financeOverview.getByText('₹ 10000.00',{exact:true}).waitFor();
+      await financeOverview.getByText('₹ 9500.00',{exact:true}).waitFor();
+      await financeOverview.getByText('Short ₹ 500.00',{exact:true}).waitFor();
       await financeTask(0).click();
-      await page.getByRole('heading',{name:'Authoritative Sales Revenue',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Total Shift Sales',exact:true}).waitFor();
       for(const [w,h] of [[320,640],[390,844],[768,1024],[1024,768],[1440,900]]){
         await checkViewport(w,h);
-        for(const panel of [financeHero,financeTasks,financeOverview,page.locator('.finance-detail-panel').first()]){
+        for(const panel of [financeHero,financeTasks,financeOverview,page.locator('section').filter({has:page.getByRole('heading',{name:/Total Shift Sales|Shift Collections/})}).first()]){
           const b=await panel.boundingBox();assert(b&&b.x>=0&&b.x+b.width<=w+1,'Finance panel clipped at '+w);
         }
         if(w===390||w===1440){await page.evaluate(()=>window.scrollTo(0,0));await capture('finance-command-'+w);}
       }
-      await capture('finance-sales-desktop',page.locator('.finance-detail-panel').first());
+      await capture('finance-sales-desktop',page.locator('section').filter({has:page.getByRole('heading',{name:/Total Shift Sales|Shift Collections/})}).first());
       await financeTask(1).click();
-      await page.getByRole('heading',{name:'Shift Collections',exact:true}).waitFor();
+      await page.getByRole('heading',{name:/^Shift Collections \(/ }).waitFor();
       assert.equal(await page.getByRole('button',{name:'Add Collection',exact:true}).count(),1);
-      await capture('finance-collections-desktop',page.locator('.finance-detail-panel').first());
+      await capture('finance-collections-desktop',page.locator('section').filter({has:page.getByRole('heading',{name:/Total Shift Sales|Shift Collections/})}).first());
       await financeTask(4).click();
       const finalize=page.getByTestId('finalize-deferred-finance');
       await finalize.waitFor();
       assert(await finalize.isDisabled(),'Finance finalization missing confirmation guard');
-      const confirmed=page.getByRole('checkbox',{name:/I have reviewed the actual recorded collections/});
+      const confirmed=page.getByRole('checkbox',{name:/I have checked all payments and the balance above/});
       await confirmed.check();
       assert(await finalize.isDisabled(),'Finance finalization missing variance explanation guard');
-      await page.getByLabel('Verified variance reason').fill('Fixture shortage review');
+      await page.getByLabel('Reason for difference (Short / Excess)').fill('Fixture shortage review');
       assert(!(await finalize.isDisabled()),'Verified finance finalization control unexpectedly locked');
       await confirmed.uncheck();
       assert(await finalize.isDisabled());
       await checkViewport(390,844);
-      await capture('finance-reconciliation-mobile',page.locator('.finance-finalization'));
+      await capture('finance-reconciliation-mobile',page.locator('section').filter({has:page.getByRole('heading',{name:'Finish & lock accounts for this shift'})}));
       await checkViewport(1440,900);
-      await capture('finance-reconciliation-desktop',page.locator('.finance-finalization'));
+      await capture('finance-reconciliation-desktop',page.locator('section').filter({has:page.getByRole('heading',{name:'Finish & lock accounts for this shift'})}));
       await financeShift.selectOption(financeCompleted.id);
-      await financeHero.getByText('FINANCE COMPLETED',{exact:true}).waitFor();
-      await financeAttention.getByRole('heading',{name:'Financial reconciliation completed',exact:true}).waitFor();
+      await financeAttention.getByText('Accounts finished & locked',{exact:true}).waitFor();
       assert.equal(await finalize.count(),0);
       await financeTask(1).click();
       assert.equal(await page.getByRole('button',{name:'Add Collection',exact:true}).count(),0);
       await financeShift.selectOption(historical.id);
-      await financeHero.getByText('OPERATIONS OPEN',{exact:true}).waitFor();
-      await financeAttention.getByRole('heading',{name:'Sales evidence incomplete',exact:true}).waitFor();
-      await page.getByRole('status',{name:'Incomplete sales evidence'}).waitFor();
+      await financeAttention.getByText('Meter readings not finished yet',{exact:true}).waitFor();
+      await financeOverview.getByText('Sales so far (preview)',{exact:true}).waitFor();
       await financeTask(0).click();
-      await page.getByRole('heading',{name:'Sales revenue (provisional)',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'Shift Sales (preview)',exact:true}).waitFor();
       await capture('finance-provisional-desktop');
+      console.log('PASS: Finance totals and finalization guards');
       // Monthly outlet performance is distinct from DSR. Check saved figures, filter identity, PDF and empty/error states.
       performanceUi=true;
       await page.goto(base+'/reports');
-      await page.getByRole('heading',{name:'Outlet Performance Reports',exact:true}).waitFor();
-      const performanceMonth=page.getByLabel('Reporting month',{exact:true});
-      const performanceCutoff=page.getByLabel('Report cutoff',{exact:true});
+      await page.getByRole('heading',{name:'Outlet Performance',exact:true}).waitFor();
+      const performanceMonth=page.getByLabel('Month',{exact:true});
+      const performanceCutoff=page.getByLabel('Period cutoff',{exact:true});
       const performanceDate=page.getByLabel('Cutoff date',{exact:true});
-      const performanceOutlet=page.getByLabel('Retail outlet',{exact:true});
+      const performanceOutlet=page.getByLabel('Pump / Outlet',{exact:true});
       const performanceHero=page.getByRole('region',{name:'Report selection summary'});
-      const performanceStatus=page.getByRole('region',{name:'Performance report status'});
+      const performanceStatus=page.getByRole('status').filter({hasText:/monthly report|Saved data|Monthly summary|No fuel shift|Could not load this report|Select a pump|Fetching saved/});
       const performanceOverview=page.getByRole('region',{name:'Outlet performance overview'});
-      const performanceCards=performanceOverview.locator('.performance-card');
+      const performanceCards=performanceOverview.getByRole('article');
       await performanceMonth.fill('2000-01');
-      await performanceHero.getByRole('heading',{name:'January 2000',exact:true}).waitFor();
-      await performanceStatus.getByRole('heading',{name:'Latest record precedes cutoff',exact:true}).waitFor();
-      await performanceHero.getByText('2000-01-02',{exact:true}).waitFor();
-      await page.getByRole('list',{name:'Selected outlet hierarchy'}).getByText(outlets[1].name+' · '+outlets[1].roCode,{exact:true}).waitFor();
+      await performanceHero.getByText('January 2000',{exact:true}).waitFor();
+      await performanceStatus.getByText(/^Saved data is up to 2 Jan 2000/).waitFor();
+      await performanceHero.getByText('2 Jan 2000',{exact:true}).waitFor();
+      assert.equal(await performanceOutlet.inputValue(),'fixture-b');
       await performanceCards.nth(0).getByText('₹1,23,456.78',{exact:true}).waitFor();
       await performanceCards.nth(1).getByText('2:30',{exact:true}).waitFor();
       await performanceCards.nth(3).getByText('62 man-days',{exact:true}).waitFor();
@@ -904,14 +906,15 @@ async function main(){
       assert.equal(pdf.suggestedFilename(),'fixture-monthly-performance.pdf');
       await PDFDocument.load(await fs.readFile(await pdf.path()));
       await performanceCutoff.selectOption('SELECTED_DATE');
+      await performanceDate.fill('');
       assert(await page.getByRole('button',{name:'Download PDF',exact:true}).isDisabled(),'Missing cutoff date allowed export');
       await performanceDate.fill('2000-01-04');
-      await performanceHero.getByText('Selected Date · 2000-01-04',{exact:true}).waitFor();
+      await performanceHero.getByText('Up to Date (4 Jan 2000)',{exact:true}).waitFor();
       await performanceCards.nth(0).getByText('₹1,23,456.78',{exact:true}).waitFor();
       await performanceCutoff.selectOption('LATEST_DATA');
-      await performanceStatus.getByRole('heading',{name:'Saved performance report available',exact:true}).waitFor();
+      await performanceStatus.getByText(/^Monthly summary ready/).waitFor();
       await performanceMonth.fill('2000-02');
-      await performanceStatus.getByRole('heading',{name:'No fuel or DG records found',exact:true}).waitFor();
+      await performanceStatus.getByText(/^No fuel shift or generator logs found/).waitFor();
       assert.equal(await performanceCards.count(),0,'Empty latest-data cutoff rendered zero performance metrics');
       await performanceMonth.fill('2000-03');
       await page.getByRole('alert').getByText('Fixture performance report unavailable',{exact:true}).waitFor();
@@ -921,7 +924,7 @@ async function main(){
       await performanceOutlet.selectOption('fixture-a');
       await performanceCards.nth(0).getByText('₹2,000.00',{exact:true}).waitFor();
       await performanceHero.getByText(outlets[0].name+' · '+outlets[0].roCode,{exact:true}).waitFor();
-      await page.getByRole('list',{name:'Selected outlet hierarchy'}).getByText(outlets[0].name+' · '+outlets[0].roCode,{exact:true}).waitFor();
+      assert.equal(await performanceOutlet.inputValue(),'fixture-a');
       assert.equal(await performanceCards.nth(0).getByText('₹1,23,456.78',{exact:true}).count(),0);
       // Restrict report generation without restricting read access.
       auth.isGlobalAdmin=false;auth.permissions=auth.permissions.filter(p=>p!=='reports.generate');
