@@ -1,3 +1,4 @@
+import { outletTypeDisplay } from '../../../shared/outletTypeDisplay';
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiFetch, clearApiCache } from '../../services/api';
 import {
@@ -3469,7 +3470,7 @@ export const GlobalCalibrationMasterSection: React.FC<GlobalCalibrationMasterSec
                               {tank.outletCode} — {tank.outletName}
                             </div>
                             <span className="text-[10px] text-orange-400 font-bold">
-                              {tank.outletType}
+                              {outletTypeDisplay(tank.outletType)}
                             </span>
                           </td>
                           <td className="py-2.5 px-3">
@@ -3602,7 +3603,7 @@ export const GlobalCalibrationMasterSection: React.FC<GlobalCalibrationMasterSec
                                 {tank.outletCode} — {tank.outletName}
                               </div>
                               <span className="text-[10px] text-orange-400 font-bold">
-                                {tank.outletType}
+                                {outletTypeDisplay(tank.outletType)}
                               </span>
                             </td>
                             <td className="py-2 px-3">

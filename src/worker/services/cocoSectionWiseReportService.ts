@@ -1,3 +1,4 @@
+import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import { desc,eq,sql } from 'drizzle-orm';
 import {buildDealerExcelSourceTables,findDealerExcelReportSource,type DealerExcelReportSource} from '../../shared/dealerExcelReportSource';
 import { DrizzleD1Database } from 'drizzle-orm/d1';
@@ -236,7 +237,7 @@ export function buildSectionWiseSections(args: {
   ]);
   const classificationRows = allAgreements.map((r, index) => [
     String(index + 1), r.label, r.vendorCode || NR,
-    r.customerCode || NR, r.siteClass || NR, r.outletType || outletType || NR, r.remarks,
+    r.customerCode || NR, r.siteClass || NR, outletTypeDisplay(r.outletType || outletType) || NR, r.remarks,
   ]);
 
   const leaseTermsRows=allAgreements.map((r,index)=>[

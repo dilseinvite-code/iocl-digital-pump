@@ -367,7 +367,7 @@ export function DealerMasterExcelImporter({ onCompleted }: { onCompleted: () => 
                 {site}
                 <select aria-label={'Map site type '+site} className="border rounded-lg bg-white p-2" value={mappings.outletTypesBySite?.[site]||''} onChange={e=>changeMapping('outletTypesBySite',site,e.target.value)}>
                   <option value="">Needs review — do not guess</option>
-                  <option value="A_SITE">A Site</option><option value="COCO">COCO</option><option value="CODO">CODO</option>
+                  <option value="A_SITE">DODO</option><option value="COCO">COCO</option><option value="CODO">CODO</option>
                 </select>
               </label>)}
             </div>

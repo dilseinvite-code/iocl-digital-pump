@@ -53,7 +53,7 @@ export function parseDealerMasterRows(rawRows: Record<string, unknown>[]): Deale
 export function classifyDealerSite(site: string): 'COCO' | 'CODO' | 'A_SITE' | null {
   const n = normalized(site);
   if (n.includes('COCO')) return 'COCO';
-  if (n === 'RO A SITE' || n === 'A SITE' || n === 'A-SITE') return 'A_SITE';
+  if (n === 'RO A SITE' || n === 'A SITE' || n === 'A-SITE' || n === 'DODO') return 'A_SITE';
   if (n.includes('CODO')) return 'CODO';
   return null; // Never silently map B Site, Sub-leased etc to A_SITE
 }

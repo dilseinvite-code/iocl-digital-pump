@@ -96,7 +96,7 @@ export function DealerPendingSetupEditor({draftId,row,saved,onSaved,onClose}:Pro
         <label>Outlet Type
           <select className={fieldClass} value={form.outletType} onChange={e=>update('outletType',e.target.value as PendingSetupValues['outletType'])}>
             <option value="">Pending verification</option>
-            <option value="COCO">COCO</option><option value="CODO">CODO</option><option value="A_SITE">A-Site</option>
+            <option value="COCO">COCO</option><option value="CODO">CODO</option><option value="A_SITE">DODO</option>
           </select>
         </label>
         <label>District *

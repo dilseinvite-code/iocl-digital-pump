@@ -1,3 +1,4 @@
+import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import { CngConfigurationPanel } from '../components/cng/CngConfigurationPanel';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
@@ -1555,7 +1556,7 @@ export const PumpInfrastructurePage: React.FC = () => {
           <div className="mt-4 pt-4 border-t border-[#E2E8F0]/80 flex flex-wrap items-center gap-4 text-xs font-mono">
             <div className="flex items-center gap-1.5 text-[#475569]">
               <span className="text-[#64748B]">TYPE:</span>
-              <span className="font-bold text-[#B8530D]">{selectedOutlet.outletType}</span>
+              <span className="font-bold text-[#B8530D]">{outletTypeDisplay(selectedOutlet.outletType)}</span>
             </div>
             <div className="flex items-center gap-1.5 text-[#475569]">
               <MapPin className="w-3.5 h-3.5 text-[#64748B]" />
