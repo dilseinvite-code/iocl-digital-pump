@@ -74,3 +74,11 @@ export function dashboardTanks(snapshots: OperationalShiftTankSnapshot[], readin
     return {snapshot,reading,percentage};
   });
 }
+
+/** A partial closure is not equivalent to an all-closed business day. */
+export function commandStatusTone(status: string): 'success' | 'warning' | 'neutral' {
+  const value = status.trim().toUpperCase();
+  if (['COMPLETED','COMPLETE','CLOSED','LOCKED','ALL CLOSED / LOCKED','RECONCILED'].includes(value)) return 'success';
+  if (/^\d+\/\d+ CLOSED \/ LOCKED$/.test(value) || ['OPEN','PENDING','IN PROGRESS','REVIEW REQUIRED','BLOCKED'].includes(value)) return 'warning';
+  return 'neutral';
+}

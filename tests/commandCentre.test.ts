@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {commandAttention, commandWorkflow, dashboardTanks, latestDashboardShift, outletHierarchy, scopeLabel} from '../src/frontend/utils/commandCentre';
+import {commandAttention, commandWorkflow, commandStatusTone, dashboardTanks, latestDashboardShift, outletHierarchy, scopeLabel} from '../src/frontend/utils/commandCentre';
 import type {DailyFuelSummary,OperationalShiftTankSnapshot,TankStockReading,RetailOutlet} from '../src/shared/types';
 
 const date='2026-11-24', outletId='A';
@@ -65,4 +65,12 @@ describe('hierarchical command centre',()=>{
     expect(()=>dashboardTanks([snapshot(),snapshot()],[reading()],outletId,'shift-1')).toThrow();
     for(const rows of [[reading({productId:'hsd'})],[reading(),reading({netProductVolumeMilliunits:10000000})],[reading({recordedAt:'invalid'})],[reading({netProductVolumeMilliunits:-1})]])expect(dashboardTanks([snapshot()],rows,outletId,'shift-1')[0].reading).toBeNull();
   });
+});
+
+it('does not color partial closures or blocked DSR as completed',()=>{
+  expect(commandStatusTone('1/3 CLOSED / LOCKED')).toBe('warning');
+  expect(commandStatusTone('2/3 CLOSED / LOCKED')).toBe('warning');
+  expect(commandStatusTone('ALL CLOSED / LOCKED')).toBe('success');
+  expect(commandStatusTone('BLOCKED')).toBe('warning');
+  expect(commandStatusTone('STATUS UNAVAILABLE')).toBe('neutral');
 });

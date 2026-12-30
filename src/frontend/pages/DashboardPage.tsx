@@ -6,7 +6,7 @@ import { useActiveOutlet } from '../context/ActiveOutletContext';
 import type { DailyFuelSummary, OperationalShiftTankSnapshot, TankStockReading } from '../../shared/types';
 import { getLocalDateInputValue } from '../../shared/utils/dateUtils';
 import { getWorkDeskIndicators } from '../utils/workDesk';
-import { commandWorkflow, commandAttention, latestDashboardShift, dashboardTanks, outletHierarchy, scopeLabel, type DashboardTank } from '../utils/commandCentre';
+import { commandWorkflow, commandAttention, commandStatusTone, latestDashboardShift, dashboardTanks, outletHierarchy, scopeLabel, type DashboardTank } from '../utils/commandCentre';
 import './commandCentre.css';
 import { WorkspaceTaskFinder } from '../components/layout/WorkspaceTaskFinder';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
@@ -237,13 +237,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     : [];
 
   const statusBadgeClass = (statusText: string) => {
-    const upper = statusText.toUpperCase();
-    if (upper.includes('COMPLET') || upper.includes('CLOSED') || upper.includes('RECONCILED') || upper.includes('LOCKED')) {
-      return 'text-emerald-800 bg-emerald-50 border-emerald-200';
-    }
-    if (upper.includes('PENDING') || upper.includes('PROGRESS') || upper.includes('REVIEW') || upper.includes('BLOCK') || upper.includes('OPEN')) {
-      return 'text-amber-800 bg-amber-50 border-amber-200';
-    }
+    const tone = commandStatusTone(statusText);
+    if (tone === 'success') return 'text-emerald-800 bg-emerald-50 border-emerald-200';
+    if (tone === 'warning') return 'text-amber-800 bg-amber-50 border-amber-200';
     return 'text-slate-700 bg-slate-100 border-slate-200';
   };
 

@@ -275,7 +275,7 @@ export const ProductsPage: React.FC = () => {
             body: JSON.stringify({
               name: payload.name,
               category: payload.category,
-              unit: payload.unit,
+              ...(payload.unit !== editingProduct.unit ? { unit: payload.unit } : {}),
               status: payload.status,
             }),
           })
@@ -1117,6 +1117,7 @@ export const ProductsPage: React.FC = () => {
                 <span className="block text-xs font-semibold text-[#334155] mb-1.5">
                   Measurement unit
                 </span>
+                {editingProduct && <p className="text-xs text-slate-600 mb-2">Units cannot change for products linked to outlet setup or historical records.</p>}
                 <div className="grid grid-cols-2 gap-2" role="group" aria-label="Measurement unit">
                   {(['LITRE', 'KG'] as ProductUnit[]).map((u) => {
                     const selected = unit === u;

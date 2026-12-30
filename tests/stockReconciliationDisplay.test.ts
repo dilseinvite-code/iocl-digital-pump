@@ -11,6 +11,7 @@ import {
   formatDailyStockBasisLabel,
   formatQualityStatusLabel,
   summarizeDailyTanks,
+  selectPrimaryStockTotals,
   groupDailyTanksByProduct,
   summarizeShiftReconciliation,
   formatPlainStockCheckProgress,
@@ -47,6 +48,21 @@ describe('Tank Stock & Reconciliation plain-language helpers', () => {
     expect(formatVarianceFromString('-3.000', 'LOSS').label).toBe('Shortage −3 L');
     expect(formatSignedLitresClean(0)).toBe('0 L');
     expect(formatLitresClean(8500000)).toBe('8,500 L');
+  });
+
+  it('uses numeric variance even if the saved status contradicts it', () => {
+    expect(formatVarianceDisplay(-8000, 'GAIN')).toMatchObject({label:'Shortage −8 L', statusMismatch:true, tone:'warning'});
+    expect(formatVarianceDisplay(12500, 'BALANCED')).toMatchObject({label:'Excess +12.5 L', statusMismatch:true});
+    expect(formatVarianceDisplay(0, 'LOSS')).toMatchObject({label:'Balanced', statusMismatch:true});
+  });
+
+  it('never substitutes a historical shift total for pending independent day stock', () => {
+    const historical = {openingMilliunits:1000, receivedMilliunits:2000, salesMilliunits:1000, varianceMilliunits:0, missingCount:0, tankCount:1};
+    const report = {byTank:[{openingStockStr:'1', receiptQuantityStr:'2', salesQuantityStr:'1',varianceStr:'0'}]} as unknown as ShiftStockSummary;
+    expect(selectPrimaryStockTotals(true, null, historical)).toBeNull();
+    expect(selectPrimaryStockTotals(false, null, historical)).toEqual(historical);
+    expect(selectPrimaryStockTotals(true, historical, null)).toEqual(historical);
+    expect(formatPlainStockCheckProgress(null,report,true,true)).toBe('Daily stock pending / not verified');
   });
 
   it('maps technical basis and quality enums into plain wording', () => {

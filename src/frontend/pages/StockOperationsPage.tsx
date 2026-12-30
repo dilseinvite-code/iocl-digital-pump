@@ -52,7 +52,6 @@ import { emptyReceivingTank, eligibleReceivingTanks, prepareReceivingTankLines, 
 import { formatMilliunits } from '../../shared/precision';
 import { ReceiptConfirmDialog, type ReceiptConfirmConfig } from '../components/pump/ReceiptConfirmDialog';
 import {
-  isIndependentCutoverDate,
   getVisibleStockStages,
   formatVarianceDisplay,
   formatVarianceFromString,
@@ -60,6 +59,7 @@ import {
   formatQualityStatusLabel,
   formatLitresClean,
   summarizeDailyTanks,
+  selectPrimaryStockTotals,
   groupDailyTanksByProduct,
   summarizeShiftReconciliation,
   formatPlainStockCheckProgress,
@@ -410,10 +410,10 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   },[receiptOnly]);
   // Auto-hide legacy Fuel Receipts tab when viewing Dec 2026+ dates
   useEffect(() => {
-    if (!receiptOnly && selectedDate && isIndependentCutoverDate(selectedDate) && activeTab === 'RECEIPTS') {
+    if (!receiptOnly && shifts.some(s => s.id === selectedShiftId && s.independentReceiptWorkflow === true) && activeTab === 'RECEIPTS') {
       setActiveTab('OPENING');
     }
-  }, [receiptOnly, selectedDate, activeTab]);
+  }, [receiptOnly, shifts, selectedShiftId, activeTab]);
   const [receiptFilter,setReceiptFilter]=useState<ReceiptFilter>('PENDING');
   const [receiptSearch,setReceiptSearch]=useState('');
   const [showDipForm,setShowDipForm]=useState(false);
@@ -1236,7 +1236,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
   const openingCoverage=tankDipCoverage(tankSnapshots,tankReadings,'OPENING');
   const closingCoverage=tankDipCoverage(tankSnapshots,tankReadings,'CLOSING');
   const visibleReceipts=filterStockReceipts(receipts,receiptFilter,receiptSearch);
-  const isDecCutoverDay = isIndependentCutoverDate(currentShift?.businessDate || selectedDate);
+  const isDecCutoverDay = independentDay;
   const visibleStages = getVisibleStockStages(isDecCutoverDay);
   const visibleStageIndex = Math.max(0, visibleStages.indexOf(activeTab));
   const stageLabels:Record<StockStage,string>={OPENING:'Opening Dip',RECEIPTS:'Fuel Receipts',CLOSING:'Closing Dip',RECONCILIATION:'Stock Check'};
@@ -1485,7 +1485,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
           { id: 'OPENING', label: 'Opening Dip', icon: Droplets, color:'blue', hint: 'Starting fuel height in each tank', progress: openingCoverage.label },
           { id: 'RECEIPTS', label:'Fuel Receipts', icon: Fuel, color:'green', hint: 'Tankers & decantation', progress: dailyCalculated?'Verified daily receipts':independentDay?'Independent register':receipts.length?shiftReceiptSummary.pendingReceipts.length+' pending · '+receipts.length+' total':'No receipts recorded' },
           { id: 'CLOSING', label: 'Closing Dip', icon: Droplets, color:'cyan', hint: 'Ending fuel height in each tank', progress: closingCoverage.label },
-          { id: 'RECONCILIATION', label: 'Stock Check', icon: Calculator, color:'indigo', hint: 'Expected vs actual — Excess or Shortage', progress: formatPlainStockCheckProgress(dailyCalculated?.tanks ?? null, reconciliation, reconciliationAvailable) },
+          { id: 'RECONCILIATION', label: 'Stock Check', icon: Calculator, color:'indigo', hint: 'Expected vs actual — Excess or Shortage', progress: formatPlainStockCheckProgress(dailyCalculated?.tanks ?? null, reconciliation, reconciliationAvailable, independentDay) },
         ].filter(tab => visibleStages.includes(tab.id as StockStage)).map((tab,index) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -2010,7 +2010,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
       {currentShift && activeTab === 'RECONCILIATION' && (() => {
         const dailyTotals = dailyCalculated ? summarizeDailyTanks(dailyCalculated.tanks) : null;
         const shiftTotals = summarizeShiftReconciliation(reconciliation);
-        const primaryTotals = independentDay && dailyTotals ? dailyTotals : shiftTotals;
+        const primaryTotals = selectPrimaryStockTotals(independentDay, dailyTotals, shiftTotals);
         const primaryVariance = primaryTotals ? formatVarianceDisplay(primaryTotals.varianceMilliunits) : null;
         const varianceTextClass = (tone: 'success' | 'error' | 'warning' | 'neutral') =>
           tone === 'error' ? 'text-red-700' : tone === 'warning' ? 'text-amber-700' : tone === 'success' ? 'text-emerald-700' : 'text-slate-600';
@@ -2060,7 +2060,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                             <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{t.salesQuantityStr} L</td>
                             <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{t.theoreticalClosingStockStr ?? '—'} L</td>
                             <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{t.physicalClosingStockStr ?? '—'} L</td>
-                            <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                            <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}{v.statusMismatch && <span className="block text-xs font-normal text-amber-800 whitespace-normal">Saved status mismatch — review</span>}</td>
                           </tr>
                         );
                       })}
@@ -2101,7 +2101,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                             <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{p.salesQuantityStr} L</td>
                             <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{p.theoreticalClosingStockStr ?? '—'} L</td>
                             <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{p.physicalClosingStockStr ?? '—'} L</td>
-                            <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                            <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}{v.statusMismatch && <span className="block text-xs font-normal text-amber-800 whitespace-normal">Saved status mismatch — review</span>}</td>
                           </tr>
                         );
                       })}
@@ -2146,6 +2146,12 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
               )}
             </div>
 
+            {/* Daily pending status must never display historical totals as verified daily stock. */}
+            {independentDay && !dailyCalculated && (
+              <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                Daily stock is not verified. Historical shift figures are available separately below and are not final daily totals.
+              </div>
+            )}
             {/* 4-Figure Summary Strip */}
             {primaryTotals && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Stock check summary">
@@ -2215,7 +2221,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                               <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{formatLitresClean(t.netSalesMilliunits)}</td>
                               <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{formatLitresClean(t.bookClosingMilliunits)}</td>
                               <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{formatLitresClean(t.physicalClosingMilliunits)}</td>
-                              <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                              <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}{v.statusMismatch && <span className="block text-xs font-normal text-amber-800 whitespace-normal">Saved status mismatch — review</span>}</td>
                             </tr>
                           );
                         })}
@@ -2249,7 +2255,7 @@ export const StockOperationsPage: React.FC<{receiptOnly?:boolean}> = ({receiptOn
                               <td className="p-3 text-right font-mono tabular-nums text-slate-700">−{formatLitresClean(p.netSalesMilliunits)}</td>
                               <td className="p-3 text-right font-mono tabular-nums font-semibold text-slate-800">{formatLitresClean(p.bookClosingMilliunits)}</td>
                               <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#17365D]">{formatLitresClean(p.physicalClosingMilliunits)}</td>
-                              <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}</td>
+                              <td className={`p-3 text-right font-semibold tabular-nums whitespace-nowrap ${varianceTextClass(v.tone)}`}>{v.label}{v.statusMismatch && <span className="block text-xs font-normal text-amber-800 whitespace-normal">Saved status mismatch — review</span>}</td>
                             </tr>
                           );
                         })}

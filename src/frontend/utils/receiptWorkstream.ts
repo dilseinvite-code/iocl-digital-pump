@@ -37,7 +37,7 @@ export function receiptWorkQueue(shifts: OperationalShift[],outletId:string) {
 /** Only use a fresh, outlet/date/shift-matched day response. Never overwrite
  * the original shift approval field or infer completion from an empty register. */
 export function verifiedStockDay(shift:OperationalShift|undefined,day:DailyFuelSummary|null|undefined){
-  if(!shift||!day||!shift.independentReceiptWorkflow||day.independentReceiptWorkflow!==true||day.outletId!==shift.outletId||day.businessDate!==shift.businessDate||day.shiftsCount!==day.shifts.length||!day.shifts.some(s=>s.id===shift.id&&s.businessDate===shift.businessDate&&s.status===shift.status))return undefined;
+  if(!shift||!day||!shift.independentReceiptWorkflow||day.independentReceiptWorkflow!==true||day.outletId!==shift.outletId||day.businessDate!==shift.businessDate||day.shiftsCount!==day.shifts.length||new Set(day.shifts.map(s=>s.id)).size!==day.shifts.length||!day.shifts.some(s=>s.id===shift.id&&s.businessDate===shift.businessDate&&s.status===shift.status))return undefined;
   return day;
 }
 export function stockDayState(shift:OperationalShift|undefined,day:DailyFuelSummary|null|undefined):'CALCULATED'|'PENDING'|'UNVERIFIED'|'LEGACY'{
