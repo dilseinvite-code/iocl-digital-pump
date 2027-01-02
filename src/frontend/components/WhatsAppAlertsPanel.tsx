@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MessageCircle, ShieldCheck, RefreshCw, Copy, Check } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
@@ -40,7 +40,7 @@ function Priority({ value }: { value: AlertPriority }) {
 
 export function WhatsAppAlertsPanel() {
   const { userCtx, hasPermission } = useAuth();
-  const { activeOutletId, accessibleOutlets, loading, outletLoadError } = useActiveOutlet();
+  const { activeOutletId, accessibleOutlets, loading, outletLoadError, setActiveOutletId, refreshAccessibleOutlets } = useActiveOutlet();
   const [mode, setMode] = useState<'outlet' | 'summary'>('outlet');
   const [page, setPage] = useState(0);
   const [includeOperations, setIncludeOperations] = useState(true);
@@ -62,7 +62,9 @@ export function WhatsAppAlertsPanel() {
   const selection = summary ? outlets.slice(currentPage * BATCH_SIZE, (currentPage + 1) * BATCH_SIZE) : outlets.filter(o => o.id === activeOutletId);
   const key = JSON.stringify([userCtx?.user.id, userCtx?.roles, userCtx?.permissions, userCtx?.scopes, reportDate, summary, operationsEnabled, canReadFinance, selection.map(o => o.id), outlets.map(o => o.id)]);
   const state = preview?.key === key ? preview : null;
-  const invalidate = () => { requestId.current++; setPreview(null); };
+  const invalidate = () => { requestId.current++; setPreview(null); setCopied(false); };
+  // A scope switch or navigation cancels the remaining preview pipeline.
+  useEffect(() => () => { requestId.current++; }, [key]);
 
   async function generate() {
     if (!canRead || loading || outletLoadError || !selection.length) return;
@@ -114,14 +116,13 @@ export function WhatsAppAlertsPanel() {
       <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 flex flex-wrap gap-4 items-center justify-between">
         <div className="flex gap-3 items-start">
           <div className="rounded-lg bg-[#EFF6FF] p-2.5 text-[#17365D] shrink-0"><MessageCircle className="h-5 w-5" /></div>
-          <div><h2 className="text-lg font-semibold text-[#17365D]">WhatsApp Alerts</h2><p className="mt-0.5 text-sm text-slate-600">Actionable compliance and operational exception briefs for your authorised hierarchy.</p></div>
+          <div><h1 className="text-xl font-bold text-[#17365D]">WhatsApp Alerts</h1><p className="mt-0.5 text-sm text-slate-600">Actionable compliance and operational exception briefs for your authorised hierarchy.</p></div>
         </div>
         <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900">Preview & pilot</span>
       </div>
       <div className="flex gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-[#17365D]">
         <ShieldCheck className="h-5 w-5 shrink-0" /><p>Generating a preview does not send messages or change records. Drafts contain controlled labels, dates and counts only; custom notes, personal data and financial amounts remain in the portal.</p>
       </div>
-      {userCtx?.isGlobalAdmin && userCtx.isGlobalScope && !summary && !loading && !outletLoadError && selection[0] && <OpenBspPilotPanel key={userCtx.user.id + ':' + selection[0].id} outletId={selection[0].id} />}
       <div className={card + ' space-y-3'}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Preview scope · {reportDate} IST</div>
@@ -136,6 +137,13 @@ export function WhatsAppAlertsPanel() {
             <button type="button" disabled={loading || !!outletLoadError || !selection.length || !!state?.busy} onClick={generate} className="inline-flex items-center gap-2 rounded-lg bg-[#17365D] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><RefreshCw className={'h-4 w-4 ' + (state?.busy ? 'animate-spin' : '')}/>{state?.busy ? 'Generating…' : 'Generate preview'}</button>
           </div>
         </div>
+        {!summary && <label className="block max-w-lg text-sm font-semibold text-[#17365D]">
+          Retail outlet
+          <select aria-label="WhatsApp retail outlet" value={selection[0]?.id ?? ''} disabled={loading || !!outletLoadError || !outlets.length} onChange={e => { if (outlets.some(o => o.id === e.target.value)) { invalidate(); setActiveOutletId(e.target.value); } }} className="mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
+            {!selection[0] && <option value="">Select an authorised outlet</option>}
+            {outlets.map(o => <option key={o.id} value={o.id}>{o.name} · {o.roCode}</option>)}
+          </select>
+        </label>}
         <div className="border-t border-slate-100 pt-3 text-sm">
           <label className="flex flex-wrap items-center gap-2 font-medium text-[#17365D]">
             <input type="checkbox" checked={operationsEnabled} disabled={!canReadOperations} onChange={e => { invalidate(); setIncludeOperations(e.target.checked); }} />
@@ -144,7 +152,9 @@ export function WhatsAppAlertsPanel() {
           <p className="mt-1 text-xs text-slate-500">{!canReadOperations ? 'Operational read permission required.' : canReadFinance ? 'Includes recorded financial reconciliation status; no amounts.' : 'Finance details excluded by your permissions.'} Yesterday is used to avoid treating a current in-progress day as late.</p>
         </div>
       </div>
-      {(loading || outletLoadError) && <p role="status" className="text-sm text-slate-600">{loading ? 'Loading authorised outlets…' : 'Outlet access unavailable. Retry after refreshing the outlet list.'}</p>}
+      {userCtx?.isGlobalAdmin && userCtx.isGlobalScope && !summary && !loading && !outletLoadError && selection[0] && <OpenBspPilotPanel key={userCtx.user.id + ':' + selection[0].id} outletId={selection[0].id} />}
+      {(loading || outletLoadError) && <p role="status" className="text-sm text-slate-600">{loading ? 'Loading authorised outlets…' : 'Outlet access unavailable.'}</p>}
+      {outletLoadError && <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={() => void refreshAccessibleOutlets()}>Retry outlet list</button>}
       {!loading && !outletLoadError && !selection.length && <p className="text-sm text-slate-600">Choose an active, authorised outlet to continue.</p>}
       {!loading && !outletLoadError && state?.busy && <p role="status" className="text-sm text-slate-600">Reading current compliance and selected operational evidence…</p>}
       {!loading && !outletLoadError && state && !state.busy && <>
@@ -201,7 +211,7 @@ export function WhatsAppAlertsPanel() {
               <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
                 <div>
                   <h3 className="font-semibold text-[#17365D]">Example {summary ? audience + ' exception brief' : 'outlet action brief'}</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Illustrative draft only. Recipient mapping, consent and approved templates are not configured.</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Copyable draft only. Sending uses the separate, approved OpenBSP template and recipient.</p>
                 </div>
                 <button type="button" onClick={() => void handleCopy()} className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#17365D] hover:bg-slate-50 cursor-pointer">
                   {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}

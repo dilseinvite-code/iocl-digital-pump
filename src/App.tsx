@@ -6,6 +6,7 @@ import { LoginPage } from './frontend/pages/LoginPage';
 const PublicFuelPage = lazy(() => import('./frontend/pages/PublicFuelPage').then(m => ({ default: m.PublicFuelPage })));
 import { DashboardShell } from './frontend/components/layout/DashboardShell';
 const DashboardPage = lazy(() => import('./frontend/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const WhatsAppAlertsPage = lazy(() => import('./frontend/pages/WhatsAppAlertsPage').then(m => ({ default: m.WhatsAppAlertsPage })));
 const NotificationsPage = lazy(() => import('./frontend/pages/NotificationsPage').then(m => ({ default: m.NotificationsPage })));
 const OutletsPage = lazy(() => import('./frontend/pages/OutletsPage').then(m => ({ default: m.OutletsPage })));
 const UsersPage = lazy(() => import('./frontend/pages/UsersPage').then(m => ({ default: m.UsersPage })));
@@ -37,6 +38,7 @@ import { PERMISSIONS } from './shared/constants';
 const ROUTE_TAB_MAP: Record<string, string> = {
   '/dashboard': 'dashboard',
   '/notifications': 'notifications',
+  '/whatsapp-alerts': 'whatsapp-alerts',
   '/daily-operations': 'daily-ops',
   '/business-date-progress': 'date-progress',
   '/outlets': 'outlets',
@@ -147,6 +149,7 @@ function MainAppContent() {
       'org-masters': PERMISSIONS.ORG_MASTERS_READ,
       audit: PERMISSIONS.AUDIT_READ,
       documents: PERMISSIONS.DOCUMENTS_READ,
+      'whatsapp-alerts': PERMISSIONS.DOCUMENTS_READ,
     };
 
     const requiredPerm = tabToPermMap[activeTab];
@@ -182,6 +185,7 @@ function MainAppContent() {
         <Suspense fallback={<div role="status" className="p-5 text-sm text-slate-600">Loading workspace…</div>}>
         {activeTab === 'dashboard' && <DashboardPage onNavigate={handleSetActiveTab} />}
         {activeTab === 'notifications' && <NotificationsPage onNavigate={handleSetActiveTab} />}
+        {activeTab === 'whatsapp-alerts' && hasPermission(PERMISSIONS.DOCUMENTS_READ) && <WhatsAppAlertsPage />}
         {activeTab === 'date-progress' && <OutletScopedPage><BusinessDateProgressPage onNavigate={handleSetActiveTab}/></OutletScopedPage>}
         {activeTab === 'daily-ops' && <OutletScopedPage><DailyOperationsPage onNavigate={handleSetActiveTab} /></OutletScopedPage>}
         {activeTab === 'outlets' && <OutletsPage />}

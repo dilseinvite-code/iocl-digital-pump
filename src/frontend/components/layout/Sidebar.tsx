@@ -5,6 +5,7 @@ import {findWorkspaceTasks,openWorkspaceTask,WORKSPACE_TASKS} from './workspaceT
 import {
   LayoutDashboard,
   Bell,
+  MessageCircle,
   Building2,
   Building,
   Users,
@@ -67,7 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   },[mobileOpen]);
   const navigationGroups = [
-    { id: 'overview', label: 'Home', ids: ['dashboard', 'notifications'] },
+    { id: 'overview', label: 'Home', ids: ['dashboard', 'notifications', 'whatsapp-alerts'] },
     { id: 'operations', label: 'Daily Work', ids: ['date-progress', 'daily-ops', 'independent-fuel-receipts', 'stock-ops', 'cng-ops', 'lube-ops'] },
     { id: 'finance', label: 'Finance & Reports', ids: ['financials', 'dsr-reports', 'reports'] },
     { id: 'compliance', label: 'Compliance & Outlet Support', ids: ['documents', 'equipment-ops', 'utilities-ops', 'hr-workforce', 'payroll', 'municipal-taxes', 'nfr-ops'] },
@@ -95,6 +96,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Bell,
       perm: null,
     },
+    { id: 'whatsapp-alerts', label: 'WhatsApp Alerts', icon: MessageCircle, perm: PERMISSIONS.DOCUMENTS_READ },
     { id: 'date-progress', label: 'Business Date Progress', icon: FileCheck2, perm: PERMISSIONS.SHIFTS_READ },
     {
       id: 'daily-ops',
@@ -236,6 +238,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const searchAliases: Record<string,string> = {
     dashboard: 'executive dashboard home daily work desk',
     notifications: 'notifications alerts issues birds eye all pumps overview pending readings',
+    'whatsapp-alerts': 'whatsapp openbsp message reminder alerts compliance preview operational pilot',
     'daily-ops': 'daily operations dsr tank dips nozzle readings shift closing',
     'stock-ops': 'tank dips stock reconciliation opening closing',
     'independent-fuel-receipts': 'independent tanker invoice pdf register incoming cross date',
