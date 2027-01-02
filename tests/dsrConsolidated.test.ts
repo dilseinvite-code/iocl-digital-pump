@@ -3,6 +3,8 @@ import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib
 import type { DailyFuelSummary, DailyProductSummary } from '../src/shared/types';
 import { consolidateDsr, periodProductCells, dayUnitQuantity, coveredPeriodQuantity, periodDateStatusCells } from '../src/frontend/utils/dsrConsolidated';
 import { generateDsrPdf } from '../src/frontend/utils/dsrReportPdf';
+import { formatDsrMoney, needsFinanceReview, periodStockDifference } from '../src/frontend/utils/dsrPdfSummary';
+import type { FinanceAmounts, ReportFinance } from '../src/shared/reportFinance';
 
 const product=(overrides:Partial<DailyProductSummary>={}):DailyProductSummary=>({
   productId:'ms',productCode:'MS',productName:'Motor Spirit',unit:'LITRE',status:'COMPLETE',missingFields:[],
@@ -100,5 +102,41 @@ describe('consolidated period DSR',()=>{
     expect(empty.has('0.000')).toBe(false);
     const single=await pdfContent(await generateDsrPdf({...metadata,periodLabel:'Custom range',days:[day('2026-11-01',[product()])],reportFormat:'CONSOLIDATED'}));
     expect(single.has('CUSTOM RANGE CONSOLIDATED DSR')).toBe(true);
+  });
+});
+
+describe('DSR management summary',()=>{
+  const normal:FinanceAmounts={salesPaise:335620804,cashPaise:73638604,upiPaise:243339300,posPaise:0,fleetPaise:18642900,creditPaise:0,bankDropPaise:0,collectionPaise:335620804,variancePaise:0};
+  const abnormal:FinanceAmounts={...normal,cashPaise:73780615808,collectionPaise:74042598008,variancePaise:-73706977204};
+  it('preserves exact signed Indian currency and flags an anomalous collection without changing it',()=>{
+    expect(formatDsrMoney(abnormal.cashPaise)).toBe('73,78,06,158.08');
+    expect(formatDsrMoney(abnormal.variancePaise)).toBe('-73,70,69,772.04');
+    expect(formatDsrMoney(0)).toBe('0.00');
+    expect(formatDsrMoney(null)).toBe('Not recorded');
+    expect(needsFinanceReview(normal)).toBe(false);
+    expect(needsFinanceReview(abnormal)).toBe(true);
+    expect(needsFinanceReview({...normal,salesPaise:0})).toBe(true);
+    expect(needsFinanceReview(null)).toBe(false);
+  });
+  it('calculates period boundary difference separately from daily variance and applies reference rates only',()=>{
+    const r=consolidateDsr([day('2026-11-01',[product({productCode:'XP95'})]),day('2026-11-02',[product({productCode:'XP95',openingStockMilliunits:400000,receiptsMilliunits:0,netSalesMilliunits:50000,physicalClosingMilliunits:360000,varianceMilliunits:10000})])]).rows[0];
+    expect(periodStockDifference(r,true)).toEqual({book:370000,difference:-10000,rate:'0.59%'});
+    expect(r.measures.variance.value).toBe(11000);
+    expect(periodStockDifference(r,false)).toEqual({book:null,difference:null,rate:'0.59%'});
+    expect(periodStockDifference({...r,code:'HSD'},true).rate).toBe('0.15%');
+    expect(periodStockDifference({...r,code:'XP100'},true).rate).toBe('0.59%');
+    expect(periodStockDifference({...r,unit:'KG'},true).rate).toBe('Not configured');
+  });
+  it('puts finance summary and review on the first page while retaining values and rate in the PDF',async()=>{
+    const days=[day('2026-11-01',[product()]),day('2026-11-02',[product({openingStockMilliunits:421000})])];
+    const funds:ReportFinance={outletId:'test',from:days[0].businessDate,to:days[1].businessDate,expectedShifts:2,completedShifts:2,completeDays:2,days:[{businessDate:days[0].businessDate,expectedShifts:1,completedShifts:1,amounts:normal},{businessDate:days[1].businessDate,expectedShifts:1,completedShifts:1,amounts:abnormal}],amounts:Object.fromEntries(Object.keys(normal).map(k=>[k,normal[k as keyof FinanceAmounts]+abnormal[k as keyof FinanceAmounts]])) as FinanceAmounts};
+    const result=await pdfContent(await generateDsrPdf({...metadata,days,reportFormat:'CONSOLIDATED',finance:funds}));
+    for(const phrase of ['SALES REVENUE','FINANCE REVIEW REQUIRED:', 'Period stock difference and permissible loss reference','73,78,06,158.08','-73,70,69,772.04','XP95 0.59%','XP100 0.59%']) {
+      // Headers/notes may contain additional text within the same PDF text operation.
+      expect(result.has(phrase),phrase).toBe(true);
+    }
+    const first=result.pdf.getPage(0).node.Contents() as PDFArray;
+    const content=Array.from({length:first.size()},(_,i)=>result.pdf.context.lookup(first.get(i))).filter((x):x is PDFRawStream=>x instanceof PDFRawStream).map(x=>Buffer.from(decodePDFRawStream(x).decode()).toString('latin1')).join('');
+    for(const phrase of ['SALES REVENUE','FINANCE REVIEW REQUIRED:','Period stock difference and permissible loss reference'])expect(content).toContain(Buffer.from(phrase,'ascii').toString('hex').toUpperCase());
   });
 });
