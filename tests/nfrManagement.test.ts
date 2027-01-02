@@ -661,7 +661,8 @@ describe('Phase 4C-1 NFR / Vendor Lease & Rent Core Backend Suite', () => {
       expect(body.data.securityDepositPaise).toBe(10500000);
       expect(body.data.securityDepositStr).toBe('105000.00');
       expect(body.data.status).toBe('ACTIVE');
-      expect(body.data.isExpired).toBe(false);
+      // A fixed historical fixture must report expiry relative to the UTC date.
+      expect(body.data.isExpired).toBe("2026-12-31" < new Date().toISOString().slice(0, 10));
     });
 
     it('4.2 should reject lease when agreement document belongs to foreign outlet', async () => {

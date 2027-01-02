@@ -1,3 +1,4 @@
+import type { OpenBspSettings } from '../services/openBspService';
 import { Context, Next } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { COOKIE_NAME, requiredSubordinateScope, hasDivisionalPersonnelRole } from '../../shared/constants';
@@ -28,7 +29,7 @@ export async function hashToken(token: string): Promise<string> {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export interface EnvBindings {
+export interface EnvBindings extends OpenBspSettings {
   DB: D1Database;
   DOCUMENTS_BUCKET: R2Bucket;
   ALLOWED_ORIGINS?: string;
