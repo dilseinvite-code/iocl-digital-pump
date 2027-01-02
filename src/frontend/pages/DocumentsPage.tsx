@@ -2,7 +2,6 @@ import { outletTypeDisplay } from '../../shared/outletTypeDisplay';
 import { WorkspaceCommandContext } from '../components/common/WorkspaceCommandContext';
 import './adminModern.css';
 import { documentRecordSource, documentRecordGroup, assetInspectionCategory } from './documentRecordSources';
-import { WhatsAppAlertsPanel } from '../components/WhatsAppAlertsPanel';
 import { CocoDocumentationMastersPanel } from '../components/CocoDocumentationMastersPanel';
 import {DealerExcelLeaseSourcesPanel} from '../components/DealerExcelLeaseSourcesPanel';
 import type {DealerDraftRow} from '../../shared/dealerMasterDraft';
@@ -90,7 +89,7 @@ interface SectionWisePreview {
   }>;
 }
 
-type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS' | 'WHATSAPP_ALERTS' | 'FILES' | 'DEALER_MASTER';
+type ActiveTab = 'REGISTER' | 'ONE_PAGER' | 'DUE_DATES' | 'SECTION_WISE' | 'MASTERS' | 'FILES' | 'DEALER_MASTER';
 type ExpiryHorizon = 30 | 60 | 90;
 interface DealerComplianceReference {
   roCode:string;storageReady:boolean;draft:DealerExcelReportSource|null;
@@ -1097,7 +1096,7 @@ export const DocumentsPage: React.FC = () => {
           { id: 'SECTION_WISE', label: 'Reports & PDF', Icon: FileText },
           ...(canManageDealerMaster ? [{ id: 'DEALER_MASTER', label: 'Dealer Master (Admin)', Icon: Building2 }] as const : []),
         ] as const).map(({ id, label, Icon }) => {
-          const selected = activeTab === id || (id === 'SECTION_WISE' && activeTab === 'ONE_PAGER') || (id === 'REGISTER' && activeTab === 'MASTERS') || (id === 'DUE_DATES' && activeTab === 'WHATSAPP_ALERTS');
+          const selected = activeTab === id || (id === 'SECTION_WISE' && activeTab === 'ONE_PAGER') || (id === 'REGISTER' && activeTab === 'MASTERS');
           return <button key={id} type="button" aria-pressed={selected}
             onClick={() => setActiveTab(id)}
             className={'inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ' +
@@ -1882,11 +1881,9 @@ export const DocumentsPage: React.FC = () => {
       {/* ===================================================================== */}
       {/* TAB 3 — DUE DATES & PENDING ACTIONS                                   */}
       {/* ===================================================================== */}
-      {(activeTab === 'DUE_DATES' || activeTab === 'WHATSAPP_ALERTS') && <div className="flex flex-wrap gap-2">
-        <button type="button" aria-pressed={activeTab === 'DUE_DATES'} className={'rounded-lg border px-3 py-2 text-sm font-semibold cursor-pointer ' + (activeTab === 'DUE_DATES' ? 'bg-[#17365D] text-white border-[#17365D]' : 'bg-white text-[#334155] border-[#CBD5E1]')} onClick={() => setActiveTab('DUE_DATES')}>Due dates & actions</button>
-        <button type="button" aria-pressed={activeTab === 'WHATSAPP_ALERTS'} className={'rounded-lg border px-3 py-2 text-sm font-semibold flex items-center gap-2 cursor-pointer ' + (activeTab === 'WHATSAPP_ALERTS' ? 'bg-[#17365D] text-white border-[#17365D]' : 'bg-white text-[#334155] border-[#CBD5E1]')} onClick={() => setActiveTab('WHATSAPP_ALERTS')}><MessageCircle className="w-4 h-4" /> WhatsApp Alerts</button>
+      {activeTab === 'DUE_DATES' && canRead && <div className="flex justify-end">
+        <button type="button" className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 flex items-center gap-2" onClick={() => navigate('whatsapp-alerts')}><MessageCircle className="w-4 h-4" aria-hidden="true" />Open WhatsApp Alerts</button>
       </div>}
-      {activeTab === 'WHATSAPP_ALERTS' && canRead && <WhatsAppAlertsPanel />}
       {activeTab === 'DUE_DATES' && registerReady && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

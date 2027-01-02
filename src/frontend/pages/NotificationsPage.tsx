@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bell,
+  MessageCircle,
   CheckCircle2,
   ClipboardCopy,
   Clock,
@@ -336,6 +337,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasPermission(PERMISSIONS.DOCUMENTS_READ) && <button type="button" onClick={() => onNavigate('whatsapp-alerts')} className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 whitespace-nowrap"><MessageCircle className="h-4 w-4" aria-hidden="true" />WhatsApp Alerts</button>}
           <button
             type="button"
             disabled={snapshots.length === 0 || scanning}
