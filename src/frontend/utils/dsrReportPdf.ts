@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont, type RGB }
 import { financeMetrics, financeReportNote, permissibleLossRates, type ReportFinance } from '../../shared/reportFinance';
 import type { DailyFuelSummary } from '../../shared/types';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
-import { formatPaiseToMoney } from '../../shared/financialUtils';
+import { formatDsrMoney, financeReviewNote, needsFinanceReview, periodStockDifference } from './dsrPdfSummary';
 import { provisionalIndependentDsrRows } from './dailyReadingPresentation';
 import { formatMilliunits } from '../../shared/precision';
 import { dsrPeriodProducts, dsrProductColumns } from './dsrReport';
@@ -56,7 +56,7 @@ const statusTone=(s:string) => {
   if(s==='BLOCKED'||s==='REVIEW REQUIRED')return {fg:red,bg:redPale};
   return {fg:amber,bg:amberPale};
 };
-type TableRow={cells:string[];kind?:'total'|'subtotal'|'grand';varianceIndex?:number};
+type TableRow={cells:string[];kind?:'total'|'subtotal'|'grand';varianceIndex?:number;review?:boolean};
 type TableSpec={title:string;headers:string[];rows:TableRow[];weights:number[];heading:string;numeric?:number[];rowHeight?:number;empty?:string;reserveAfter?:number;afterGap?:number;tailRows?:number;keepTogether?:boolean};
 
 export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
@@ -152,14 +152,14 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
       const grand=row.kind==='grand';
       const isTotal=grand||row.kind==='total'||row.kind==='subtotal';
       const font=isTotal?bold:normal;
-      page.drawRectangle({x:M,y:y-rh,width:TW,height:rh,color:grand?navy:isTotal?pale:index%2?rgb(.975,.982,.99):white,borderColor:line,borderWidth:.35});
+      page.drawRectangle({x:M,y:y-rh,width:TW,height:rh,color:grand?navy:row.review?amberPale:isTotal?pale:index%2?rgb(.975,.982,.99):white,borderColor:line,borderWidth:.35});
       if(isTotal)page.drawLine({start:{x:M,y},end:{x:W-M,y},color:navy,thickness:.65});
       let x=M;
       row.cells.forEach((v,i)=>{
         const variance=row.varianceIndex===i;
         const text=variance?signedVariance(v):v;
         const fg=grand?white:variance&&text.startsWith('-')?red:variance&&text.startsWith('+')?green:
-          text==='Not recorded'||text==='Missing'?amber:ink;
+          text==='Not recorded'||text==='Missing'||text==='REVIEW'?amber:ink;
         if(variance&&(text.startsWith('-')||text.startsWith('+'))){
           page.drawRectangle({x:x+.6,y:y-rh+.5,width:widths[i]-1.2,height:rh-1,color:text.startsWith('-')?redPale:greenPale});
         }
@@ -206,17 +206,45 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     });
     y-=30;
   };
+  const financeSummary=(heading:string)=>{
+    if(!report.finance&&!report.financeUnavailable)return;
+    const f=report.finance;
+    if(!f){note('Finance data unavailable. Retrieve the report again.',heading,amber);return;}
+    const flagged=f.days.filter(d=>needsFinanceReview(d.amounts));
+    ensure(63,heading);
+    const gap=8,w=(TW-gap*2)/3;
+    const metrics=[['SALES REVENUE (INR)',f.amounts?.salesPaise],['TOTAL COLLECTIONS (INR)',f.amounts?.collectionPaise],['SALES LESS COLLECTIONS (INR)',f.amounts?.variancePaise]] as const;
+    metrics.forEach(([label,value],i)=>{
+      const x=M+i*(w+gap),warning=i===2&&flagged.length>0;
+      page.drawRectangle({x,y:y-39,width:w,height:39,color:warning?amberPale:pale,borderColor:line,borderWidth:.55});
+      draw(label,x+9,y-12,8,bold,muted,w-18);
+      draw(formatDsrMoney(value),x+9,y-29,13,bold,warning?amber:navy,w-18);
+    });
+    y-=47;
+    note('Collections (INR): '+financeMetrics.slice(1,7).map(([key,label])=>label+' '+formatDsrMoney(f.amounts?.[key])).join(' | '),heading);
+    note('Finance coverage: '+f.completedShifts+'/'+f.expectedShifts+' completed shifts | '+f.completeDays+'/'+f.days.length+' fully covered dates. Positive variance = shortage; negative = excess.',heading);
+    if(flagged.length)note('FINANCE REVIEW REQUIRED: '+flagged.length+' date(s) flagged. '+flagged.slice(0,3).map(d=>d.businessDate).join(', ')+(flagged.length>3?' and others':'')+'. See date-wise finance. Recorded figures retained.',heading,amber);
+  };
   if(consolidated){
     const model=consolidateDsr(report.days),heading='Consolidated period summary';
     start(heading);
     note('Business dates: '+model.totalDays+'  |  Complete: '+model.complete+'  |  Partial: '+model.partial+'  |  No entry: '+model.noEntry,heading);
     if(model.complete!==model.totalDays)note('INCOMPLETE PERIOD COVERAGE - amounts are recorded subtotals, not a full-period result. Missing dates/readings are never zero.',heading,amber);
+    financeSummary(heading);
     table({title:'01  Product-wise consolidated quantities',headers:periodProductHeaders,
       rows:model.rows.map(r=>({cells:periodProductCells(r),kind:r.isTotal?'total':undefined,varianceIndex:9})),
       weights:[1.4,.72,1.13,1.18,1.04,.85,1.05,.76,1.28,1.2],numeric:[2,3,4,5,6,8,9],rowHeight:14,afterGap:7,keepTogether:true,heading,
       empty:'No product quantities recorded for this period.'});
     note('Opening is stock on '+humanDate(first)+'; closing is physical stock on '+humanDate(last)+'. Missing boundary readings are not substituted. Use Detailed DSR for tank/nozzle evidence and daily sign-off.',heading);
     note('Sales days and [days] show fully covered dates out of selected dates. Totals include known product/date amounts only; receipts are completed recorded receipts; variance is the sum of recorded daily differences, not period stock loss. Units stay separate.',heading);
+    const stockRows=model.rows.filter(r=>!r.isTotal);
+    if(stockRows.length){
+      const fullPeriod=model.complete===model.totalDays&&report.days.every((d,i)=>i===0||Date.parse(d.businessDate+'T00:00:00Z')-Date.parse(report.days[i-1].businessDate+'T00:00:00Z')===86400000);
+      table({title:'Period stock difference and permissible loss reference',headers:['Product','Unit','Book closing','Physical closing','Stock gain (+)','Stock loss (-)','Permissible loss rate'],
+        rows:stockRows.map(r=>{const v=periodStockDifference(r,fullPeriod);return {cells:[r.code,r.unit,periodQuantity(v.book),periodQuantity(r.physical),v.difference===null?'Not recorded':periodQuantity(Math.max(v.difference,0),true),v.difference===null?'Not recorded':periodQuantity(Math.min(v.difference,0),true),v.rate]};}),
+        weights:[1.1,.7,1.3,1.3,1.2,1.2,1.2],numeric:[2,3,4,5],rowHeight:14,afterGap:5,keepTogether:true,heading});
+      note('Period book closing = first opening + recorded receipts - net sales; physical minus book is the observed gain/loss, not a verified loss adjustment. Shown only for complete periods; percentage reference only, litre allowance basis not specified.',heading);
+    }
     const dayHeaders=['Business date / range','Days','Operational DSR','Shift closure','Finance','Gross','Testing','Net sales','Receipts','Variance'];
     for(const unit of model.units){
       table({title:'02  Date-wise recorded quantities ('+unit.unit+')',headers:dayHeaders,
@@ -237,7 +265,7 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
       }
     }
     if(report.days.some(d=>d.cng))table({title:'CNG sales - separate KG statement',headers:['Business date','Shift','Supply mode','Status','Sales (kg)','Revenue (INR)'],
-      rows:report.days.flatMap(d=>d.shifts.filter(s=>s.cngOperations).map(s=>({cells:[d.businessDate,String(s.shiftNumber),s.cngOperations!.supplyMode,s.cngOperations!.status,s.cngOperations!.netSalesKgMilliunits===null?'Not recorded':formatMilliunits(s.cngOperations!.netSalesKgMilliunits),s.cngOperations!.revenuePaise===null?'Not recorded':formatPaiseToMoney(s.cngOperations!.revenuePaise)]}))),
+      rows:report.days.flatMap(d=>d.shifts.filter(s=>s.cngOperations).map(s=>({cells:[d.businessDate,String(s.shiftNumber),s.cngOperations!.supplyMode,s.cngOperations!.status,s.cngOperations!.netSalesKgMilliunits===null?'Not recorded':formatMilliunits(s.cngOperations!.netSalesKgMilliunits),s.cngOperations!.revenuePaise===null?'Not recorded':formatDsrMoney(s.cngOperations!.revenuePaise)]}))),
       weights:[1.35,.65,1.3,1.1,1.2,1.3],numeric:[4,5],heading:heading});
     const remarked=report.days.filter(d=>d.dayEntryStatus!=='NO_ENTRY'&&normalizeDsrRemark(report.operatorRemarks?.[d.businessDate]??''));
     if(remarked.length){ensure(35,heading);band('Operator remarks (export only)');for(const day of remarked)operatorRemarks(day,heading,true);}
@@ -246,6 +274,7 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     const complete=report.days.filter(d=>d.dayEntryStatus==='COMPLETE').length;
     const none=report.days.filter(d=>d.dayEntryStatus==='NO_ENTRY').length;
     note('Business dates: '+report.days.length+'  |  Complete: '+complete+'  |  Partial: '+(report.days.length-complete-none)+'  |  No entry: '+none,'Period overview');
+    financeSummary('Period overview');
     table({title:'Product-wise net sales (recorded dates only)',headers:['Product','Unit','Recorded days','Complete days','Recorded net sales','Coverage'],
       rows:dsrPeriodProducts(report.days).map(p=>({cells:[p.productCode+' - '+p.productName,p.unit,p.recordedDays+'/'+p.totalDays,p.completeDays+'/'+p.totalDays,
         p.recordedNetMilliunits===null?'Not recorded':formatMilliunits(p.recordedNetMilliunits),p.fullyRecorded?'Complete':'Incomplete subtotal']})),
@@ -261,6 +290,7 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     activeDay=day;
     start(heading+' | Operational summary');
     statusCards(day,heading);
+    if(report.days.length===1)financeSummary(heading);
     if(day.dayEntryStatus==='NO_ENTRY'){note('No shift or DSR entry recorded for this business date. No figures are inferred.',heading);continue;}
     const c=day.completion;
     const count=(a:unknown,b:unknown)=>Number.isInteger(a)&&Number.isInteger(b)?a+'/'+b:'Not available';
@@ -280,7 +310,7 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
     note('Variance = physical closing minus book closing. Positive (+) is stock excess; negative (-) is stock shortage. These are observed differences, not confirmed financial gains or losses.',heading);
     note('Not recorded means a required reading is missing, not zero. Receipts may use invoiced quantities where measured receipt is unavailable. Totals never combine unlike units.',heading);
     if([day].some(d=>d.cng))table({title:'CNG sales - separate KG statement',headers:['Business date','Shift','Supply mode','Status','Sales (kg)','Revenue (INR)'],
-      rows:[day].flatMap(d=>d.shifts.filter(s=>s.cngOperations).map(s=>({cells:[d.businessDate,String(s.shiftNumber),s.cngOperations!.supplyMode,s.cngOperations!.status,s.cngOperations!.netSalesKgMilliunits===null?'Not recorded':formatMilliunits(s.cngOperations!.netSalesKgMilliunits),s.cngOperations!.revenuePaise===null?'Not recorded':formatPaiseToMoney(s.cngOperations!.revenuePaise)]}))),
+      rows:[day].flatMap(d=>d.shifts.filter(s=>s.cngOperations).map(s=>({cells:[d.businessDate,String(s.shiftNumber),s.cngOperations!.supplyMode,s.cngOperations!.status,s.cngOperations!.netSalesKgMilliunits===null?'Not recorded':formatMilliunits(s.cngOperations!.netSalesKgMilliunits),s.cngOperations!.revenuePaise===null?'Not recorded':formatDsrMoney(s.cngOperations!.revenuePaise)]}))),
       weights:[1.35,.65,1.3,1.1,1.2,1.3],numeric:[4,5],heading:heading});
     operatorRemarks(day,heading);
     for(const p of day.byProduct)if(p.missingFields.length)note(p.productCode+': '+p.missingFields.join('; '),heading,amber);
@@ -329,12 +359,12 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
   if(report.days.some(d=>d.independentIncoming)){
     activeDay=undefined;
     const heading='Independent incoming fuel | Separate ledger';
-    start(heading);
+    if(consolidated)ensure(106,heading);else start(heading);
     note('Reviewed receipt-date allocations may include historical invoice basis. Reviewed quantities may already appear in provisional main DSR rows. Dates marked daily stock calculated are reconciled. Do not count twice.',heading,amber);
-    table({title:'Reviewed independent incoming evidence',headers:['Actual receipt date','Product','Reviewed incoming (L)'],rows:report.days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>({cells:[d.businessDate,p.productName,savedQuantity(p.quantityMilliunits)]})):[{cells:[d.businessDate,'No reviewed independent entries','0.000']}]):[{cells:[d.businessDate,'Evidence unavailable','Not recorded']}]),weights:[1.2,2,1.3],numeric:[2],heading});
+    table({title:'Reviewed independent incoming evidence',headers:['Actual receipt date','Product','Reviewed incoming (L)'],rows:report.days.flatMap(d=>d.independentIncoming?.status==='AVAILABLE'?(d.independentIncoming.byProduct.length?d.independentIncoming.byProduct.map(p=>({cells:[d.businessDate,p.productName,savedQuantity(p.quantityMilliunits)]})):[{cells:[d.businessDate,'No reviewed independent entries','0.000']}]):[{cells:[d.businessDate,'Evidence unavailable','Not recorded']}]),weights:[1.2,2,1.3],numeric:[2],rowHeight:consolidated?13:16,heading});
   }
   const calculatedDates=report.days.flatMap(d=>d.dailyStockReconciliation?.status==='CALCULATED'?[d.businessDate+' ('+d.dailyStockReconciliation.basis.replaceAll('_',' ').toLowerCase()+')']:[]);
-  if(calculatedDates.length){activeDay=undefined;const heading='Daily stock calculated from verified daily evidence';start(heading);note('Already included in main DSR totals. Saved historical shift reconciliations are unchanged. Dates: '+calculatedDates.join(', '),heading);}
+  if(calculatedDates.length){activeDay=undefined;const heading='Daily stock calculated from verified daily evidence';const evidence='Already included in main DSR totals. Saved historical shift reconciliations are unchanged. Dates: '+calculatedDates.join(', ');if(consolidated){ensure(23+wrap(evidence,normal,8.3,TW-8).length*12,heading);band(heading);}else start(heading);note(evidence,heading);}
   const provisionalRows=provisionalIndependentDsrRows(report.days);
   if(provisionalRows.length){
     activeDay=undefined;
@@ -346,15 +376,14 @@ export async function generateDsrPdf(report: DsrExport): Promise<Uint8Array> {
   if(report.finance || report.financeUnavailable){
     activeDay=undefined;
     const heading='Financial reconciliation | Recorded collections';
-    start(heading);
-    if(!report.finance) note('Finance data unavailable. Retrieve the report again.',heading,amber);
-    else {
+    if(report.finance) {
+      if(consolidated)ensure(100,heading);else start(heading);
       const f=report.finance;
-      const money=(v:number|undefined)=>v===undefined?'Not recorded':formatPaiseToMoney(v);
+      const money=formatDsrMoney;
       note(f.completedShifts+'/'+f.expectedShifts+' completed shifts | '+f.completeDays+'/'+f.days.length+' fully covered dates',heading);
       note(financeReportNote,heading);
-      table({title:'Period finance (INR)',headers:['Metric','Recorded amount'],weights:[2,1],numeric:[1],heading,rows:financeMetrics.map(([key,label])=>({cells:[label,money(f.amounts?.[key])]}))});
-      if(f.days.length>1) table({title:'Date-wise finance (INR)',headers:['Date','Shifts',...financeMetrics.map(([,label])=>label)],weights:[1.1,.65,...financeMetrics.map(()=>1)],numeric:financeMetrics.map((_,i)=>i+2),heading,rows:f.days.map(d=>({cells:[d.businessDate,d.completedShifts+'/'+d.expectedShifts,...financeMetrics.map(([key])=>money(d.amounts?.[key]))]}))});
+      note(financeReviewNote,heading);
+      table({title:'Date-wise finance (INR)',headers:['Date','Shifts',...financeMetrics.map(([,label])=>label),'Review'],weights:[1.15,.6,...financeMetrics.map(([key])=>key==='variancePaise'||key==='collectionPaise'?1.25:1),.65],numeric:financeMetrics.map((_,i)=>i+2),rowHeight:13,afterGap:7,heading,rows:f.days.map(d=>({review:needsFinanceReview(d.amounts),cells:[d.businessDate,d.completedShifts+'/'+d.expectedShifts,...financeMetrics.map(([key])=>money(d.amounts?.[key])),needsFinanceReview(d.amounts)?'REVIEW':'-']}))});
     }
   }
   const pages=pdf.getPages();
