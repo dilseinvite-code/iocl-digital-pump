@@ -486,7 +486,7 @@ function RetrievedReport({
           {/* Report reference rates are not a stock adjustment or a regulatory determination. */}
           <section className="rounded-xl border border-slate-200 bg-white p-4" aria-label="Permissible stock loss">
             <h2 className="text-sm font-bold text-[#17365D]">Permissible stock loss</h2>
-            <div className="mt-2 flex flex-wrap gap-4 text-sm"><strong>HSD: {permissibleLossRates.HSD}</strong><strong>MS: {permissibleLossRates.MS}</strong></div>
+            <div className="mt-2 flex flex-wrap gap-4 text-sm">{Object.entries(permissibleLossRates).map(([product,rate])=><strong key={product}>{product}: {rate}</strong>)}</div>
             <p className="mt-2 text-xs text-slate-600">{permissibleLossBasisNote}</p>
           </section>
           {canReadFinance&&<ReportFinanceSection finance={finance} unavailable={financeUnavailable}/>}

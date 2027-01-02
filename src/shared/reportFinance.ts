@@ -23,6 +23,6 @@ export interface ReportFinance {
   amounts: FinanceAmounts | null;
 }
 export const financeReportNote = 'Completed saved reconciliations only. Missing or pending shifts are excluded, not zero. Direct bank drop is a collection method, not total bank deposits. Positive sales less collections = shortage; negative = excess.';
-export const permissibleLossRates = { HSD: '0.15%', MS: '0.59%' } as const;
-export const permissibleLossBasisNote = 'Reference rates only; no other product rate or loss calculation basis has been specified.';
-export const permissibleLossNote = 'Permissible loss rates (configured): HSD '+permissibleLossRates.HSD+'; MS '+permissibleLossRates.MS+'. '+permissibleLossBasisNote;
+export const permissibleLossRates = { HSD: '0.15%', MS: '0.59%', XP95: '0.59%', XP100: '0.59%' } as const;
+export const permissibleLossBasisNote = 'Reference rates only; loss calculation basis has not been specified.';
+export const permissibleLossNote = 'Permissible loss rates (configured): '+Object.entries(permissibleLossRates).map(([product,rate])=>product+' '+rate).join('; ')+'. '+permissibleLossBasisNote;
