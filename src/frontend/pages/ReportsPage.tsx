@@ -24,6 +24,7 @@ import type { WorkbenchPage } from '../utils/shiftWorkbench';
 import { PERMISSIONS } from '../../shared/constants';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { getLocalDateInputValue, getLocalMonthInputValue } from '../../shared/utils/dateUtils';
+import { ReportFinanceSection } from '../components/ReportFinanceSection';
 import './financialReportsModern.css';
 import './outletPerformanceCommandCentre.css';
 
@@ -68,20 +69,10 @@ function formatShortDate(iso: string): string {
   }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
-function formatRupeesFromPaise(paise: number): string {
-  const safe = Number.isFinite(paise) ? paise : 0;
-  return (
-    '₹' +
-    (safe / 100).toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-  );
-}
-
 export const ReportsPage: React.FC = () => {
   const { hasPermission } = useAuth();
   const { navigate } = useShiftWorkbench();
+  const canReadFinance = hasPermission(PERMISSIONS.FINANCIAL_RECONCILIATION_READ);
   const canGeneratePdf = hasPermission(PERMISSIONS.REPORTS_GENERATE);
 
   const {
@@ -374,14 +365,8 @@ export const ReportsPage: React.FC = () => {
               verifiedReport.fuelSummary.totalShiftsCount === 1
                 ? 'Closed shift'
                 : 'Closed shifts',
-            rows: [
-              {
-                label: 'Reconciled sales revenue',
-                value: formatRupeesFromPaise(verifiedReport.fuelSummary.totalSalesPaise),
-                strong: true,
-              },
-            ],
-            note: 'From saved shift reconciliations.',
+            rows: [],
+            note: 'Count of saved closed shifts.',
             actionLabel: 'Open Collections & Finance',
             actionPage: 'financials' as WorkbenchPage,
           },
@@ -778,6 +763,7 @@ export const ReportsPage: React.FC = () => {
         </div>
       )}
 
+      {verifiedReport && verifiedReport.cutoffDate && canReadFinance && <ReportFinanceSection finance={verifiedReport.finance} unavailable={verifiedReport.financeUnavailable}/>}
       {/* Monthly Overview 2x2 Grid */}
       <section aria-label="Outlet performance overview" aria-busy={loading}>
         {reportSections.length > 0 ? (

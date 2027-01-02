@@ -2716,8 +2716,10 @@ export interface MonthlyOperationsReport {
   };
   fuelSummary: {
     totalShiftsCount: number;
-    totalSalesPaise: number;
+    totalSalesPaise: number | null;
   };
+  finance?: import('./reportFinance').ReportFinance;
+  financeUnavailable?: boolean;
   breakdownSummary: {
     totalTickets: number;
     openTickets: number;
