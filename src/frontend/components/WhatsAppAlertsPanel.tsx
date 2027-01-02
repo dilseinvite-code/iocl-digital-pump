@@ -11,7 +11,7 @@ import {
   ALERT_LABELS, COMPLIANCE_ACTIONS, OPERATIONS_ACTIONS, OPERATIONS_KINDS, OPERATIONS_LABELS,
   alertAudience, buildOperationalAlertPreview, buildWhatsAppPreview, complianceDeadlineStats,
   compliancePriority, emptyAlertCounts, emptyOperationsCounts, formatDueTiming,
-  formatExpandedWhatsAppDraft, operationsPriority, previousBusinessDate, todayInIST,
+  formatExpandedWhatsAppDraft, isWhatsAppBusinessDate, operationsPriority, previousBusinessDate, todayInIST,
   type AlertKind, type AlertPriority, type OperationsCounts,
 } from '../../shared/whatsappAlertPreview';
 
@@ -48,7 +48,9 @@ export function WhatsAppAlertsPanel() {
   const [copied, setCopied] = useState(false);
   const requestId = useRef(0);
   const reportDate = todayInIST();
-  const businessDate = previousBusinessDate(reportDate);
+  const yesterday = previousBusinessDate(reportDate);
+  const [businessDate, setBusinessDate] = useState(() => previousBusinessDate(todayInIST()));
+  const validBusinessDate = isWhatsAppBusinessDate(businessDate, reportDate);
   const canSummarise = Boolean(userCtx && (userCtx.isGlobalAdmin || (userCtx.primaryScope !== 'OUTLET' && userCtx.roles.some(role => OFFICER_ROLES.includes(role)))));
   const summary = canSummarise && mode === 'summary';
   const canRead = Boolean(userCtx && hasPermission(PERMISSIONS.DOCUMENTS_READ));
@@ -60,14 +62,15 @@ export function WhatsAppAlertsPanel() {
   const maxPage = Math.max(0, Math.ceil(outlets.length / BATCH_SIZE) - 1);
   const currentPage = Math.min(page, maxPage);
   const selection = summary ? outlets.slice(currentPage * BATCH_SIZE, (currentPage + 1) * BATCH_SIZE) : outlets.filter(o => o.id === activeOutletId);
-  const key = JSON.stringify([userCtx?.user.id, userCtx?.roles, userCtx?.permissions, userCtx?.scopes, reportDate, summary, operationsEnabled, canReadFinance, selection.map(o => o.id), outlets.map(o => o.id)]);
+  const key = JSON.stringify([userCtx?.user.id, userCtx?.roles, userCtx?.permissions, userCtx?.scopes, reportDate, businessDate, summary, operationsEnabled, canReadFinance, selection.map(o => o.id), outlets.map(o => o.id)]);
   const state = preview?.key === key ? preview : null;
   const invalidate = () => { requestId.current++; setPreview(null); setCopied(false); };
-  // A scope switch or navigation cancels the remaining preview pipeline.
+  const chooseDate = (date: string) => { invalidate(); setBusinessDate(date); };
+  // A scope or date switch or navigation cancels the remaining preview pipeline.
   useEffect(() => () => { requestId.current++; }, [key]);
 
   async function generate() {
-    if (!canRead || loading || outletLoadError || !selection.length) return;
+    if (!canRead || loading || outletLoadError || !selection.length || (operationsEnabled && !validBusinessDate)) return;
     const id = ++requestId.current;
     setPreview({ key, busy: true, results: [] });
     const results: Result[] = [];
@@ -125,7 +128,7 @@ export function WhatsAppAlertsPanel() {
       </div>
       <div className={card + ' space-y-3'}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Preview scope · {reportDate} IST</div>
+          <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Preview scope · Compliance as of {reportDate} IST</div>
             <p className="mt-1 text-sm font-semibold text-[#17365D]">{summary ? audience + ' · assigned active outlets' : selection[0] ? selection[0].roCode + ' · ' + selection[0].name : 'No active outlet selected'}</p>
             {summary && <p className="mt-1 text-xs text-slate-500">Batch {currentPage + 1} of {maxPage + 1} · {selection.length} of {outlets.length} authorised outlets in this preview</p>}
           </div>
@@ -134,7 +137,7 @@ export function WhatsAppAlertsPanel() {
               <option value="outlet">Selected outlet</option><option value="summary">Assigned outlets (batch)</option>
             </select>}
             {summary && <><button type="button" disabled={currentPage === 0} onClick={() => { invalidate(); setPage(currentPage - 1); }} className="rounded-lg border p-2 text-xs disabled:opacity-40">Previous</button><button type="button" disabled={currentPage >= maxPage} onClick={() => { invalidate(); setPage(currentPage + 1); }} className="rounded-lg border p-2 text-xs disabled:opacity-40">Next</button></>}
-            <button type="button" disabled={loading || !!outletLoadError || !selection.length || !!state?.busy} onClick={generate} className="inline-flex items-center gap-2 rounded-lg bg-[#17365D] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><RefreshCw className={'h-4 w-4 ' + (state?.busy ? 'animate-spin' : '')}/>{state?.busy ? 'Generating…' : 'Generate preview'}</button>
+            <button type="button" disabled={loading || !!outletLoadError || !selection.length || (operationsEnabled && !validBusinessDate) || !!state?.busy} onClick={generate} className="inline-flex items-center gap-2 rounded-lg bg-[#17365D] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><RefreshCw className={'h-4 w-4 ' + (state?.busy ? 'animate-spin' : '')}/>{state?.busy ? 'Generating…' : 'Generate preview'}</button>
           </div>
         </div>
         {!summary && <label className="block max-w-lg text-sm font-semibold text-[#17365D]">
@@ -147,9 +150,20 @@ export function WhatsAppAlertsPanel() {
         <div className="border-t border-slate-100 pt-3 text-sm">
           <label className="flex flex-wrap items-center gap-2 font-medium text-[#17365D]">
             <input type="checkbox" checked={operationsEnabled} disabled={!canReadOperations} onChange={e => { invalidate(); setIncludeOperations(e.target.checked); }} />
-            Include previous business day DSR, shift and stock exceptions ({businessDate})
+            Include DSR, shift and stock exceptions
           </label>
-          <p className="mt-1 text-xs text-slate-500">{!canReadOperations ? 'Operational read permission required.' : canReadFinance ? 'Includes recorded financial reconciliation status; no amounts.' : 'Finance details excluded by your permissions.'} Yesterday is used to avoid treating a current in-progress day as late.</p>
+          <p className="mt-1 text-xs text-slate-500">{!canReadOperations ? 'Operational read permission required.' : canReadFinance ? 'Includes recorded financial reconciliation status; no amounts.' : 'Finance details excluded by your permissions.'}</p>
+          {operationsEnabled && <div className="mt-3 space-y-2">
+            <label htmlFor="whatsapp-business-date" className="block text-sm font-semibold text-[#17365D]">Operational business date (IST)</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                <button type="button" aria-pressed={businessDate === yesterday} onClick={() => chooseDate(yesterday)} className={'rounded-md px-3 py-2 text-sm font-semibold ' + (businessDate === yesterday ? 'bg-white text-[#17365D] shadow-sm' : 'text-slate-600')}>Yesterday</button>
+                <button type="button" aria-pressed={businessDate === reportDate} onClick={() => chooseDate(reportDate)} className={'rounded-md px-3 py-2 text-sm font-semibold ' + (businessDate === reportDate ? 'bg-white text-[#17365D] shadow-sm' : 'text-slate-600')}>Today</button>
+              </div>
+              <input id="whatsapp-business-date" type="date" value={businessDate} max={reportDate} aria-invalid={!validBusinessDate} onChange={e => chooseDate(e.target.value)} className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#17365D]" />
+            </div>
+            {!validBusinessDate ? <p role="alert" className="text-xs text-rose-700">Select a valid date up to today (IST).</p> : businessDate === reportDate ? <p className="text-xs text-amber-800">Today's operations are provisional. Pending work is not necessarily late.</p> : <p className="text-xs text-slate-500">Saved operational records for {businessDate}. Compliance remains as of today; it is not a historical snapshot.</p>}
+          </div>}
         </div>
       </div>
       {userCtx?.isGlobalAdmin && userCtx.isGlobalScope && !summary && !loading && !outletLoadError && selection[0] && <OpenBspPilotPanel key={userCtx.user.id + ':' + selection[0].id} outletId={selection[0].id} />}
@@ -174,7 +188,7 @@ export function WhatsAppAlertsPanel() {
         </div>}
         {operationsEnabled && opsLoaded.length > 0 && <div className={card + ' space-y-3'}>
           <h3 className="font-bold text-[#17365D]">Daily Operations · {businessDate}</h3>
-          <p className="text-xs text-slate-500">Recorded exceptions only. No-entry days may be scheduled non-operating days; no missing financial evidence is treated as zero. {urgentOps} urgent exception types in the loaded scope.</p>
+          <p className="text-xs text-slate-500">{businessDate === reportDate ? 'Today’s progress is provisional; pending work is not necessarily late. ' : ''}Recorded exceptions only. No-entry days may be scheduled non-operating days; no missing financial evidence is treated as zero. {urgentOps} urgent exception types in the loaded scope.</p>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
             {opsKinds.map(k => <div key={k} className={metricCard}><div className="text-xs font-medium text-slate-500">{OPERATIONS_LABELS[k]}</div><div className={'mt-1 text-xl font-bold ' + (operationsPriority(k)==='Urgent' && operations[k] ? 'text-rose-700' : 'text-[#17365D]')}>{operations[k]}</div></div>)}
           </div>

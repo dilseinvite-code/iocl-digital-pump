@@ -12,7 +12,7 @@ async function main() {
   const browser=await chromium.launch({headless:true,...(process.env.QA_CHROMIUM_EXECUTABLE?{executablePath:process.env.QA_CHROMIUM_EXECUTABLE}:{})});
   try {
     const page=await browser.newPage({viewport:{width:390,height:844}});
-    const requests=[], errors=[], blocked=[];
+    const requests=[], errors=[], blocked=[], operationalDates=[];
     let auth=admin;
     page.on('pageerror',e=>errors.push(String(e)));
     await page.route('**/*',async route=>{
@@ -25,6 +25,11 @@ async function main() {
       if(url.pathname==='/api/v1/outlets')return route.fulfill({json:ok(outlets)});
       if(url.pathname==='/api/v1/outlet-shift-modes')return route.fulfill({json:ok({settings:{},defaultMode:'ADVANCE_SHIFTS'})});
       if(url.pathname.endsWith('/whatsapp-pilot'))return route.fulfill({json:ok({enabled:false})});
+      if(url.pathname.endsWith('/fuel/daily-summary')){
+        const outletId=url.pathname.split('/')[4], businessDate=url.searchParams.get('businessDate');
+        operationalDates.push(businessDate);
+        return route.fulfill({json:ok({outletId,businessDate,status:'NOT_STARTED',operationalDsrStatus:'NOT_STARTED',financialReconciliationStatus:'NOT_STARTED',shiftsCount:0,shifts:[]})});
+      }
       if(url.pathname==='/api/v1/documents/compliance/register'){
         const outletId=url.searchParams.get('outletId'),reportDate=url.searchParams.get('reportDate');
         return route.fulfill({json:ok({outlet:{id:outletId},reportDate,items:[{outletId,categoryCode:'PESO_LICENCE',categoryName:'Fixture licence',complianceStatus:'VALID',documentValidityStatus:'EXPIRED',statusYesNo:'YES',validityDueDate:'2000-01-01',paymentStatus:'NOT_APPLICABLE',hasDiscrepancy:false,linkedModuleData:null}]})});
@@ -40,7 +45,28 @@ async function main() {
     await page.getByText('Disabled: pilot outlet, approved template, consent and server credentials must be configured.').waitFor();
     assert(requests.includes('/api/v1/outlets/pilot-a/whatsapp-pilot'));
     assert.equal(await page.getByRole('button',{name:'Send approved reminder'}).count(),0);
-    await page.getByRole('checkbox',{name:/Include previous business day/}).uncheck();
+    const businessDate=page.getByLabel('Operational business date (IST)');
+    const today=await businessDate.getAttribute('max');
+    const yesterday=new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
+    assert.equal(await businessDate.inputValue(), yesterday);
+    await page.getByRole('button',{name:'Today',exact:true}).click();
+    assert.equal(await businessDate.inputValue(),today);
+    await page.getByRole('button',{name:'Generate preview'}).click();
+    await page.getByRole('heading',{name:'Daily Operations · '+today}).waitFor();
+    assert(operationalDates.includes(today));
+    await page.getByRole('button',{name:'Copy Draft'}).waitFor();
+    const custom=new Date(Date.parse(today)-28*86400000).toISOString().slice(0,10);
+    await businessDate.fill(custom);
+    assert.equal(await page.getByRole('button',{name:'Copy Draft'}).count(),0);
+    await page.getByRole('button',{name:'Generate preview'}).click();
+    await page.getByRole('heading',{name:'Daily Operations · '+custom}).waitFor();
+    assert(operationalDates.includes(custom));
+    const future=new Date(Date.parse(today)+86400000).toISOString().slice(0,10);
+    await businessDate.fill(future);
+    assert(await page.getByRole('button',{name:'Generate preview'}).isDisabled());
+    await page.getByRole('button',{name:'Yesterday',exact:true}).click();
+    assert.equal(await businessDate.inputValue(),yesterday);
+    await page.getByRole('checkbox',{name:/Include DSR, shift and stock exceptions/}).uncheck();
     await page.getByRole('button',{name:'Generate preview'}).click();
     await page.getByText('Fixture licence · Expired document / validity').waitFor();
     await page.getByRole('button',{name:'Copy Draft'}).waitFor();

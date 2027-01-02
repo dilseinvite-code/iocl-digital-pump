@@ -101,6 +101,11 @@ export function previousBusinessDate(reportDate: string): string {
   return new Date(Date.parse(reportDate) - 86_400_000).toISOString().slice(0, 10);
 }
 
+/** A preview is a read of saved actuals, never a future-date forecast. */
+export function isWhatsAppBusinessDate(value: string, today: string): boolean {
+  return Boolean(validDate(value) && validDate(today) && value <= today);
+}
+
 export function daysFromReportDate(dueDate: string | null, reportDate: string): number | null {
   return validDate(dueDate) && validDate(reportDate) ? (Date.parse(dueDate!) - Date.parse(reportDate)) / 86_400_000 : null;
 }
@@ -261,6 +266,7 @@ export function formatExpandedWhatsAppDraft(input: {
   if (!(['expired','expiring','paymentOverdue','paymentPending','approvalPending','actionRequired'] as const).some(k => counts[k] > 0)) lines.push('No matching actionable compliance reminders.');
   if (operations) {
     lines.push('', 'DAILY OPERATIONS — ' + businessDate);
+    if (businessDate === reportDate) lines.push('Current business day: recorded progress is provisional; pending items are not necessarily late.');
     const opLines = OPERATIONS_KINDS.filter(k => k !== 'financeUnknown' && operations[k] > 0).map(k => OPERATIONS_LABELS[k] + ': ' + operations[k]);
     lines.push(...(opLines.length ? opLines : ['No matching recorded operational alerts.']));
     if (operations.noEntry) lines.push('No recorded shift does not establish a missed deadline; check operational schedule.');

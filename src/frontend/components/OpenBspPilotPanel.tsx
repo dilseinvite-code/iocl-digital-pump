@@ -30,7 +30,7 @@ export function OpenBspPilotPanel({ outletId }: { outletId:string }) {
   }
   return <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h3 className="font-semibold text-[#17365D]">OpenBSP · WhatsApp pilot (admin)</h3><p className="text-xs text-slate-600">One manual reminder per outlet per IST day. No automatic sending.</p></div>
+      <div><h3 className="font-semibold text-[#17365D]">OpenBSP · WhatsApp pilot (admin)</h3><p className="text-xs text-slate-600">One manual reminder per outlet per IST day, for the previous business date. Custom date selection is preview-only. No automatic sending.</p></div>
       <button type="button" disabled={busy} onClick={refresh} className="rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50">{busy?'Please wait…':'Check pilot & preview'}</button>
     </div>
     {status && !status.enabled && <p className="text-sm text-amber-800">Disabled: pilot outlet, approved template, consent and server credentials must be configured.</p>}
