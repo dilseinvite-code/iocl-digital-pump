@@ -3,6 +3,7 @@ import { MessageCircle, ShieldCheck, RefreshCw, Copy, Check } from 'lucide-react
 import { useAuth } from '../context/AuthContext';
 import { useActiveOutlet } from '../context/ActiveOutletContext';
 import { apiFetch } from '../services/api';
+import { OpenBspPilotPanel } from './OpenBspPilotPanel';
 import { PERMISSIONS } from '../../shared/constants';
 import type { CocoComplianceMergedItem } from '../../shared/cocoComplianceUtils';
 import type { DailyFuelSummary } from '../../shared/types';
@@ -115,11 +116,12 @@ export function WhatsAppAlertsPanel() {
           <div className="rounded-lg bg-[#EFF6FF] p-2.5 text-[#17365D] shrink-0"><MessageCircle className="h-5 w-5" /></div>
           <div><h2 className="text-lg font-semibold text-[#17365D]">WhatsApp Alerts</h2><p className="mt-0.5 text-sm text-slate-600">Actionable compliance and operational exception briefs for your authorised hierarchy.</p></div>
         </div>
-        <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900">Draft only · Not connected</span>
+        <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900">Preview & pilot</span>
       </div>
       <div className="flex gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-[#17365D]">
-        <ShieldCheck className="h-5 w-5 shrink-0" /><p>No messages are sent or records changed. Drafts contain controlled labels, dates and counts only; custom notes, personal data and financial amounts remain in the portal.</p>
+        <ShieldCheck className="h-5 w-5 shrink-0" /><p>Generating a preview does not send messages or change records. Drafts contain controlled labels, dates and counts only; custom notes, personal data and financial amounts remain in the portal.</p>
       </div>
+      {userCtx?.isGlobalAdmin && userCtx.isGlobalScope && !summary && !loading && !outletLoadError && selection[0] && <OpenBspPilotPanel key={userCtx.user.id + ':' + selection[0].id} outletId={selection[0].id} />}
       <div className={card + ' space-y-3'}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Preview scope · {reportDate} IST</div>
