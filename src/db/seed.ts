@@ -267,7 +267,7 @@ export async function seedDatabase(db: AppDatabase) {
   };
   const payrollGrantCodes: Record<string,string[]> = {
     'role-so':['read','rates.manage','rates.approve','state.approve','payment.record'],
-    'role-do':['read'],'role-bm':['read'],'role-fo':['read','field.review'],
+    'role-do':['read'],'role-bm':['read','business.review'],'role-fo':['read','field.review'],
     'role-divisional-head':['read','head.approve'],'role-divisional-manager':['read','division.review'],
     'role-csp':['read','prepare','csp.verify','payment.record'],'role-csp-manager':['read','prepare'],
   };

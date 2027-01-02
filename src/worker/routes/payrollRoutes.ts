@@ -2,9 +2,10 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { getDb } from '../../db';
 import { AppContext, EnvBindings, requireAuth } from '../middleware/auth';
+import { parseMilliunits } from '../../shared/precision';
 import { OutletRepository } from '../repositories/outletRepository';
 import { ScopeService } from '../services/scopeService';
-import { PAYROLL_SKILLS, PAYROLL_APPROVALS, PAYROLL_STAGE_LABELS, PayrollStage, isRealDate, monthBounds, istToday, providerIncentivePaise, payrollPaymentStatus } from '../../shared/payroll';
+import { PAYROLL_SKILLS, PAYROLL_APPROVALS, PAYROLL_STAGE_LABELS, PayrollStage, isRealDate, monthBounds, istToday, providerIncentivePaise, payrollPaymentStatus, SPLIT_CLAIM_KINDS, isSplitClaim, payrollApproval, payrollStageLabel } from '../../shared/payroll';
 
 export const payrollRoutes=new Hono<{Bindings:EnvBindings}>();
 payrollRoutes.use('/payroll/*',requireAuth as any);
@@ -42,19 +43,21 @@ const handle=(fn:(c:AppContext)=>Promise<unknown>)=>async(c:AppContext)=>{
 };
 const base='/payroll/outlets/:outletId';
 const readRecord=async(c:AppContext,o:any,recordId:string)=>{
- const record=await one(c,'SELECT * FROM payroll_records WHERE id=? AND outlet_id=?',recordId,o.id);
+ const record=await one(c,'SELECT * FROM payroll_records WHERE id=? AND outlet_id=?',recordId,o.id)||await one(c,'SELECT * FROM payroll_provider_claims WHERE id=? AND outlet_id=?',recordId,o.id);
  if(!record)fail(404,'Payroll record not found.');return record;
 };
 const prepareActor=(c:AppContext)=>{action(c,'payroll.prepare');const roles=c.var.user.roles as string[];return roles.includes('CSP_MANAGER')?'CSP_MANAGER':roles.includes('CSP')?'CSP':fail(403,'Only assigned service provider personnel may prepare payroll.');};
-const summaryRow=(r:any)=>({...r,basis:JSON.parse(r.basis_json),paymentStatus:payrollPaymentStatus(r.paid_paise||0,r.net_paise),pendingWith:PAYROLL_STAGE_LABELS[r.stage as PayrollStage],pendingDays:Math.max(0,Math.floor((Date.now()-Date.parse(r.stage_since))/86400000)),outstandingPaise:Math.max(0,r.net_paise-(r.paid_paise||0))});
-const selectSummary='SELECT r.*, COALESCE((SELECT SUM(p.amount_paise) FROM payroll_payments p WHERE p.record_id=r.id),0) paid_paise FROM payroll_records r';
-const listRecords=async(c:AppContext,o:any,month:string)=>{validMonth(month);return (await all(c,selectSummary+' WHERE r.outlet_id=? AND r.month=? ORDER BY r.kind,r.subject_name',o.id,month)).map(summaryRow);};
+const summaryRow=(r:any)=>({...r,basis:JSON.parse(r.basis_json),paymentStatus:payrollPaymentStatus(r.paid_paise||0,r.net_paise),pendingWith:payrollStageLabel(r.kind,r.stage),pendingDays:Math.max(0,Math.floor((Date.now()-Date.parse(r.stage_since))/86400000)),outstandingPaise:Math.max(0,r.net_paise-(r.paid_paise||0))});
+const tables=(kind:string)=>isSplitClaim(kind)?{records:'payroll_provider_claims',events:'payroll_provider_claim_events',payments:'payroll_provider_claim_payments'}:{records:'payroll_records',events:'payroll_events',payments:'payroll_payments'};
+const summarySql=(kind:string)=>{const t=tables(kind);return 'SELECT r.*, COALESCE((SELECT SUM(p.amount_paise) FROM '+t.payments+' p WHERE p.record_id=r.id),0) paid_paise FROM '+t.records+' r';};
+const allSummaries=async(c:AppContext,where:string,...args:any[])=>[...await all(c,summarySql('EMPLOYEE')+where,...args),...await all(c,summarySql('WAGES_MISC')+where,...args)];
+const listRecords=async(c:AppContext,o:any,month:string)=>{validMonth(month);return (await allSummaries(c,' WHERE r.outlet_id=? AND r.month=? ORDER BY r.kind,r.subject_name',o.id,month)).map(summaryRow);};
 payrollRoutes.get('/payroll/queue',handle(async c=>{
  action(c,'payroll.read');const month=c.req.query('month')||'';validMonth(month);
  const outlets=(await ScopeService.getAccessibleOutlets(c.var.user,new OutletRepository(getDb(c.env.DB)))).filter(o=>o.outletType==='COCO'&&o.status==='ACTIVE'&&!o.isArchived);
  const names=new Map(outlets.map(o=>[o.id,o.name])), rows:any[]=[];
  for(let i=0;i<outlets.length;i+=50){const ids=outlets.slice(i,i+50).map(o=>o.id);
- const result=await all(c,selectSummary+' WHERE r.month=? AND r.outlet_id IN ('+ids.map(()=>'?').join(',')+') ORDER BY r.stage_since',month,...ids);
+ const result=await allSummaries(c,' WHERE r.month=? AND r.outlet_id IN ('+ids.map(()=>'?').join(',')+') ORDER BY r.stage_since',month,...ids);
  rows.push(...result.map(r=>({...summaryRow(r),outletName:names.get(r.outlet_id)})));}
  return rows;
 }));
@@ -75,8 +78,8 @@ export const mobilePayrollReport = handle(async c=>{
 });
 payrollRoutes.get(base+'/records/:recordId',handle(async c=>{
  const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||'');
- return {record:summaryRow(await one(c,selectSummary+' WHERE r.id=?',r.id)),events:await all(c,'SELECT * FROM payroll_events WHERE record_id=? ORDER BY version',r.id),
- payments:await all(c,'SELECT p.*,u.name actor_name FROM payroll_payments p JOIN users u ON u.id=p.recorded_by WHERE p.record_id=? ORDER BY recorded_at',r.id)};
+ const t=tables(r.kind);return {record:summaryRow(await one(c,summarySql(r.kind)+' WHERE r.id=?',r.id)),events:await all(c,'SELECT * FROM '+t.events+' WHERE record_id=? ORDER BY version',r.id),
+ payments:await all(c,'SELECT p.*,u.name actor_name FROM '+t.payments+' p JOIN users u ON u.id=p.recorded_by WHERE p.record_id=? ORDER BY recorded_at',r.id)};
 }));
 // Rate records are immutable after decision; a newer effective date creates a new version.
 payrollRoutes.get(base+'/rates',handle(async c=>{const o=await out(c);return all(c,'SELECT * FROM payroll_wage_rates WHERE state_id=? ORDER BY skill_category,effective_from DESC',o.state_id);}));
@@ -141,18 +144,47 @@ payrollRoutes.post(base+'/employee',handle(async c=>{
 async function providerBasis(c:AppContext,o:any,month:string){
  const b=validMonth(month);
  const supply=await one(c,"SELECT COALESCE(SUM(l.invoice_quantity_milliunits),0) liquid,COUNT(DISTINCT r.id) receipts FROM fuel_receipts r JOIN fuel_receipt_tank_lines l ON l.fuel_receipt_id=r.id JOIN products p ON p.id=l.product_id WHERE r.outlet_id=? AND r.invoice_date BETWEEN ? AND ? AND r.status='COMPLETED' AND p.unit='LITRE' AND p.category IN ('MS','HSD','XP95','XP100','XTRAGREEN','AUTO_LPG','LPG')",o.id,b.start,b.end);
+ const seenLegacy=await all(c,"SELECT id,lower(trim(invoice_number)) invoice FROM fuel_receipts WHERE outlet_id=? AND status<>'CANCELLED'",o.id);
+ let independentPending=0,independentCount=0;
+ if(await one(c,"SELECT name FROM sqlite_master WHERE type='table' AND name='independent_fuel_receipts'")){
+  const rows=await all(c,"SELECT id,invoice_number,status,payload_json,tanks_json FROM independent_fuel_receipts WHERE outlet_id=? AND json_extract(payload_json,'$.invoiceDate') BETWEEN ? AND ?",o.id,b.start,b.end);
+  const products=await all(c,"SELECT id,category,unit FROM products");
+  const eligible=new Set(products.filter(p=>p.unit==='LITRE'&&['MS','HSD','XP95','XP100','XTRAGREEN','AUTO_LPG','LPG'].includes(p.category)).map(p=>p.id));
+  const known=new Set(products.map(p=>p.id)), seen=new Set<string>();
+  for(const r of rows){
+   const invoice=String(r.invoice_number).trim().toLowerCase();
+   if(seenLegacy.some(l=>'ifr-legacy-'+l.id===r.id||l.invoice===invoice))continue;
+   if(r.status!=='REVIEWED'||r.id.startsWith('ifr-legacy-')||!invoice||seen.has(invoice)){independentPending++;continue;}
+   seen.add(invoice);
+   try{
+    const payload=JSON.parse(r.payload_json), tanks=JSON.parse(r.tanks_json), lines=payload.lines;
+    if(!Array.isArray(lines)||!lines.length||!Array.isArray(tanks))throw Error('Missing receipt source');
+    let total=0;
+    for(const l of lines){
+     const tank=tanks.find((t:any)=>t.id===l.tankId);
+     if(!tank||!known.has(tank.productId)||typeof l.invoiceQty!=='string'||!/^\d+(\.\d{1,3})?$/.test(l.invoiceQty))throw Error('Invalid receipt evidence');
+     const qty=parseMilliunits(l.invoiceQty);
+     if(!Number.isSafeInteger(qty)||qty<=0)throw Error('Invalid invoice quantity');
+     if(eligible.has(tank.productId))total+=qty;
+    }
+    if(!Number.isSafeInteger(total+Number(supply.liquid)))throw Error('Invalid invoice total');
+    supply.liquid=Number(supply.liquid)+total;independentCount++;
+   }catch{independentPending++;}
+  }
+ }
  const cng=await one(c,"SELECT COALESCE(SUM(l.net_sales_kg_milliunits),0) cng,COUNT(*) logs FROM cng_shift_logs l JOIN operational_shifts s ON s.id=l.operational_shift_id WHERE l.outlet_id=? AND s.business_date BETWEEN ? AND ? AND s.status IN ('CLOSED','LOCKED')",o.id,b.start,b.end);
  const openCng=await one(c,"SELECT COUNT(*) n FROM cng_shift_logs l JOIN operational_shifts s ON s.id=l.operational_shift_id WHERE l.outlet_id=? AND s.business_date BETWEEN ? AND ? AND s.status NOT IN ('CLOSED','LOCKED')",o.id,b.start,b.end);
  if(await one(c,"SELECT name FROM sqlite_master WHERE type='table' AND name='cng_shift_workstreams'")){
   const modern=await one(c,"SELECT COALESCE(SUM(CASE WHEN w.status='COMPLETED' AND s.status IN ('CLOSED','LOCKED') THEN w.net_sales_kg_milliunits ELSE 0 END),0) cng, SUM(CASE WHEN w.status='COMPLETED' AND s.status IN ('CLOSED','LOCKED') THEN 1 ELSE 0 END) logs, SUM(CASE WHEN w.status!='COMPLETED' OR s.status NOT IN ('CLOSED','LOCKED') THEN 1 ELSE 0 END) incomplete FROM cng_shift_workstreams w JOIN operational_shifts s ON s.id=w.operational_shift_id WHERE w.outlet_id=? AND s.business_date BETWEEN ? AND ?",o.id,b.start,b.end);
-  cng.cng=Number(cng.cng)+Number(modern.cng);cng.logs=Number(cng.logs)+Number(modern.logs);openCng.n=Number(openCng.n)+Number(modern.incomplete);
+  const overlap=await one(c,"SELECT COALESCE(SUM(l.net_sales_kg_milliunits),0) cng,COUNT(*) logs FROM cng_shift_logs l JOIN operational_shifts s ON s.id=l.operational_shift_id WHERE l.outlet_id=? AND s.business_date BETWEEN ? AND ? AND s.status IN ('CLOSED','LOCKED') AND EXISTS(SELECT 1 FROM cng_shift_workstreams w WHERE w.operational_shift_id=l.operational_shift_id AND w.outlet_id=l.outlet_id)",o.id,b.start,b.end);
+  cng.cng=Number(cng.cng)-Number(overlap.cng)+Number(modern.cng);cng.logs=Number(cng.logs)-Number(overlap.logs)+Number(modern.logs);openCng.n=Number(openCng.n)+Number(modern.incomplete);
  }
  const incomplete=await one(c,"SELECT COUNT(*) n FROM fuel_receipts WHERE outlet_id=? AND invoice_date BETWEEN ? AND ? AND status NOT IN ('COMPLETED','CANCELLED')",o.id,b.start,b.end);
  const employees=await all(c,"SELECT id,version,subject_id,wage_paise,statutory_paise,stage FROM payroll_records WHERE outlet_id=? AND month=? AND kind='EMPLOYEE'",o.id,month);
  const approved=employees.filter(e=>e.stage==='APPROVED');
  const staff=await staffFor(c,o,month);
  const providers=await all(c,"SELECT DISTINCT p.id,p.provider_name,a.contract_number FROM outlet_service_provider_assignments a JOIN service_providers p ON p.id=a.service_provider_id WHERE a.outlet_id=? AND a.service_type='MANPOWER' AND a.status='ACTIVE' AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?) AND p.status='ACTIVE'",o.id,b.end,b.start);
- return {liquidMilliunits:Number(supply.liquid),cngKgMilliunits:Number(cng.cng),receiptCount:supply.receipts,cngLogCount:cng.logs,incompleteReceipts:incomplete.n,incompleteCngLogs:openCng.n,
+ return {liquidMilliunits:Number(supply.liquid),cngKgMilliunits:Number(cng.cng),receiptCount:Number(supply.receipts)+independentCount,independentReceiptCount:independentCount,cngLogCount:cng.logs,incompleteReceipts:Number(incomplete.n)+independentPending,incompleteCngLogs:openCng.n,
   incentivePaise:providerIncentivePaise(Number(supply.liquid),Number(cng.cng)),approvedEmployees:approved,
   missingStaff:staff.filter(s=>!approved.some(e=>e.subject_id===s.id)).map(s=>s.full_name),
   wagePaise:approved.reduce((n,e)=>n+e.wage_paise,0),statutoryPaise:approved.reduce((n,e)=>n+e.statutory_paise,0),providers};
@@ -174,39 +206,59 @@ payrollRoutes.post(base+'/provider',handle(async c=>{
  const existing=await one(c,"SELECT * FROM payroll_records WHERE outlet_id=? AND month=? AND kind='PROVIDER'",o.id,p.month);
  if(existing){if(existing.provider_id!==provider.id)fail(409,'Provider assignment changed; review the existing claim.');return draftChange(c,existing,p.expectedVersion,[v.wagePaise,p.miscPaise,v.incentivePaise,v.statutoryPaise,p.fixedPaise,net,basis,p.remarks],
  'UPDATE payroll_records SET wage_paise=?,misc_paise=?,incentive_paise=?,statutory_paise=?,fixed_paise=?,net_paise=?,basis_json=?,remarks=?',role);}
+ fail(409,'New claims must use Wages & Miscellaneous or Incentive. Existing combined claims remain historical.');
+}));
+payrollRoutes.post(base+'/provider-claims',handle(async c=>{
+ const o=await out(c),role=prepareActor(c),p=providerInput.extend({kind:z.enum(SPLIT_CLAIM_KINDS)}).parse(await c.req.json()),b=validMonth(p.month);
+ if(b.end>istToday())fail(400,'Provider monthly claim requires the full month.');
+ if(await one(c,"SELECT id FROM payroll_records WHERE outlet_id=? AND month=? AND kind='PROVIDER'",o.id,p.month))fail(409,'Existing combined claim for this month. Continue the historical claim; do not duplicate.');
+ const legacy=await one(c,"SELECT COUNT(*) n FROM coco_expense_claims WHERE outlet_id=? AND claim_category='WAGES_INCENTIVES_MISC' AND approval_status<>'REJECTED' AND COALESCE(period_start,'0000-01-01')<=? AND COALESCE(period_end,'9999-12-31')>=?",o.id,b.end,b.start);
+ if(legacy?.n)fail(409,'Existing manual wage claim overlaps this month; resolve before creating a new claim.');
+ const v=await providerBasis(c,o,p.month),wages=p.kind==='WAGES_MISC';
+ if(v.providers.length!==1)fail(400,'Exactly one eligible manpower provider assignment is required.');
+ if(wages&&v.missingStaff.length)fail(400,'Final employee wage statements are required for wages reimbursement.');
+ if(wages&&p.miscPaise&&!p.miscNote)fail(400,'Miscellaneous reimbursement requires a documented basis.');
+ if(!wages&&(p.miscPaise||p.fixedPaise))fail(400,'Incentive claim cannot contain wage or fixed service amounts.');
+ if(!wages&&(v.incompleteReceipts||v.incompleteCngLogs))fail(400,'Resolve incomplete receipts and CNG logs before incentive submission.');
+ const provider=v.providers[0],wage=wages?v.wagePaise:0,statutory=wages?v.statutoryPaise:0,misc=wages?p.miscPaise:0,fixed=wages?p.fixedPaise:0,incentive=wages?0:v.incentivePaise,net=wage+statutory+misc+fixed+incentive;
+ if(!Number.isSafeInteger(net))fail(400,'Invalid claim amount.');
+ const basis=JSON.stringify({...(wages?{approvedEmployees:v.approvedEmployees,wagePaise:wage,statutoryPaise:statutory,miscNote:p.miscNote}:{liquidMilliunits:v.liquidMilliunits,cngKgMilliunits:v.cngKgMilliunits,receiptCount:v.receiptCount,independentReceiptCount:v.independentReceiptCount,cngLogCount:v.cngLogCount,incentivePaise:incentive,formula:'Existing contract incentive formula; reviewed invoice supplies, deduplicated legacy receipts and closed CNG sales'}),contractReference:p.contractReference,attestation:p.remarks});
+ const existing=await one(c,'SELECT * FROM payroll_provider_claims WHERE outlet_id=? AND month=? AND kind=?',o.id,p.month,p.kind);
+ if(existing){if(existing.provider_id!==provider.id)fail(409,'Provider assignment changed. Review the claim.');
+ return draftChange(c,existing,p.expectedVersion,[wage,misc,incentive,statutory,fixed,net,basis,p.remarks],'UPDATE payroll_provider_claims SET wage_paise=?,misc_paise=?,incentive_paise=?,statutory_paise=?,fixed_paise=?,net_paise=?,basis_json=?,remarks=?',role);}
  const key=id(),t=now(),actor=c.var.user.user.id;
- await run(c,"INSERT INTO payroll_records(id,outlet_id,month,kind,subject_id,subject_name,provider_id,wage_paise,misc_paise,incentive_paise,deduction_paise,statutory_paise,fixed_paise,net_paise,basis_json,remarks,created_by,last_actor_id,last_actor_role,stage_since,created_at,updated_at,last_action) VALUES (?,?,?,'PROVIDER',?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,'CREATED')",key,o.id,p.month,provider.id,provider.provider_name,provider.id,v.wagePaise,p.miscPaise,v.incentivePaise,v.statutoryPaise,p.fixedPaise,net,basis,p.remarks,actor,actor,role,t,t,t);
+ await run(c,"INSERT INTO payroll_provider_claims(id,outlet_id,month,kind,subject_id,subject_name,provider_id,wage_paise,misc_paise,incentive_paise,deduction_paise,statutory_paise,fixed_paise,net_paise,basis_json,remarks,created_by,last_actor_id,last_actor_role,stage_since,created_at,updated_at,last_action) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,'CREATED')",key,o.id,p.month,p.kind,provider.id,provider.provider_name,provider.id,wage,misc,incentive,statutory,fixed,net,basis,p.remarks,actor,actor,role,t,t,t);
  return {id:key};
 }));
 payrollRoutes.post(base+'/records/:recordId/decision',handle(async c=>{
  const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||''),p=z.object({action:z.enum(['SUBMIT','APPROVE','RETURN','REJECT']),expectedVersion:version,note:notesSchema}).parse(await c.req.json());
  if(r.version!==p.expectedVersion)fail(409,'Record changed. Reload first.');
- const actor=c.var.user.user.id;let next:PayrollStage,role:string;
+ const actor=c.var.user.user.id,tablesForRecord=tables(r.kind);let next:string,role:string;
  if(p.action==='SUBMIT'){
   role=prepareActor(c);if(r.created_by!==actor||r.stage!=='DRAFT')fail(403,'Only the original preparer may submit a draft.');
   if(monthBounds(r.month).end>istToday())fail(400,'Monthly payroll cannot be submitted before month end.');
-  next='CSP';
+  next=isSplitClaim(r.kind)&&role==='CSP'?'BUSINESS_MANAGER':'CSP';
  } else {
-  const step=PAYROLL_APPROVALS.find(s=>s.stage===r.stage);
+  const step=payrollApproval(r.kind,r.stage);
   if(!step)return fail(409,'Statement is not awaiting an approval.');
   action(c,step.permission,step.role);role=step.role;
   if(actor===r.created_by||actor===r.last_actor_id)fail(403,'Maker-checker separation required.');
   // A person cannot perform multiple approval steps in the same revision.
-  const already=await one(c,"SELECT COUNT(*) n FROM payroll_events WHERE record_id=? AND version>(SELECT COALESCE(MAX(version),0) FROM payroll_events WHERE record_id=? AND action='SUBMIT') AND actor_id=? AND action='APPROVE'",r.id,r.id,actor);
+  const already=await one(c,"SELECT COUNT(*) n FROM " +tablesForRecord.events+ " WHERE record_id=? AND version>(SELECT COALESCE(MAX(version),0) FROM " +tablesForRecord.events+ " WHERE record_id=? AND action='SUBMIT') AND actor_id=? AND action='APPROVE'",r.id,r.id,actor);
   if(already?.n)fail(403,'You already approved a previous step of this revision.');
-  next=p.action==='APPROVE'?step.next:p.action==='RETURN'?'RETURNED':'REJECTED';
+  next=p.action==='APPROVE'?step.next:isSplitClaim(r.kind)||p.action==='RETURN'?'RETURNED':'REJECTED';
  }
- const t=now();const result=await run(c,'UPDATE payroll_records SET stage=?,stage_since=?,version=version+1,last_actor_id=?,last_actor_role=?,last_action=?,last_note=?,updated_at=? WHERE id=? AND version=?',next,t,actor,role,p.action,p.note,t,r.id,p.expectedVersion);
+ const t=now();const result=await run(c,'UPDATE '+tablesForRecord.records+' SET stage=?,stage_since=?,version=version+1,last_actor_id=?,last_actor_role=?,last_action=?,last_note=?,updated_at=? WHERE id=? AND version=?',next,t,actor,role,p.action,p.note,t,r.id,p.expectedVersion);
  if(result.meta.changes<1)fail(409,'Record changed. Reload first.');return {id:r.id,stage:next};
 }));
 payrollRoutes.post(base+'/records/:recordId/payments',handle(async c=>{
  const o=await out(c),r=await readRecord(c,o,c.req.param('recordId')||'');
  action(c,'payroll.payment.record',r.kind==='EMPLOYEE'?'CSP':'STATE_OFFICE');
- if(r.kind==='PROVIDER'&&r.stage!=='APPROVED')fail(409,'Provider reimbursement requires final approval.');
+ if(r.kind!=='EMPLOYEE'&&r.stage!=='APPROVED')fail(409,'Provider reimbursement requires final approval.');
  // Employees' actual wage payments are recorded independently of IOCL certification.
  const p=z.object({amountPaise:money.positive(),paymentDate:dateSchema,reference:notesSchema,evidenceDocumentId:z.string().min(1)}).parse(await c.req.json());
  if(p.paymentDate>istToday()||p.paymentDate<monthBounds(r.month).start)fail(400,'Invalid payment date.');
  if(!await one(c,'SELECT id FROM documents WHERE id=? AND outlet_id=?',p.evidenceDocumentId,o.id))fail(403,'Payment evidence must belong to this outlet.');
- const key=id();await run(c,'INSERT INTO payroll_payments(id,record_id,amount_paise,payment_date,reference,evidence_document_id,recorded_by,recorded_at) VALUES (?,?,?,?,?,?,?,?)',key,r.id,p.amountPaise,p.paymentDate,p.reference,p.evidenceDocumentId,c.var.user.user.id,now());
+ const key=id();await run(c,'INSERT INTO '+tables(r.kind).payments+'(id,record_id,amount_paise,payment_date,reference,evidence_document_id,recorded_by,recorded_at) VALUES (?,?,?,?,?,?,?,?)',key,r.id,p.amountPaise,p.paymentDate,p.reference,p.evidenceDocumentId,c.var.user.user.id,now());
  return {id:key};
 }));
