@@ -111,7 +111,7 @@ async function monthly(c:AppContext) {
   const scope=await scopedOutlet(c);
   if(!scope)return fail(c,403,'Outlet is unavailable or outside your assigned hierarchy.');
   const cutoff=month===today().slice(0,7)?today():undefined;
-  const report=await MonthlyOperationsReportService.generateReport(scope.db,scope.outlet.id,month,cutoff?'SELECTED_DATE':'MONTH_END',cutoff);
+  const report=await MonthlyOperationsReportService.generateReport(scope.db,scope.outlet.id,month,cutoff?'SELECTED_DATE':'MONTH_END',cutoff,c.var.user.roles.includes('ADMIN')||c.var.user.permissions.includes(PERMISSIONS.FINANCIAL_RECONCILIATION_READ));
   return c.json({success:true,data:report,error:null});
 }
 mobileReportRoutes.get('/outlets/:outletId/monthly-operations',outletRead,read,generate,(c:AppContext)=>monthly(c));

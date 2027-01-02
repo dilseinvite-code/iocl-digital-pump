@@ -6,6 +6,7 @@ import { seedDatabase } from '../src/db/seed';
 import { MonthlyOperationsReportService } from '../src/worker/services/monthlyOperationsReportService';
 import { DgOperationsService } from '../src/worker/services/dgOperationsService';
 import app from '../src/worker/app';
+import * as schema from '../src/db/schema';
 
 describe('Monthly Operations Report Suite', () => {
   let localD1: any;
@@ -145,6 +146,23 @@ describe('Monthly Operations Report Suite', () => {
     expect(res.status).toBe(403);
     const json: any = await res.json();
     expect(json.error?.code).toBe('FORBIDDEN');
+  });
+
+  it('returns identical saved finance for DSR date range and monthly report, protected by outlet scope', async () => {
+    const db=getDb(localD1), outletId='ro-1001', businessDate='2026-11-03', now=businessDate+'T08:00:00Z';
+    await db.insert(schema.operationalShifts).values({id:'shift-report-finance',outletId,shiftTemplateId:'st-ro1-1',businessDate,status:'CLOSED',startedAt:now,closedAt:now,openedByUserId:'user-admin',closedByUserId:'user-admin',createdAt:now,updatedAt:now});
+    await db.insert(schema.shiftFinancialReconciliations).values({id:'report-finance-recon',outletId,operationalShiftId:'shift-report-finance',
+      fuelSalesRevenuePaise:100000,authoritativeSalesRevenuePaise:100000,cashCollectionPaise:50000,posCollectionPaise:10000,upiCollectionPaise:20000,fleetCardCollectionPaise:5000,creditSalesPaise:5000,directBankDropPaise:8000,totalCollectionsPaise:98000,salesCollectionVariancePaise:2000,varianceStatus:'SHORTAGE',calculatedAt:now,createdAt:now,updatedAt:now});
+    const path='/api/v1/outlets/'+outletId+'/reports/finance?from=2026-11-01&to=2026-11-03';
+    const headers={Authorization:'Bearer '+adminToken};
+    const res=await app.request(path,{headers},{DB:localD1});
+    expect(res.status).toBe(200);const f:any=await res.json();expect(f.data.amounts.salesPaise).toBe(100000);
+    expect(f.data.amounts.collectionPaise).toBe(98000);expect(f.data.completedShifts).toBe(1);expect(f.data.days[0].amounts).toBeNull();
+    const monthly=await app.request('/api/v1/outlets/'+outletId+'/reports/monthly-operations?month=2026-11&cutoffMode=SELECTED_DATE&cutoffDate=2026-11-03',{headers},{DB:localD1});
+    expect(monthly.status).toBe(200);const m:any=await monthly.json();expect(m.data.finance).toEqual(f.data);expect(m.data.fuelSummary.totalSalesPaise).toBe(100000);
+    expect((await app.request(path,{},{DB:localD1})).status).toBe(401);
+    expect((await app.request(path.replace(outletId,'ro-1002'),{headers:{Authorization:'Bearer '+dealerToken}},{DB:localD1})).status).toBe(403);
+    expect((await app.request(path.replace('2026-11-01','2025-01-01'),{headers},{DB:localD1})).status).toBe(400);
   });
 
   it('rejects invalid month format with 400 validation error', async () => {

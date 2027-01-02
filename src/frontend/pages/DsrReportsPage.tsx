@@ -29,6 +29,8 @@ import type { DailyFuelSummary, OperationalShift } from '../../shared/types';
 import { dsrStatusLabel, getDsrWorkflowStatus } from '../../shared/dsrWorkflowStatus';
 import { retrieveDsrDays } from '../utils/retrieveDsrDays';
 import { getLocalDateInputValue, getLocalMonthInputValue } from '../../shared/utils/dateUtils';
+import { ReportFinanceSection } from '../components/ReportFinanceSection';
+import { permissibleLossRates, permissibleLossBasisNote, type ReportFinance } from '../../shared/reportFinance';
 import { formatPaiseToMoney } from '../../shared/financialUtils';
 import { provisionalIndependentDsrRows } from '../utils/dailyReadingPresentation';
 import { formatMilliunits } from '../../shared/precision';
@@ -166,6 +168,9 @@ function RetrievedReport({
 }) {
   const [days, setDays] = useState<DailyFuelSummary[] | null>(null);
   const { hasPermission } = useAuth();
+  const canReadFinance = hasPermission(PERMISSIONS.FINANCIAL_RECONCILIATION_READ);
+  const [finance, setFinance] = useState<ReportFinance|null>(null);
+  const [financeUnavailable, setFinanceUnavailable] = useState(false);
   const canConfirmNoDelivery =
     hasPermission(PERMISSIONS.SHIFTS_CLOSE) &&
     hasPermission(PERMISSIONS.FUEL_RECEIPTS_WRITE) &&
@@ -217,6 +222,8 @@ function RetrievedReport({
     setProgress(0);
     setError('');
     setDays(null);
+    setFinance(null);
+    setFinanceUnavailable(false);
     setOperatorRemarks({});
     setShiftNames(new Map());
     clearPdf();
@@ -235,6 +242,16 @@ function RetrievedReport({
       );
       if (!result || !current()) return;
       const retrieved = new Date().toISOString();
+      if (canReadFinance) {
+        try {
+          const params = new URLSearchParams({from:dates[0],to:dates[dates.length-1]});
+          const res = await apiFetch<ReportFinance>('/api/v1/outlets/'+encodeURIComponent(outletId)+'/reports/finance?'+params,{cache:'no-store'});
+          if(current()){
+            if(res.success&&res.data?.outletId===outletId&&res.data.from===dates[0]&&res.data.to===dates[dates.length-1])setFinance(res.data);
+            else setFinanceUnavailable(true);
+          }
+        }catch{if(current())setFinanceUnavailable(true);}
+      }
       const names = await resolveDsrShiftNames(
         result,
         outletId,
@@ -306,7 +323,7 @@ function RetrievedReport({
     setError('');
     try {
       const { generateDsrPdf } = await import('../utils/dsrReportPdf');
-      const bytes = await generateDsrPdf({outletName,roCode,days,generatedAt:new Date().toISOString(),generatedBy,periodLabel:labels[period],retrievedAt,shiftNames,operatorRemarks,reportFormat});
+      const bytes = await generateDsrPdf({outletName,roCode,days,generatedAt:new Date().toISOString(),generatedBy,periodLabel:labels[period],retrievedAt,shiftNames,operatorRemarks,reportFormat,finance:canReadFinance?finance:undefined,financeUnavailable:canReadFinance&&financeUnavailable});
       if (!alive.current || token !== run.current) return;
       const url = URL.createObjectURL(new Blob([new Uint8Array(bytes).buffer], { type: 'application/pdf' }));
       if (preview) {
@@ -466,6 +483,13 @@ function RetrievedReport({
       {/* Loaded Report Body */}
       {days && model && (
         <>
+          {/* Report reference rates are not a stock adjustment or a regulatory determination. */}
+          <section className="rounded-xl border border-slate-200 bg-white p-4" aria-label="Permissible stock loss">
+            <h2 className="text-sm font-bold text-[#17365D]">Permissible stock loss</h2>
+            <div className="mt-2 flex flex-wrap gap-4 text-sm"><strong>HSD: {permissibleLossRates.HSD}</strong><strong>MS: {permissibleLossRates.MS}</strong></div>
+            <p className="mt-2 text-xs text-slate-600">{permissibleLossBasisNote}</p>
+          </section>
+          {canReadFinance&&<ReportFinanceSection finance={finance} unavailable={financeUnavailable}/>}
           {/* Day Coverage Strip */}
           <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3" aria-label="Report coverage">
             <div className="flex flex-wrap items-center justify-between gap-2">

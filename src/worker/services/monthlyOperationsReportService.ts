@@ -13,7 +13,6 @@ import {
   dgDailyLogs,
   dgRunIntervals,
   operationalShifts,
-  shiftFinancialReconciliations,
   equipmentBreakdownTickets,
   hrAttendanceRecords,
   hrStaff,
@@ -28,6 +27,8 @@ import {
   fuelReceipts,
   fuelReceiptTankLines,
 } from '../../db/schema';
+import { loadReportFinance } from './reportFinanceService';
+import type { ReportFinance } from '../../shared/reportFinance';
 import { FuelDailyOperationsService } from './fuelDailyOperationsService';
 
 export class MonthlyOperationsReportService {
@@ -36,7 +37,8 @@ export class MonthlyOperationsReportService {
     outletId: string,
     month: string,
     cutoffMode: 'MONTH_END' | 'SELECTED_DATE' | 'LATEST_DATA' = 'MONTH_END',
-    cutoffDate?: string
+    cutoffDate?: string,
+    includeFinance = false
   ): Promise<MonthlyOperationsReport> {
     // 1. Verify outlet by id or roCode
     const outletRows = await db
@@ -238,19 +240,12 @@ export class MonthlyOperationsReportService {
     const shiftIds = shifts.map((s: any) => s.id);
     const productSections = await this.aggregateProductData(db, canonicalOutletId, shifts, startDate, endDate);
     
-    // 4. Operational Shifts & Sales Summary
-    let totalSalesPaise = 0;
-    if (shiftIds.length > 0) {
-      const reconRows = await db
-        .select()
-        .from(shiftFinancialReconciliations)
-        .where(eq(shiftFinancialReconciliations.outletId, canonicalOutletId));
-
-      for (const recon of reconRows) {
-        if (shiftIds.includes(recon.shiftId)) {
-          totalSalesPaise += recon.authoritativeSalesRevenuePaise || 0;
-        }
-      }
+    // Report-only finance from saved, completed reconciliations, when authorized.
+    let finance: ReportFinance | undefined;
+    let financeUnavailable = false;
+    if (includeFinance) {
+      try { finance = await loadReportFinance(db, canonicalOutletId, startDate, endDate); }
+      catch { financeUnavailable = true; }
     }
 
     // 5. Equipment Breakdown Tickets
@@ -340,8 +335,10 @@ export class MonthlyOperationsReportService {
       },
       fuelSummary: {
         totalShiftsCount: shifts.filter((s: any) => s.status === 'CLOSED').length,
-        totalSalesPaise,
+        totalSalesPaise: finance?.amounts?.salesPaise ?? null,
       },
+      finance,
+      financeUnavailable,
       breakdownSummary: {
         totalTickets: tickets.length,
         openTickets,
@@ -618,7 +615,7 @@ export class MonthlyOperationsReportService {
       productSections: [],
       dgSection: { rows: [], totals: { totalRunningMinutes: 0, totalRunningHoursStr: '0:00', totalHsdConsumedMilliunits: 0, totalHsdConsumedStr: '0.000', totalAmountPaise: 0, totalAmountStr: '0.00' } },
       dgSummary: { totalLogs: 0, totalRunHours: 0, totalDieselConsumedLitres: 0, averageDailyRunHours: 0, totalGridFailureMinutes: 0, totalRunningMinutes: 0, totalRunningHoursStr: '0:00' },
-      fuelSummary: { totalShiftsCount: 0, totalSalesPaise: 0 },
+      fuelSummary: { totalShiftsCount: 0, totalSalesPaise: null },
       breakdownSummary: { totalTickets: 0, openTickets: 0, resolvedTickets: 0 },
       hrSummary: { totalStaff: 0, presentDaysCount: 0 },
     };

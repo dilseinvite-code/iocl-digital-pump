@@ -1,3 +1,4 @@
+import { financeMetrics, financeReportNote } from '../../shared/reportFinance';
 import { PDFDocument, StandardFonts, rgb, RGB } from "pdf-lib";
 import { MonthlyOperationsReport, ProductMonthlyReport, DailyProductRow, DailyDgRow } from "../../shared/types";
 import { monthlyMetric, recordedMonthlyCoverage } from "../../frontend/utils/monthlyOperationsCoverage";
@@ -33,6 +34,22 @@ export class MonthlyOperationsPdfService {
     // 1. PAGE 1: REPORT SUMMARY (A4 Portrait)
     this.renderSummaryPage(pdfDoc, report, font, fontBold);
 
+    if(report.finance || report.financeUnavailable) {
+      const page=pdfDoc.addPage(A4_PORTRAIT);
+      const {height}=page.getSize();
+      const x=50;
+      let y=height-55;
+      const draw=(text:string,bold=false)=>{page.drawText(sanitizeText(text),{x,y,size:bold?14:10,font:bold?fontBold:font,color:COLOR_TEXT});y-=22;};
+      draw('FINANCIAL RECONCILIATION (INR)',true);
+      draw(report.outletName+' | '+report.month+' | Cutoff '+report.cutoffDate);
+      if(!report.finance)draw('Saved finance report unavailable. Refresh and retry.');
+      else{
+        const f=report.finance;
+        draw(f.completedShifts+'/'+f.expectedShifts+' completed shifts; '+f.completeDays+'/'+f.days.length+' fully covered dates');
+        for(const [key,label] of financeMetrics)draw(label+': '+(f.amounts?(f.amounts[key]/100).toFixed(2):'Not recorded'));
+        for(const sentence of financeReportNote.split('. ').filter(Boolean))draw(sentence);
+      }
+    }
     // 2. PRODUCT REGISTER PAGES (A4 Landscape per product)
     if (report.productSections && report.productSections.length > 0) {
       for (const productSection of report.productSections) {
