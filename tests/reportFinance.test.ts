@@ -31,6 +31,6 @@ describe('report finance and stock loss reference',()=>{
   it('rejects ambiguous duplicate evidence and preserves exact configured rates',()=>{
     const a=row('a','2026-12-01','CLOSED',recon(0,0));
     expect(()=>summarizeReportFinance('co','2026-12-01','2026-12-01',[a,a],new Map())).toThrow('Duplicate');
-    expect(permissibleLossRates).toEqual({HSD:'0.15%',MS:'0.59%'});
+    expect(permissibleLossRates).toEqual({HSD:'0.15%',MS:'0.59%',XP95:'0.59%',XP100:'0.59%'});
   });
 });
