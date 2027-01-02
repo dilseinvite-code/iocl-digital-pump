@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DailyFuelSummary } from '../src/shared/types';
 import type { CocoComplianceMergedItem } from '../src/shared/cocoComplianceUtils';
-import { buildWhatsAppPreview, emptyAlertCounts, formatWhatsAppDraft, todayInIST, previousBusinessDate, compliancePriority, complianceDeadlineStats, formatExpandedWhatsAppDraft, formatDueTiming, alertAudience, buildOperationalAlertPreview, emptyOperationsCounts } from '../src/shared/whatsappAlertPreview';
+import { buildWhatsAppPreview, emptyAlertCounts, formatWhatsAppDraft, todayInIST, previousBusinessDate, isWhatsAppBusinessDate, compliancePriority, complianceDeadlineStats, formatExpandedWhatsAppDraft, formatDueTiming, alertAudience, buildOperationalAlertPreview, emptyOperationsCounts } from '../src/shared/whatsappAlertPreview';
 
 const today = '2026-12-01';
 function record(fields: Partial<CocoComplianceMergedItem> = {}): CocoComplianceMergedItem {
@@ -72,6 +72,14 @@ describe('expanded hierarchy-aware action brief', () => {
   it('uses the previous IST calendar day across month/year boundaries', () => {
     expect(previousBusinessDate(today)).toBe(yesterday);
     expect(previousBusinessDate('2027-01-01')).toBe('2026-12-31');
+  });
+  it('accepts today and past valid IST dates but rejects future and invalid dates', () => {
+    expect(isWhatsAppBusinessDate('2027-01-02','2027-01-02')).toBe(true);
+    expect(isWhatsAppBusinessDate('2026-12-31','2027-01-02')).toBe(true);
+    for (const invalid of ['', '2027-01-03', '2026-02-30', '02/01/2027']) expect(isWhatsAppBusinessDate(invalid,'2027-01-02')).toBe(false);
+    const current = formatExpandedWhatsAppDraft({ reportDate:today,businessDate:today,audience:'Outlet',outlets:1,affectedOutlets:1,counts:emptyAlertCounts(),rows:[],operations:emptyOperationsCounts() });
+    expect(current).toContain('DAILY OPERATIONS — '+today);
+    expect(current).toContain('recorded progress is provisional');
   });
   it('separates urgent, near-term and planned deadline details', () => {
     const result = preview(
