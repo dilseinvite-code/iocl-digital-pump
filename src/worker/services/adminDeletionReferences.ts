@@ -1,4 +1,4 @@
-// All foreign-key references in baseline + additive migrations through 0061.
+// All foreign-key references in baseline + additive migrations through 0064.
 // Test enforces that new referencing tables/columns cannot silently cascade history.
 // Only user login sessions, role/scope assignments and target permission overrides may cascade.
 export const DELETION_REFERENCES: Record<"employee" | "user", Record<string, string[]>> = {
@@ -21,6 +21,7 @@ export const DELETION_REFERENCES: Record<"employee" | "user", Record<string, str
     "hr_uniform_issues": [
       "staff_id"
     ],
+    "payroll_provider_claims": ["staff_id"],
     "payroll_records": [
       "staff_id"
     ]
@@ -232,6 +233,9 @@ export const DELETION_REFERENCES: Record<"employee" | "user", Record<string, str
       "user_id",
       "created_by"
     ],
+    "payroll_provider_claims": ["last_actor_id", "created_by"],
+    "payroll_provider_claim_events": ["actor_id"],
+    "payroll_provider_claim_payments": ["recorded_by"],
     "payroll_events": [
       "actor_id"
     ],

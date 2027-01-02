@@ -14,7 +14,7 @@ import {
 import { CocoComplianceService } from './cocoComplianceService';
 import { loadCocoReportMasterData, projectClaims } from './cocoReportingMasterData';
 import { type LeaseTerms, formatLeaseDimension } from '../../shared/leaseTerms';
-import { monthBounds,PAYROLL_STAGE_LABELS, type PayrollStage } from '../../shared/payroll';
+import { monthBounds,payrollStageLabel,payrollKindLabel } from '../../shared/payroll';
 import { getCocoLeaseTerms } from './cocoLeaseTermsService';
 
 export interface SectionWiseTable {
@@ -530,19 +530,26 @@ export class CocoSectionWiseReportService {
       rows:sourceLeases.map(row=>[row.orderNumber||'—',row.startDate||'—',row.endDate||'—',row.rentMonthlySource||'—',row.gstChargesSource||'—',row.linkedAgreementId?'Linked source':'Unverified source'])});
     const cutoff=register.reportDate+'T18:29:59.999Z';
     const providerRows=register.outlet.outletType==='COCO'?await legacySafe(this.db.all<any>(sql`
-      SELECT r.id,r.month,r.subject_name,e.stage,e.snapshot_json,
+      SELECT r.id,r.month,r.subject_name,r.kind,e.stage,e.snapshot_json,
         COALESCE((SELECT SUM(p.amount_paise) FROM payroll_payments p WHERE p.record_id=r.id AND p.recorded_at<=${cutoff} AND p.payment_date<=${register.reportDate}),0) paid_paise
       FROM payroll_records r JOIN payroll_events e ON e.record_id=r.id
       WHERE r.outlet_id=${args.outletId} AND r.kind='PROVIDER' AND r.month<=${register.reportDate.slice(0,7)}
         AND e.version=(SELECT MAX(ev.version) FROM payroll_events ev WHERE ev.record_id=r.id AND ev.recorded_at<=${cutoff})
       ORDER BY r.month DESC
     `),[]):[];
-    const payrollClaims:SectionWiseClaim[]=providerRows.map(r=>{
+    const splitRows=register.outlet.outletType==='COCO'?await legacySafe(this.db.all<any>(sql`
+      SELECT r.id,r.month,r.subject_name,r.kind,e.stage,e.snapshot_json,
+        COALESCE((SELECT SUM(p.amount_paise) FROM payroll_provider_claim_payments p WHERE p.record_id=r.id AND p.recorded_at<=${cutoff} AND p.payment_date<=${register.reportDate}),0) paid_paise
+      FROM payroll_provider_claims r JOIN payroll_provider_claim_events e ON e.record_id=r.id
+      WHERE r.outlet_id=${args.outletId} AND r.month<=${register.reportDate.slice(0,7)}
+        AND e.version=(SELECT MAX(ev.version) FROM payroll_provider_claim_events ev WHERE ev.record_id=r.id AND ev.recorded_at<=${cutoff})
+    `),[]):[];
+    const payrollClaims:SectionWiseClaim[]=[...providerRows,...splitRows].map(r=>{
       const snapshot=JSON.parse(r.snapshot_json), period=monthBounds(r.month);
-      return {id:r.id,claimCategory:'WAGES_INCENTIVES_MISC',title:'CSP payroll reimbursement – '+r.subject_name,invoiceNumber:null,
+      return {id:r.id,claimCategory:'WAGES_INCENTIVES_MISC',title:payrollKindLabel(r.kind)+' – '+r.subject_name,invoiceNumber:null,
         periodStart:period.start,periodEnd:period.end,dueDate:null,amountPaise:snapshot.netPaise,
         approvalStatus:r.stage==='APPROVED'?'APPROVED':r.stage==='REJECTED'?'REJECTED':'DRAFT',paidPaise:r.paid_paise,
-        remarks:'Payroll module · '+PAYROLL_STAGE_LABELS[r.stage as PayrollStage]};
+        remarks:'Payroll module · '+payrollStageLabel(r.kind,r.stage)};
     });
     const docNames=new Map(contractDocs.map(d=>[d.id,d.name]));
     const vendorById = new Map(vendors.map((v) => [v.id, v]));

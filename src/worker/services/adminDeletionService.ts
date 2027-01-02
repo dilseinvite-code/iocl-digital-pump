@@ -10,7 +10,7 @@ const config = {
 const labels: Record<string,string> = {
   hr_roster_assignments: 'Shift roster', hr_attendance_records: 'Attendance',
   hr_nozzle_assignments: 'Nozzle assignments', hr_leave_requests: 'Leave requests',
-  hr_uniform_issues: 'Uniform issues', payroll_records: 'Payroll records',
+  hr_uniform_issues: 'Uniform issues', payroll_records: 'Payroll records', payroll_provider_claims: 'Provider claim history', payroll_provider_claim_events: 'Provider claim approval history', payroll_provider_claim_payments: 'Provider claim payment history',
   forecourt_staff_contacts: 'Forecourt contact record', audit_logs: 'Audit history',
   idempotency_keys: 'Recorded system activity', independent_fuel_receipts: 'Independent fuel receipt history',
   admin_operation_archives: 'Admin correction archive history', admin_operation_restores: 'Admin correction restore history',

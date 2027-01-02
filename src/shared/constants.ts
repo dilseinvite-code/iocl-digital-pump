@@ -169,6 +169,8 @@ export const PERMISSIONS = {
   PAYROLL_RATES_MANAGE: 'payroll.rates.manage',
   PAYROLL_RATES_APPROVE: 'payroll.rates.approve',
   PAYROLL_CSP_VERIFY: 'payroll.csp.verify',
+  PAYROLL_BUSINESS_REVIEW: 'payroll.business.review',
+  PAYROLL_CFM_REVIEW: 'payroll.cfm.review',
   PAYROLL_FIELD_REVIEW: 'payroll.field.review',
   PAYROLL_DIVISION_REVIEW: 'payroll.division.review',
   PAYROLL_HEAD_APPROVE: 'payroll.head.approve',
